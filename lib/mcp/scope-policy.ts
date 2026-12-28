@@ -2,6 +2,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { member, organization } from "@/lib/db/schema";
 import { mcpScopeEpochs } from "@/lib/db/schema-oauth";
+import type { Tx } from "@/lib/db/tx";
 import { clampScope, highestScopeRank } from "@/lib/mcp/oauth-scopes";
 
 /**
@@ -138,6 +139,42 @@ export async function bumpScopeEpoch(
   // cached copies age out.
   forgetScopePolicy(userId, organizationId);
   return row?.epoch ?? DEFAULT_EPOCH + 1;
+}
+
+/**
+ * The same for several people, inside a transaction. Call forgetScopePolicies
+ * once it is committed.
+ */
+export async function retireAccessTokens(
+  tx: Tx,
+  organizationId: string,
+  userIds: string[]
+): Promise<void> {
+  if (userIds.length === 0) {
+    return;
+  }
+  await tx
+    .insert(mcpScopeEpochs)
+    .values(
+      userIds.map((userId) => ({
+        userId,
+        organizationId,
+        epoch: DEFAULT_EPOCH + 1,
+      }))
+    )
+    .onConflictDoUpdate({
+      target: [mcpScopeEpochs.userId, mcpScopeEpochs.organizationId],
+      set: { epoch: sql`${mcpScopeEpochs.epoch} + 1`, updatedAt: new Date() },
+    });
+}
+
+export function forgetScopePolicies(
+  organizationId: string,
+  userIds: string[]
+): void {
+  for (const userId of userIds) {
+    forgetScopePolicy(userId, organizationId);
+  }
 }
 
 /** The lower of the two ceilings, which is the one that binds. */

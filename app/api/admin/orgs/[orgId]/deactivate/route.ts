@@ -38,14 +38,17 @@ export async function POST(
 
       if (!deactivatedOrg) {
         const [existing] = await tx
-          .select({ id: organization.id })
+          .select({ id: organization.id, deletedAt: organization.deletedAt })
           .from(organization)
           .where(eq(organization.id, orgId))
           .limit(1);
+        if (!existing) {
+          return { conflict: "not_found" as const };
+        }
         return {
-          conflict: existing
-            ? ("already_deactivated" as const)
-            : ("not_found" as const),
+          conflict: existing.deletedAt
+            ? ("deleted" as const)
+            : ("already_deactivated" as const),
         };
       }
 
@@ -76,7 +79,12 @@ export async function POST(
         );
       }
       return NextResponse.json(
-        { error: "Organization is already deactivated" },
+        {
+          error:
+            result.conflict === "deleted"
+              ? "Organization is deleted. Deactivate it after a restore"
+              : "Organization is already deactivated",
+        },
         { status: 409 }
       );
     }

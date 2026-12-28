@@ -1373,6 +1373,13 @@
       "when": 1798300186022,
       "tag": "0195_rpc_policy_send_options",
       "breakpoints": true
+    },
+    {
+      "idx": 196,
+      "version": "7",
+      "when": 1798491131273,
+      "tag": "0196_organization_deleted",
+      "breakpoints": true
     }
   ]
 }

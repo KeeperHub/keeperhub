@@ -43,6 +43,9 @@ describe("payments on their way", () => {
 
   async function cleanup(): Promise<void> {
     await sql`DELETE FROM pending_transactions WHERE wallet_address IN (${WALLET.toLowerCase()}, ${SECOND})`;
+    await sql`DELETE FROM direct_executions WHERE id LIKE ${`${PREFIX}%`}`;
+    await sql`DELETE FROM workflow_executions WHERE id LIKE ${`${PREFIX}%`}`;
+    await sql`DELETE FROM workflows WHERE id LIKE ${`${PREFIX}%`}`;
     await sql`DELETE FROM organization WHERE id IN (${ORG}, ${OTHER_ORG})`;
     await sql`DELETE FROM users WHERE id = ${USER}`;
     await sql`DELETE FROM chains WHERE id LIKE ${`${PREFIX}%`}`;
@@ -72,6 +75,8 @@ describe("payments on their way", () => {
     knownTo = { primary: [], fallback: [] };
     await sql`DELETE FROM pending_transactions WHERE wallet_address IN (${WALLET.toLowerCase()}, ${SECOND})`;
     await sql`DELETE FROM tempo_held_payments WHERE id LIKE ${`${PREFIX}%`}`;
+    await sql`DELETE FROM direct_executions WHERE id LIKE ${`${PREFIX}%`}`;
+    await sql`DELETE FROM workflow_executions WHERE id LIKE ${`${PREFIX}%`}`;
     await sql`DELETE FROM payg_payments WHERE id LIKE ${`${PREFIX}%`}`;
     const provider = (name: "primary" | "fallback") => ({
       getTransactionCount: async (address: string) => used[address],
@@ -166,7 +171,15 @@ describe("payments on their way", () => {
     await send("0xa", row);
     expect(await open()).toEqual(
       counts
-        ? [{ kind: "transaction", chainId: CHAIN, hash: "0xa", nonce: 5 }]
+        ? [
+            {
+              kind: "transaction",
+              chainId: CHAIN,
+              hash: "0xa",
+              nonce: 5,
+              ...("unsent" in row ? {} : { sentAt: expect.any(Date) }),
+            },
+          ]
         : []
     );
   });
@@ -261,7 +274,84 @@ describe("payments on their way", () => {
   ])("a pay-as-you-go payment that is %s", async (status, counts) => {
     await pay(status);
     expect(await open()).toEqual(
-      counts ? [{ kind: "payg", chainId: 8453, executionId: "run" }] : []
+      counts
+        ? [
+            {
+              kind: "payg",
+              chainId: 8453,
+              executionId: "run",
+              sentAt: expect.any(Date),
+            },
+          ]
+        : []
     );
+  });
+
+  describe("a run whose transaction has no receipt yet", () => {
+    const run = async (
+      hashes: object[],
+      more: { org?: string; status?: string; hoursAgo?: number } = {}
+    ) => {
+      const org = more.org ?? ORG;
+      const at = new Date(Date.now() - (more.hoursAgo ?? 1) * HOUR);
+      await sql`INSERT INTO workflows (id, name, user_id, organization_id, nodes, edges) VALUES (${`${PREFIX}${org}`}, 'F', ${USER}, ${org}, '[]', '[]') ON CONFLICT DO NOTHING`;
+      await sql`INSERT INTO workflow_executions (id, workflow_id, user_id, status, transaction_hashes, started_at) VALUES (${`${PREFIX}run`}, ${`${PREFIX}${org}`}, ${USER}, ${more.status ?? "unconfirmed"}, ${sql.json(hashes as never)}, ${at})`;
+    };
+    const entry = (hash: string, chainId?: number) => ({
+      hash,
+      nodeId: "n",
+      nodeName: "n",
+      ...(chainId ? { chainId } : {}),
+    });
+    const found = (hash: string | null, chainId: number | null) => ({
+      kind: "run",
+      chainId,
+      hash,
+      sentAt: expect.any(Date),
+    });
+
+    it("counts, with each of its transactions", async () => {
+      await run([entry("0x1", CHAIN), entry("0x2")]);
+      expect(await open()).toEqual([found("0x1", CHAIN), found("0x2", null)]);
+    });
+
+    it("counts without a hash", async () => {
+      await run([]);
+      expect(await open()).toEqual([found(null, null)]);
+    });
+
+    it.each<[string, object[], Parameters<typeof run>[1]]>([
+      ["it is a day old", [entry("0x1", CHAIN)], { hoursAgo: 25 }],
+      ["it is confirmed", [entry("0x1", CHAIN)], { status: "success" }],
+      ["it is another organization's", [], { org: OTHER_ORG }],
+      ["it is on a test network", [entry("0x1", TEST_NET)], {}],
+    ])("does not count when %s", async (_, hashes, more) => {
+      await run(hashes, more);
+      expect(await open()).toEqual([]);
+    });
+
+    it("counts when it ran long and ended just now", async () => {
+      await run([entry("0x1", CHAIN)], { hoursAgo: 30 });
+      await sql`UPDATE workflow_executions SET completed_at = now() WHERE id = ${`${PREFIX}run`}`;
+      expect(await open()).toEqual([found("0x1", CHAIN)]);
+    });
+
+    it("is named once when the transaction is known already", async () => {
+      await send("0xa", { nonce: 5 });
+      await run([entry("0xa", CHAIN)]);
+      expect(await open()).toMatchObject([
+        { kind: "transaction", hash: "0xa" },
+      ]);
+    });
+
+    it.each([
+      ["unconfirmed", 1, true],
+      ["unconfirmed", 25, false],
+      ["completed", 1, false],
+    ])("an API call that is %s for %d hours", async (status, hours, counts) => {
+      const at = new Date(Date.now() - hours * HOUR);
+      await sql`INSERT INTO direct_executions (id, organization_id, api_key_id, type, status, transaction_hash, network, created_at) VALUES (${`${PREFIX}call`}, ${ORG}, 'k', 'transfer', ${status}, '0x3', ${String(CHAIN)}, ${at})`;
+      expect(await open()).toEqual(counts ? [found("0x3", CHAIN)] : []);
+    });
   });
 });

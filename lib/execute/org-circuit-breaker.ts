@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, eq, isNotNull } from "drizzle-orm";
+import { and, eq, isNotNull, isNull } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { member, organization } from "@/lib/db/schema";
 import { restartOrgScheduleCounting } from "@/lib/schedule-service";
@@ -29,6 +29,9 @@ import { restartOrgScheduleCounting } from "@/lib/schedule-service";
 // an incident halt from an ordinary spend-cap rejection.
 export const ORG_HALTED_REASON =
   "Refused: your organization's circuit breaker is engaged. An Admin or the Owner can reset it.";
+
+// In `halted_by` while a delete of the organization holds the breaker.
+export const HALTED_BY_DELETE = "organization-delete";
 
 const RESET_ROLE_RANK: Record<string, number> = {
   member: 1,
@@ -83,7 +86,10 @@ export async function tripOrgCircuitBreaker(params: {
 }): Promise<TripResult> {
   return await db.transaction(async (tx) => {
     const [row] = await tx
-      .select({ haltedAt: organization.haltedAt })
+      .select({
+        haltedAt: organization.haltedAt,
+        haltedBy: organization.haltedBy,
+      })
       .from(organization)
       .where(eq(organization.id, params.organizationId))
       .for("update")
@@ -93,7 +99,21 @@ export async function tripOrgCircuitBreaker(params: {
       throw new Error("Organization not found");
     }
     if (row.haltedAt) {
-      return { tripped: false, haltedAt: row.haltedAt };
+      // A delete that fails takes only its own halt off, so this one takes
+      // over: somebody else wants the organization halted too.
+      const takesOver =
+        row.haltedBy === HALTED_BY_DELETE &&
+        params.byWorkflowId !== HALTED_BY_DELETE;
+      if (takesOver) {
+        await tx
+          .update(organization)
+          .set({
+            haltedReason: params.reason ?? null,
+            haltedBy: params.byWorkflowId ?? null,
+          })
+          .where(eq(organization.id, params.organizationId));
+      }
+      return { tripped: takesOver, haltedAt: row.haltedAt };
     }
 
     const now = new Date();
@@ -106,6 +126,31 @@ export async function tripOrgCircuitBreaker(params: {
       })
       .where(eq(organization.id, params.organizationId));
     return { tripped: true, haltedAt: now };
+  });
+}
+
+/** Takes off the halt a delete set; one that anybody else set stays on. */
+export async function releaseDeleteHalt(
+  organizationId: string,
+  haltedAt: Date
+): Promise<boolean> {
+  return await db.transaction(async (tx) => {
+    const [row] = await tx
+      .update(organization)
+      .set({ haltedAt: null, haltedReason: null, haltedBy: null })
+      .where(
+        and(
+          eq(organization.id, organizationId),
+          eq(organization.haltedAt, haltedAt),
+          eq(organization.haltedBy, HALTED_BY_DELETE),
+          isNull(organization.deletedAt)
+        )
+      )
+      .returning({ id: organization.id });
+    if (row) {
+      await restartOrgScheduleCounting(tx, organizationId);
+    }
+    return Boolean(row);
   });
 }
 

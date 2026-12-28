@@ -205,10 +205,10 @@ type DeleteParams = {
 // The Owner's row and the organization, locked: nothing that refers to the
 // organization can be added until the end, so the checks after this hold. For
 // a wallet only this lock does it: its row would go with the organization.
-async function lockAsOwner(
+export async function lockAsOwner(
   tx: Tx,
-  { organizationId, user }: DeleteParams
-): Promise<{ name: string } | null> {
+  { organizationId, user }: Pick<DeleteParams, "organizationId" | "user">
+): Promise<{ name: string; slug: string; haltedAt: Date | null } | null> {
   const [owner] = await tx
     .select({ role: member.role })
     .from(member)
@@ -225,7 +225,11 @@ async function lockAsOwner(
     return null;
   }
   const [org] = await tx
-    .select({ name: organization.name })
+    .select({
+      name: organization.name,
+      slug: organization.slug,
+      haltedAt: organization.haltedAt,
+    })
     .from(organization)
     .where(
       and(

@@ -1,11 +1,13 @@
 import { and, eq, isNull } from "drizzle-orm";
 import { db } from "@/lib/db";
 import {
+  organization,
   organizationSubscriptions,
   overageBillingRecords,
 } from "@/lib/db/schema";
 import {
   ErrorCategory,
+  logSystemError,
   logSystemWarn,
   logUserError,
   logWarn,
@@ -120,6 +122,33 @@ async function findSubscriptionByCustomerId(
   return rows[0];
 }
 
+async function isOrganizationDeleted(organizationId: string): Promise<boolean> {
+  const [row] = await db
+    .select({ deletedAt: organization.deletedAt })
+    .from(organization)
+    .where(eq(organization.id, organizationId))
+    .limit(1);
+  return (row?.deletedAt ?? null) !== null;
+}
+
+/** A checkout page that was still open when its organization was deleted. */
+async function endPlanOfDeletedOrganization(
+  organizationId: string,
+  providerSubscriptionId: string,
+  provider: BillingProvider
+): Promise<void> {
+  await provider.cancelSubscriptionNow(providerSubscriptionId);
+  logSystemError(
+    ErrorCategory.BILLING,
+    `${LOG_PREFIX} A plan was bought for a deleted organization; it was ended. Refund the payment and write to the buyer`,
+    new Error("Checkout completed for a deleted organization"),
+    {
+      org_id: organizationId,
+      provider_subscription_id: providerSubscriptionId,
+    }
+  );
+}
+
 export async function handleBillingEvent(
   event: BillingWebhookEvent,
   provider: BillingProvider
@@ -195,6 +224,15 @@ async function handleCheckoutCompleted(
     providerSubscriptionId
   );
 
+  if (await isOrganizationDeleted(organizationId)) {
+    await endPlanOfDeletedOrganization(
+      organizationId,
+      providerSubscriptionId,
+      provider
+    );
+    return;
+  }
+
   const details = await provider.getSubscriptionDetails(providerSubscriptionId);
   console.info(
     LOG_PREFIX,
@@ -256,16 +294,36 @@ async function handleCheckoutCompleted(
     ...(isTrialing && { trialStartedAt: new Date() }),
   };
 
-  await db
-    .insert(organizationSubscriptions)
-    .values({
+  const saved = await db.transaction(async (tx) => {
+    // Locked, so a delete comes either before this or sees the new plan.
+    const [org] = await tx
+      .select({ deletedAt: organization.deletedAt })
+      .from(organization)
+      .where(eq(organization.id, organizationId))
+      .for("share");
+    if (org?.deletedAt) {
+      return false;
+    }
+    await tx
+      .insert(organizationSubscriptions)
+      .values({
+        organizationId,
+        ...subscriptionData,
+      })
+      .onConflictDoUpdate({
+        target: organizationSubscriptions.organizationId,
+        set: subscriptionData,
+      });
+    return true;
+  });
+  if (!saved) {
+    await endPlanOfDeletedOrganization(
       organizationId,
-      ...subscriptionData,
-    })
-    .onConflictDoUpdate({
-      target: organizationSubscriptions.organizationId,
-      set: subscriptionData,
-    });
+      providerSubscriptionId,
+      provider
+    );
+    return;
+  }
 
   console.info(LOG_PREFIX, "Upserted subscription for org:", organizationId);
 
@@ -525,10 +583,11 @@ async function handleSubscriptionUpdated(
 /**
  * Charge the closing period's overage on a subscription that is ending.
  *
- * Never throws. The downgrade has to complete regardless: leaving an org on a
- * paid plan because a card was declined would hand it a plan it is not paying
- * for. An uncollected amount stays on the open invoice and is picked up by the
- * debt scan.
+ * Throws only for a deleted organization, so that the provider sends the event
+ * again. Otherwise the downgrade has to complete: leaving an org on a paid plan
+ * because a card was declined would hand it a plan it is not paying for. An
+ * uncollected amount stays on the open invoice and is picked up by the debt
+ * scan.
  */
 async function collectFinalPeriodOverageSafely(
   current: SubscriptionRow | undefined
@@ -551,6 +610,10 @@ async function collectFinalPeriodOverageSafely(
       current.providerCustomerId
     );
   } catch (error) {
+    // Its runs are erased later, so the provider must send this event again.
+    if (await isOrganizationDeleted(current.organizationId)) {
+      throw error;
+    }
     logSystemWarn(
       ErrorCategory.BILLING,
       `${LOG_PREFIX} Failed to bill the final period on cancellation (will be retried by scan)`,

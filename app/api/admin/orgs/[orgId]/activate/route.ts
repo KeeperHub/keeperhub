@@ -30,13 +30,18 @@ export async function POST(
         .select({
           id: organization.id,
           deactivatedAt: organization.deactivatedAt,
+          deletedAt: organization.deletedAt,
         })
         .from(organization)
         .where(eq(organization.id, orgId))
+        .for("update")
         .limit(1);
 
       if (!existing) {
         return { conflict: "not_found" as const };
+      }
+      if (existing.deletedAt) {
+        return { conflict: "deleted" as const };
       }
       if (!existing.deactivatedAt) {
         return { conflict: "not_deactivated" as const };
@@ -70,7 +75,12 @@ export async function POST(
         );
       }
       return NextResponse.json(
-        { error: "Organization is not deactivated" },
+        {
+          error:
+            result.conflict === "deleted"
+              ? "Organization is deleted"
+              : "Organization is not deactivated",
+        },
         { status: 409 }
       );
     }
