@@ -12,11 +12,23 @@ import { cn } from "@/lib/utils";
 
 /** The change against the previous period, in the number cards and the graphs. */
 
+/** In percent; null when there is nothing to compare with. */
 export function computeDelta(current: number, previous: number): number | null {
   if (previous === 0) {
-    return current > 0 ? 100 : null;
+    return null;
   }
   return ((current - previous) / previous) * 100;
+}
+
+/** A percentage of 0 or more as it is written: cut, not rounded, so 99.999 never reads as 100. */
+export function cutPercent(percent: number): number {
+  // The small part undoes float errors: 1.15 * 100 is 114.99999999999999.
+  return Math.floor(percent * 100 + 1e-6) / 100;
+}
+
+function changeText(delta: number): string {
+  const percent = cutPercent(Math.abs(delta));
+  return percent === 0 ? "<0.01%" : `${percent.toFixed(2)}%`;
 }
 
 type DeltaDisplayProps = {
@@ -51,7 +63,7 @@ export function DeltaDisplay({
       )}
     >
       <Icon className="size-3" />
-      {Math.abs(delta).toFixed(2)}%
+      {changeText(delta)}
     </span>
   );
 

@@ -40,7 +40,9 @@ const DATA: RunTimesResponse = {
   averageMs: 12_650,
   averageStartupMs: 12_650,
   averageExecutionMs: 1950,
-  previousAverageMs: 25_300,
+  previousAverageMs: 25_200,
+  previousAverageStartupMs: 25_200,
+  previousAverageExecutionMs: 2000,
   slowestRun: null,
   intervalMs: 3_600_000,
   buckets: [],
@@ -171,6 +173,57 @@ describe("the run times graphs", () => {
     expect(text()).toContain("12.6s");
     expect(text()).toContain("50.00%");
     expect(text()).toContain("2never started");
+  });
+
+  it("compare the averages as they are written", async () => {
+    url.chart = "startup-times";
+    answer = () =>
+      Response.json({
+        ...DATA,
+        averageStartupMs: 1049,
+        previousAverageStartupMs: 1000,
+      });
+    await render();
+    expect(text()).toContain("1.0s0%");
+  });
+
+  it.each([
+    [1060, 1060, 1060, "2.0s0%"],
+    // The sum of the cut parts is written with fewer digits than it has.
+    [3400, 540, 510, "3.9s0%"],
+    [45_600, 20_300, 19_500, "1m 05s0%"],
+  ])(
+    "compare a Total of %s and %s with %s as it is written",
+    async (startup, execution, earlier, shown) => {
+      url.chart = "total-run-times";
+      answer = () =>
+        Response.json({
+          ...DATA,
+          metric: "total",
+          averageStartupMs: startup,
+          averageExecutionMs: execution,
+          previousAverageStartupMs: startup,
+          previousAverageExecutionMs: earlier,
+        });
+      await render();
+      expect(text()).toContain(`Average${shown}`);
+    }
+  );
+
+  it.each([
+    [0.4, 500],
+    [500, 0.4],
+  ])("show no change from or to under a millisecond", async (now, before) => {
+    url.chart = "execution-times";
+    answer = () =>
+      Response.json({
+        ...DATA,
+        metric: "execution",
+        averageExecutionMs: now,
+        previousAverageExecutionMs: before,
+      });
+    await render();
+    expect(text()).not.toContain("%");
   });
 
   it("write the slowest run like the average, and link it above and in the list", async () => {

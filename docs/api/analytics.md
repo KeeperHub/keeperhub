@@ -265,6 +265,8 @@ It counts workflow runs created in the range that started and have ended. Direct
   "averageStartupMs": 12640,
   "averageExecutionMs": 1930,
   "previousAverageMs": 13040,
+  "previousAverageStartupMs": 13040,
+  "previousAverageExecutionMs": 1980,
   "slowestRun": {
     "executionId": "hjsuassmcb19zvfpzi38r",
     "workflowId": "y3y0xneior3njl90uoyih",
@@ -316,7 +318,7 @@ All lengths are in milliseconds, and averages can have decimals. `averageMs` and
 | Field | Description |
 |-------|-------------|
 | `recordedSince` | The organization's first run with a recorded start, or `null` when there is none |
-| `previousAverageMs` | The average of the period just before, or `null` while that period begins before `recordedSince` or has no runs |
+| `previousAverageMs`, `previousAverageStartupMs`, `previousAverageExecutionMs` | The averages of the period just before, or `null` while that period begins before `recordedSince` or has no runs. With `metric=execution`, `previousAverageStartupMs` is also `null` when no startup of that period is known |
 | `buckets` | The same time steps as the time series endpoint. A step without runs has `null` averages |
 | `slowestWorkflows` | Up to five workflows with the highest average |
 | `couldUseLowLatency` | Only for `startup`. Runs that would have been able to use Low latency but did not have it on, or not in their plan, and how long their runner took to start. Like the graph, it counts only runs whose `startupMs` is known |
@@ -501,6 +503,7 @@ A bare array, with no envelope:
     "error": null,
     "iterationIndex": null,
     "forEachNodeId": null,
+    "canRunAtOnce": false,
     "network": null,
     "gasCostWei": null,
     "sponsored": false,
@@ -512,6 +515,8 @@ A bare array, with no envelope:
   }
 ]
 ```
+
+`canRunAtOnce` is `true` for a For Each step whose settings let its iterations run at the same time, and `false` for every other step.
 
 `rpcOrigin` says which endpoint served the step's RPC calls: `org` for one of the organization's own endpoints, named by `rpcConfigId` and `rpcConfigName`, or `platform` for KeeperHub. It is `null` for steps that made no RPC call. `rpcConfigName` is `null` when the endpoint has since been removed. `rpcFailedOver` is `true` when one of the step's own calls moved from the primary endpoint to the fallback.
 

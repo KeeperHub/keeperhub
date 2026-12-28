@@ -321,6 +321,7 @@ const step = (
   error: null,
   iterationIndex: null,
   forEachNodeId: null,
+  canRunAtOnce: false,
   network: null,
   gasCostWei: null,
   sponsored: false,
@@ -367,7 +368,7 @@ describe("the lengths of a loop in an opened row", () => {
 
   it("are left out where a step may be under the wrong iteration", async () => {
     await openWith([
-      step("loop", 0, 0, loop),
+      step("loop", 0, 0, { ...loop, canRunAtOnce: true }),
       step("inner", 100, 100, { ...loop, ...inside("loop", 0) }),
       step("inner", 2000, 2000, {
         ...loop,
@@ -389,8 +390,12 @@ describe("a loop inside a loop in an opened row", () => {
   const loopText = (index: number): string | null | undefined =>
     container.querySelectorAll('[data-testid="analytics-step"]')[index]
       ?.textContent;
-  const nested = (outerCount: number, status = "success") => [
-    step("loop", 0, 0, loop),
+  const nested = (
+    outerCount: number,
+    status = "success",
+    canRunAtOnce = false
+  ) => [
+    step("loop", 0, 0, { ...loop, canRunAtOnce }),
     ...Array.from({ length: outerCount }, (_, index) => [
       step("inner", 100 + index * 2000, 100 + index * 2000, {
         ...loop,
@@ -412,17 +417,42 @@ describe("a loop inside a loop in an opened row", () => {
   });
 
   it("has no lengths further in when the steps may be mixed up", async () => {
-    await openWith(nested(2));
+    await openWith(nested(2, "success", true));
     await click("Iteration 1");
     expect(iterations()).toEqual(["Iteration 1", "Iteration 1", "Iteration 2"]);
     // The loop inside: its name and start time, then its first iteration.
     expect(loopText(1)).toMatch(/\d{2}:\d{2}:\d{2}( [AP]M)?Iteration 1/);
   });
 
+  it("has its lengths when the iterations ran one after the other", async () => {
+    await openWith(nested(2));
+    await click("Iteration 1");
+    expect(iterations()).toEqual([
+      "Iteration 11.3s",
+      "Iteration 11.2s",
+      "Iteration 21.3s",
+    ]);
+  });
+
   it("marks the closed loop and iteration when a step inside failed", async () => {
     await openWith(nested(1, "error"));
     expect(loopText(0)).toContain("Failed");
     expect(loopText(0)).toContain("Iteration 1failed");
+  });
+});
+
+describe("the name of a step in an opened row", () => {
+  it("is without its type, which is there only for a step without a name", async () => {
+    await openWith([
+      step("a", 0, 1000, { nodeName: "Read price", nodeType: "web3/read" }),
+      step("b", 1000, 2000, { nodeName: "", nodeType: "web3/write" }),
+    ]);
+    const texts = [
+      ...container.querySelectorAll('[data-testid="analytics-step"]'),
+    ].map((entry) => entry.textContent);
+    expect(texts[0]).toContain("Read price");
+    expect(texts[0]).not.toContain("web3/read");
+    expect(texts[1]).toContain("web3/write");
   });
 });
 
@@ -738,6 +768,14 @@ describe("rows that are not finished", () => {
     store.set(analyticsRunsErrorAtom, { message: "Too long", page: 3 });
     await wait();
     expect(asked("/runs?")[0]).toContain("page=3");
+  });
+
+  it("ask nothing more once the page has closed", async () => {
+    rows = [run("a", PENDING)];
+    await start();
+    act(() => root.unmount());
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(calls()).toEqual([]);
   });
 
   it("ask nothing when every run has ended", async () => {

@@ -43,6 +43,7 @@ import { RpcOrigin } from "@/lib/rpc/engine/types";
 import { redactAllUrls, redactSecretUrls } from "@/lib/rpc/scrub-rpc-urls";
 import { skipReasonOf } from "@/lib/workflow/executor/run-outcome-keys";
 import { loadWaitingRunInfo } from "@/lib/workflow/executor/waiting-runs";
+import { canRunAtOnce } from "@/lib/workflow/nodes/for-each/iteration-grouping";
 import { skippedRefusalsSql } from "@/lib/workflow/refused-runs";
 import { blockRunInputSql } from "@/lib/workflow/run-times";
 import { executionLogNotDeleted } from "@/lib/workflow/soft-delete";
@@ -2841,6 +2842,8 @@ export async function getStepLogs(
       error: workflowExecutionLogs.error,
       iterationIndex: workflowExecutionLogs.iterationIndex,
       forEachNodeId: workflowExecutionLogs.forEachNodeId,
+      // Only these two: the input can hold the whole list of the loop.
+      forEachSettings: sql<unknown>`CASE WHEN ${workflowExecutionLogs.nodeType} = 'For Each' THEN jsonb_build_object('concurrency', ${workflowExecutionLogs.input}->'concurrency', 'concurrencyLimit', ${workflowExecutionLogs.input}->'concurrencyLimit') END`,
       network: sql<string | null>`${stepNetwork}`,
       // Native gas cost this step's transaction incurred, preferring the
       // sponsorship ledger and falling back to what the step itself reported.
@@ -2897,6 +2900,7 @@ export async function getStepLogs(
     error: redactStepLogError(row.error, row.nodeType),
     iterationIndex: row.iterationIndex,
     forEachNodeId: row.forEachNodeId,
+    canRunAtOnce: canRunAtOnce(row.forEachSettings),
     network: row.network,
     gasCostWei: row.sponsoredGasWei ?? row.stepGasWei,
     // Only ledger-backed gas is sponsored; a step's own receipt means the

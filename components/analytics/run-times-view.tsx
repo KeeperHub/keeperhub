@@ -16,7 +16,9 @@ import {
   recordedSinceText,
   type ShownAverages,
   shortDay,
+  shownAverage,
   shownAverages,
+  shownPreviousAverages,
   showsLowLatencyUse,
   slowestRunHref,
 } from "@/lib/analytics/run-times-view";
@@ -55,12 +57,25 @@ const EMPTY_TEXT: Record<RunTimesMetric, string> = {
 };
 
 /** The change against the period before: faster is green, slower is red. */
-function Change({ data }: { data: RunTimesResponse }): ReactNode {
+function Change({
+  data,
+  averages,
+}: {
+  data: RunTimesResponse;
+  averages: ShownAverages;
+}): ReactNode {
   const range = useAtomValue(analyticsRangeAtom);
-  if (data.averageMs === null || data.previousAverageMs === null) {
+  const before = shownPreviousAverages(data);
+  // "<1ms" has no known size, so there is no change to or from it.
+  if (before === null || averages[data.metric] === 0) {
     return null;
   }
-  const delta = computeDelta(data.averageMs, data.previousAverageMs);
+  // From the values as they are written, so equal ones never show a change.
+  // A Total is cut once more, because its two parts add up to a finer value.
+  const delta = computeDelta(
+    shownAverage(averages[data.metric]),
+    shownAverage(before[data.metric])
+  );
   if (delta === null) {
     return null;
   }
@@ -138,7 +153,7 @@ function Figures({
           <span className="font-semibold text-foreground text-sm">
             {averageText(averages[metric])}
           </span>
-          <Change data={data} />
+          <Change averages={averages} data={data} />
         </span>
       ) : null}
       {averages && metric === "total" ? (

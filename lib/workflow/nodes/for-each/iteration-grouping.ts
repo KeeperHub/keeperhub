@@ -236,7 +236,7 @@ export function groupLogsByIteration<T extends IterationLogFields>(
 }
 
 /** Whether more than one iteration has a loop inside. */
-export function hasSeveralInnerLoops<T extends IterationLogFields>(
+function hasSeveralInnerLoops<T extends IterationLogFields>(
   iterations: IterationGroup<T>[]
 ): boolean {
   const withLoopInside = iterations.filter(({ logs }) =>
@@ -246,23 +246,30 @@ export function hasSeveralInnerLoops<T extends IterationLogFields>(
 }
 
 /**
- * Whether steps of the loops inside can be under the wrong iteration. They are
- * placed by start time alone, which fails when iterations ran at the same time.
- * A For Each step's input is its settings; one too large to be sent says nothing.
+ * Whether a loop's iterations can have run at the same time. A For Each step's
+ * input is its settings; one too large to be sent says nothing.
  */
-export function hasMixedInnerSteps<T extends IterationLogFields>(
-  forEachLog: T & { input?: unknown },
-  iterations: IterationGroup<T>[]
-): boolean {
-  const { concurrency, concurrencyLimit } = (forEachLog.input ?? {}) as {
+export function canRunAtOnce(forEachInput: unknown): boolean {
+  const { concurrency, concurrencyLimit } = (forEachInput ?? {}) as {
     concurrency?: unknown;
     concurrencyLimit?: unknown;
   };
-  const canHaveRunAtOnce =
+  return (
     concurrency === "parallel" ||
     (concurrency === "custom" && Number(concurrencyLimit) > 1) ||
-    isTruncatedOutput(forEachLog.input);
-  return canHaveRunAtOnce && hasSeveralInnerLoops(iterations);
+    isTruncatedOutput(forEachInput)
+  );
+}
+
+/**
+ * Whether steps of the loops inside can be under the wrong iteration. They are
+ * placed by start time alone, which fails when iterations ran at the same time.
+ */
+export function hasMixedInnerSteps<T extends IterationLogFields>(
+  mayOverlap: boolean,
+  iterations: IterationGroup<T>[]
+): boolean {
+  return mayOverlap && hasSeveralInnerLoops(iterations);
 }
 
 /** Whether one of these steps failed, or one in the loops inside them. */

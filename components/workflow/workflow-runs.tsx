@@ -81,6 +81,7 @@ import {
 } from "@/lib/workflow/execution-page-merge";
 import {
   buildChildLogsLookup,
+  canRunAtOnce,
   type ChildLogsLookup,
   FOR_EACH_GROUP_TYPE,
   groupLogsByIteration,
@@ -859,7 +860,9 @@ function ForEachLogGroup({
     }),
     [iterations, lookup]
   );
-  const isMixed = isInsideMixed || hasMixedInnerSteps(forEachLog, iterations);
+  const isMixed =
+    isInsideMixed ||
+    hasMixedInnerSteps(canRunAtOnce(forEachLog.input), iterations);
   const displayLog: ExecutionLog = {
     ...forEachLog,
     status: iterationsFailed.includes(true) ? "error" : forEachLog.status,

@@ -30,6 +30,8 @@ function response(extra: Partial<RunTimesResponse> = {}): RunTimesResponse {
     averageStartupMs: 12_650,
     averageExecutionMs: 1950,
     previousAverageMs: null,
+    previousAverageStartupMs: null,
+    previousAverageExecutionMs: null,
     slowestRun: null,
     intervalMs: 86_400_000,
     buckets: [],

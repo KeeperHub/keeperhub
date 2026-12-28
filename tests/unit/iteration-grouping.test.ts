@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildChildLogsLookup,
   buildIterationGroups,
+  canRunAtOnce,
   groupLogsByIteration,
   hasFailedStep,
   hasMixedInnerSteps,
@@ -980,18 +981,26 @@ describe("iterationsLengthMs", () => {
         });
       const outer = { ...loop("outer", 0), input };
       const { iterations } = loopOf([outer, inner(0, 1), inner(1, 2)]);
-      expect(hasMixedInnerSteps(outer, iterations)).toBe(expected);
+      expect(hasMixedInnerSteps(canRunAtOnce(input), iterations)).toBe(
+        expected
+      );
       // One iteration, or none with a loop inside, has nothing to mix up.
-      expect(hasMixedInnerSteps(outer, iterations.slice(0, 1))).toBe(false);
+      expect(
+        hasMixedInnerSteps(canRunAtOnce(input), iterations.slice(0, 1))
+      ).toBe(false);
       const plain = loopOf([
         outer,
         step("outer", 0, [1, 2]),
         step("outer", 1, [1, 3]),
       ]);
-      expect(hasMixedInnerSteps(outer, plain.iterations)).toBe(false);
+      expect(hasMixedInnerSteps(canRunAtOnce(input), plain.iterations)).toBe(
+        false
+      );
       // Only one of the iterations reached the loop inside.
       const one = loopOf([outer, inner(0, 1), step("outer", 1, [1, 3])]);
-      expect(hasMixedInnerSteps(outer, one.iterations)).toBe(false);
+      expect(hasMixedInnerSteps(canRunAtOnce(input), one.iterations)).toBe(
+        false
+      );
     }
   );
 });

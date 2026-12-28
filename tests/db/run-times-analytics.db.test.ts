@@ -1,5 +1,5 @@
 import "dotenv/config";
-import { sql } from "drizzle-orm";
+import { type SQL, sql } from "drizzle-orm";
 import {
   afterAll,
   beforeAll,
@@ -24,14 +24,15 @@ vi.mock("@/lib/logging", async (importOriginal) => ({
   logSystemWarn: warn,
 }));
 
-import { eq, inArray } from "drizzle-orm";
+import { eq, inArray, like } from "drizzle-orm";
+import { PgDialect } from "drizzle-orm/pg-core";
 import { NextRequest } from "next/server";
 import type { Sql } from "postgres";
 import { GET as getFacets } from "@/app/api/analytics/facets/route";
 import { GET as getRunTimesRoute } from "@/app/api/analytics/run-times/route";
 import { GET as listRuns } from "@/app/api/analytics/runs/route";
 import { __resetAnalyticsCacheForTest } from "@/lib/analytics/cache";
-import { bucketSkeleton } from "@/lib/analytics/queries";
+import { bucketSkeleton, getStepLogs } from "@/lib/analytics/queries";
 import {
   __resetRecordedSinceForTest,
   getRunTimes,
@@ -43,6 +44,7 @@ import {
   organization,
   projects,
   users,
+  workflowExecutionLogs,
   workflowExecutions,
   workflows,
 } from "@/lib/db/schema";
@@ -184,14 +186,14 @@ function shown(run: Stored): Shown {
 }
 
 async function cleanup(): Promise<void> {
-  const ids = [`${ID}_a`, `${ID}_b`, OTHER];
+  const own = `${ID}_%`;
   await db
     .delete(workflowExecutions)
-    .where(inArray(workflowExecutions.workflowId, ids));
+    .where(like(workflowExecutions.workflowId, own));
   await db
     .delete(directExecutions)
     .where(eq(directExecutions.organizationId, ID));
-  await db.delete(workflows).where(inArray(workflows.id, ids));
+  await db.delete(workflows).where(like(workflows.id, own));
   await db.delete(projects).where(eq(projects.id, ID));
   await db.delete(organization).where(inArray(organization.id, [ID, OTHER]));
   await db.delete(users).where(eq(users.id, ID));
@@ -439,6 +441,122 @@ describe("the counts beside the filters", () => {
   });
 });
 
+describe("the steps of a run", () => {
+  it("say which loops can have run their iterations at the same time", async () => {
+    const executionId = `${ID}_0000`;
+    const step = (nodeId: string, nodeType: string, input: unknown) => ({
+      id: `${ID}_${nodeId}`,
+      executionId,
+      nodeId,
+      nodeName: nodeId,
+      nodeType,
+      status: "success" as const,
+      input,
+    });
+    const parallel = { concurrency: "parallel" };
+    await db.insert(workflowExecutionLogs).values([
+      step("parallel", "For Each", parallel),
+      step("sequential", "For Each", { concurrency: "sequential" }),
+      step("limited", "For Each", {
+        concurrency: "custom",
+        concurrencyLimit: 3,
+      }),
+      step("other", "action", parallel),
+    ]);
+    const steps = await getStepLogs(executionId, ID);
+    await db
+      .delete(workflowExecutionLogs)
+      .where(eq(workflowExecutionLogs.executionId, executionId));
+    expect(
+      Object.fromEntries(steps.map((s) => [s.nodeId, s.canRunAtOnce]))
+    ).toEqual({
+      parallel: true,
+      sequential: false,
+      limited: true,
+      other: false,
+    });
+    expect(steps[0]).not.toHaveProperty("input");
+  });
+});
+
+describe("the indexes of the run times", () => {
+  const MANY = `${OTHER}_many_`;
+  const settle = () =>
+    db.execute(sql`VACUUM (ANALYZE) workflow_executions, workflows`);
+
+  // Enough workflows and runs of another organization that a scan over all is the slow way.
+  beforeAll(async () => {
+    await db.execute(sql`
+      INSERT INTO workflows (id, name, user_id, organization_id, nodes, edges)
+      SELECT ${MANY} || n, 'Many', ${ID}, ${OTHER}, '[]', '[]' FROM generate_series(0, 199) n`);
+    await db.execute(sql`
+      INSERT INTO workflow_executions (id, workflow_id, user_id, status, started_at, completed_at, duration, execution_started_at, start_type)
+      SELECT ${MANY} || n, ${MANY} || n % 200, ${ID}, CASE WHEN n % 10 = 0 THEN 'error' ELSE 'success' END, t, t + interval '9 seconds', 900,
+             CASE WHEN n % 10 > 0 THEN t + interval '8 seconds' END, 'standard'
+        FROM (SELECT n, now()::timestamp - n * interval '4 seconds' AS t FROM generate_series(1, 20000) n) AS made`);
+    await settle();
+  }, 60_000);
+  afterAll(async () => {
+    const many = `${MANY}%`;
+    await db.execute(
+      sql`DELETE FROM workflow_executions WHERE workflow_id LIKE ${many}`
+    );
+    await db.execute(sql`DELETE FROM workflows WHERE id LIKE ${many}`);
+    await settle();
+  }, 60_000);
+
+  /** The queries of one request, as they were sent. */
+  async function sentQueries(): Promise<SQL[]> {
+    const sent: SQL[] = [];
+    const transaction = db.transaction.bind(db);
+    const spy = vi.spyOn(db, "transaction").mockImplementation((work, config) =>
+      transaction((tx) => {
+        const execute = tx.execute.bind(tx);
+        vi.spyOn(tx, "execute").mockImplementation((query) => {
+          sent.push(query as SQL);
+          return execute(query);
+        });
+        return work(tx);
+      }, config)
+    );
+    try {
+      const answer = await get(getRunTimesRoute, "metric=startup&range=24h");
+      expect(answer.status).toBe(200);
+    } finally {
+      spy.mockRestore();
+    }
+    return sent;
+  }
+
+  async function planOf(query: SQL): Promise<string> {
+    const rows = await db.transaction(async (tx) => {
+      // Another connection's open snapshot could otherwise change the kind of scan.
+      await tx.execute(sql`SET LOCAL enable_bitmapscan = off`);
+      return await tx.execute(sql`EXPLAIN ${query}`);
+    });
+    return rows.map((row) => Object.values(row)[0]).join("\n");
+  }
+
+  it("are used by the graph and by the never started count", async () => {
+    const sent = await sentQueries();
+    const text = (query: SQL): string => new PgDialect().sqlToQuery(query).sql;
+    const groups = sent.filter((q) =>
+      text(q).includes("GROUPING SETS ((bucket)")
+    );
+    const neverStarted = sent.filter((q) =>
+      text(q).includes("COUNT(*) AS value")
+    );
+    expect([groups.length, neverStarted.length]).toEqual([1, 1]);
+    // With a column that is not in the index, this would not be index-only.
+    expect(await planOf(groups[0])).toContain(
+      "Index Only Scan using idx_workflow_executions_started "
+    );
+    expect(await planOf(neverStarted[0])).toContain(
+      "Index Scan using idx_workflow_executions_never_started "
+    );
+  });
+});
+
 describe("run times", () => {
   const ENDED = SHOWN.filter((run) => {
     const row = RUNS.find((r) => r.id === run.id) as Stored;
@@ -582,6 +700,10 @@ describe("run times", () => {
       runTimes(`metric=startup&${range(middle - 100 * 7001, middle)}`),
     ]);
     expect(now.previousAverageMs).toBeCloseTo(before.averageMs as number, 6);
+    expect(now).toMatchObject({
+      previousAverageStartupMs: before.averageStartupMs,
+      previousAverageExecutionMs: before.averageExecutionMs,
+    });
     const [first] = now.slowestWorkflows;
     const earlier = before.slowestWorkflows.find(
       (w) => w.workflowId === first?.workflowId
@@ -732,6 +854,17 @@ describe("the time limit", () => {
       error: "This took too long. Choose a shorter range.",
     });
     expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops one query that is too slow by itself", async () => {
+    const started = performance.now();
+    const error = await withTimeLimit(
+      "Test",
+      (run) => run((client) => client.execute(sql`SELECT pg_sleep(2)`)),
+      500
+    ).catch((caught: unknown) => caught);
+    expect(performance.now() - started).toBeLessThan(1500);
+    expect(timeLimitResponse(error)?.status).toBe(503);
   });
 
   it("only reads, and leaves other errors alone", async () => {

@@ -45,6 +45,11 @@ export type ShownAverages = {
   total: number;
 };
 
+/** The value formatAverageDuration writes; under a millisecond it has three decimals. */
+export function shownAverage(ms: number): number {
+  return ms < 1 ? Math.floor(ms * 1000) / 1000 : cutAverage(ms);
+}
+
 /** The averages of a range or of one bar; null when no run is in it. */
 export function shownAverages(of: {
   averageStartupMs: number | null;
@@ -66,15 +71,25 @@ export function workflowAverageText(
   return averageText(shownAverages(workflow)?.[metric] ?? workflow.averageMs);
 }
 
+/** The averages of the period before, as they are written. */
+export function shownPreviousAverages(
+  of: Pick<
+    RunTimesResponse,
+    "previousAverageStartupMs" | "previousAverageExecutionMs"
+  >
+): ShownAverages | null {
+  return shownAverages({
+    averageStartupMs: of.previousAverageStartupMs,
+    averageExecutionMs: of.previousAverageExecutionMs,
+  });
+}
+
 /** The same for the period before; a dash when there is none. */
 export function previousAverageText(
   workflow: SlowestWorkflow,
   metric: RunTimesMetric
 ): string {
-  const before = shownAverages({
-    averageStartupMs: workflow.previousAverageStartupMs,
-    averageExecutionMs: workflow.previousAverageExecutionMs,
-  });
+  const before = shownPreviousAverages(workflow);
   return before ? averageText(before[metric]) : "-";
 }
 

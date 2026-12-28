@@ -324,6 +324,7 @@ async function computeRunTimes(
     run
   );
 
+  const before = previousAverages.get(null);
   const all = groups.find((row) => !(row.bucket || row.workflow_id));
   const byBucket = new Map(
     groups.flatMap((row) =>
@@ -354,7 +355,9 @@ async function computeRunTimes(
     recordedSince: recordedSince?.toISOString() ?? null,
     runCount: Number(all?.runs ?? 0),
     ...averagesOf(metric, all),
-    previousAverageMs: previousAverages.get(null)?.averageMs ?? null,
+    previousAverageMs: before?.averageMs ?? null,
+    previousAverageStartupMs: before?.averageStartupMs ?? null,
+    previousAverageExecutionMs: before?.averageExecutionMs ?? null,
     slowestRun: slowestRunOf(all),
     intervalMs,
     buckets: timestamps.map((timestamp) => {
@@ -371,7 +374,7 @@ async function computeRunTimes(
     slowestWorkflows: workflowRows.flatMap((row): SlowestWorkflow[] => {
       const slowestRun = slowestRunOf(row);
       const now = averagesOf(metric, row);
-      const before = previousAverages.get(row.workflow_id);
+      const earlier = previousAverages.get(row.workflow_id);
       return slowestRun
         ? [
             {
@@ -381,9 +384,9 @@ async function computeRunTimes(
               averageMs: now.averageMs ?? 0,
               averageStartupMs: now.averageStartupMs,
               averageExecutionMs: now.averageExecutionMs ?? 0,
-              previousAverageMs: before?.averageMs ?? null,
-              previousAverageStartupMs: before?.averageStartupMs ?? null,
-              previousAverageExecutionMs: before?.averageExecutionMs ?? null,
+              previousAverageMs: earlier?.averageMs ?? null,
+              previousAverageStartupMs: earlier?.averageStartupMs ?? null,
+              previousAverageExecutionMs: earlier?.averageExecutionMs ?? null,
               slowestRun,
               lowLatencyRequestedCount: Number(row.requested),
               lowLatencyUsedCount: Number(row.used),

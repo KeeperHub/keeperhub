@@ -298,6 +298,8 @@ export type StepLog = {
   error: string | null;
   iterationIndex: number | null;
   forEachNodeId: string | null;
+  /** A For Each step whose iterations can have run at the same time. */
+  canRunAtOnce: boolean;
   /** Chain id this step ran on, when it was an on-chain write. */
   network: string | null;
   /** Native gas cost (wei) of this step's transaction, when known. */
@@ -436,6 +438,8 @@ export type RunTimesResponse = {
   averageExecutionMs: number | null;
   /** Null while the previous period starts before `recordedSince`. */
   previousAverageMs: number | null;
+  previousAverageStartupMs: number | null;
+  previousAverageExecutionMs: number | null;
   slowestRun: SlowestRun | null;
   intervalMs: number;
   buckets: RunTimesBucket[];

@@ -16,6 +16,7 @@ import {
   formatGasSplit,
   walletShareWei,
 } from "@/lib/analytics/format-gas";
+import { shownAverage } from "@/lib/analytics/run-times-view";
 import {
   analyticsLoadingAtom,
   analyticsRangeAtom,
@@ -31,6 +32,7 @@ import { ExactFigure } from "./exact-figure";
 import {
   COMPARISON_LABELS,
   computeDelta,
+  cutPercent,
   DeltaDisplay,
 } from "./period-comparison";
 
@@ -233,10 +235,10 @@ export function KpiCards(): ReactNode {
       ? computeDelta(summary.totalRuns, prev.totalRuns)
       : null;
 
-    const currentRate = summary.successRate * 100;
+    const currentRate = cutPercent(summary.successRate * 100);
     const prevRate =
       prev && prev.totalRuns > 0
-        ? (prev.successCount / prev.totalRuns) * 100
+        ? cutPercent((prev.successCount / prev.totalRuns) * 100)
         : 0;
     const successRateDelta = prev ? computeDelta(currentRate, prevRate) : null;
 
@@ -244,7 +246,10 @@ export function KpiCards(): ReactNode {
       prev?.avgDurationMs !== null &&
       prev?.avgDurationMs !== undefined &&
       summary.avgDurationMs !== null
-        ? computeDelta(summary.avgDurationMs, prev.avgDurationMs)
+        ? computeDelta(
+            shownAverage(summary.avgDurationMs),
+            shownAverage(prev.avgDurationMs)
+          )
         : null;
 
     const totalGasWei = summary.totalGasWei;
@@ -275,7 +280,7 @@ export function KpiCards(): ReactNode {
         key: "success-rate",
         icon: <CheckCircle2 className="size-5" />,
         label: "Success Rate",
-        value: `${(summary.successRate * 100).toFixed(2)}%`,
+        value: `${currentRate.toFixed(2)}%`,
         delta: successRateDelta,
         deltaTooltip: deltaTooltip("success rate"),
         invertDeltaColor: false,

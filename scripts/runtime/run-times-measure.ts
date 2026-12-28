@@ -10,9 +10,14 @@
  * another one. One in ten is from before the start times were stored.
  */
 import postgres from "postgres";
+import { assertLocalDb } from "../lib/local-db";
 
-/** Not imported from tests/, which the image build leaves out. */
-function assertTestDatabase(databaseUrl: string): void {
+function assertLocalTestDb(databaseUrl: string): void {
+  assertLocalDb(databaseUrl, "run-times-measure");
+  // The driver reads these parts in its own way, so the checks could see another database.
+  if (databaseUrl.includes("?") || databaseUrl.split("@").length > 2) {
+    throw new Error("Refusing a DATABASE_URL with parameters or a second @");
+  }
   const name = new URL(databaseUrl).pathname.slice(1);
   if (!name.startsWith("keeperhub_test")) {
     throw new Error(`Refusing to run against database "${name}"`);
@@ -20,7 +25,7 @@ function assertTestDatabase(databaseUrl: string): void {
 }
 
 const url = process.env.DATABASE_URL ?? "";
-assertTestDatabase(url);
+assertLocalTestDb(url);
 const connect = (to: string) =>
   postgres(to, { max: 1, onnotice: () => undefined });
 type Client = ReturnType<typeof connect>;
@@ -159,7 +164,7 @@ async function writes(): Promise<void> {
   const name = new URL(url).pathname.slice(1);
   const copyUrl = new URL(url);
   copyUrl.pathname = `/${name}_without`;
-  assertTestDatabase(copyUrl.href);
+  assertLocalTestDb(copyUrl.href);
   const copy = connect(copyUrl.href);
   await setIndexes(db, true);
   await setIndexes(copy, false);

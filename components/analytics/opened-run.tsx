@@ -46,7 +46,7 @@ import {
   FOR_EACH_GROUP_TYPE,
   groupLogsByIteration,
   hasFailedStep,
-  hasSeveralInnerLoops,
+  hasMixedInnerSteps,
   type IterationGroup,
   iterationsLengthMs,
 } from "@/lib/workflow/nodes/for-each/iteration-grouping";
@@ -299,9 +299,9 @@ function StepList({
           );
         }
         const { forEachLog, iterations, collectLog } = entry;
-        // Without the loop's settings, its iterations may have run at the same
-        // time, and then steps of the loops inside can be under the wrong one.
-        const isMixed = isInsideMixed || hasSeveralInnerLoops(iterations);
+        const isMixed =
+          isInsideMixed ||
+          hasMixedInnerSteps(forEachLog.canRunAtOnce, iterations);
         // The loop's own step ends at once, so its length is its iterations'.
         const ownMs =
           iterations.length > 0
