@@ -46,7 +46,6 @@ scripts/dev-login.ts
 scripts/dev-login-browser.ts
 # Imports from tests/, which is excluded above.
 scripts/generate-workflow-canonical-fixtures.ts
-scripts/runtime/run-times-measure.ts
 
 # Dev-only config files
 playwright.config.ts

@@ -10,7 +10,14 @@
  * another one. One in ten is from before the start times were stored.
  */
 import postgres from "postgres";
-import { assertTestDatabase } from "../../tests/utils/assert-test-database";
+
+/** Not imported from tests/, which the image build leaves out. */
+function assertTestDatabase(databaseUrl: string): void {
+  const name = new URL(databaseUrl).pathname.slice(1);
+  if (!name.startsWith("keeperhub_test")) {
+    throw new Error(`Refusing to run against database "${name}"`);
+  }
+}
 
 const url = process.env.DATABASE_URL ?? "";
 assertTestDatabase(url);
