@@ -59,6 +59,16 @@ export type InvoiceItem = {
   pdfUrl: string | null;
 };
 
+export type OpenInvoice = {
+  id: string;
+  /** What is left to pay, in the currency's smallest unit. */
+  amountDue: number;
+  currency: string;
+  /** The provider's page where it can be paid. */
+  url: string | null;
+  subscriptionId: string | undefined;
+};
+
 export type ListInvoicesParams = {
   customerId: string;
   limit: number;
@@ -151,6 +161,9 @@ export interface BillingProvider {
   getSubscriptionDetails(subscriptionId: string): Promise<SubscriptionDetails>;
 
   listInvoices(params: ListInvoicesParams): Promise<ListInvoicesResult>;
+
+  /** Every invoice of the customer that still waits for payment. */
+  listOpenInvoices(customerId: string): Promise<OpenInvoice[]>;
 
   updateSubscription(
     subscriptionId: string,

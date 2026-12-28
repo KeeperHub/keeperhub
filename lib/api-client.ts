@@ -11,6 +11,7 @@ import type {
   NodeExecutionStatus,
   WorkflowExecutionStatus,
 } from "@/lib/errors/execution-status";
+import type { DeleteContents } from "@/lib/org/delete-contents-types";
 import type { Page } from "@/lib/pagination";
 import { refetchSidebarIfTriggerChanged } from "@/lib/refetch-sidebar";
 import type { RpcOrigin } from "@/lib/rpc/engine/types";
@@ -795,6 +796,26 @@ export function getOrganizationDeletion(
   organizationId: string
 ): Promise<Response> {
   return fetch(deletionPath(organizationId), { cache: "no-store" });
+}
+
+/**
+ * What is still in the organization; reads many networks, so it is slow. Its
+ * errors can be shown as they are.
+ */
+export async function getOrganizationContents(
+  organizationId: string
+): Promise<DeleteContents> {
+  const response = await fetch(`${deletionPath(organizationId)}/contents`, {
+    cache: "no-store",
+  }).catch(() => null);
+  // A slow check can end at a gateway, which answers with a page of its own.
+  const body = await response?.json().catch(() => null);
+  if (!(response?.ok && body)) {
+    throw new Error(
+      body?.error ?? "We could not check what is still in it. Try again later."
+    );
+  }
+  return body as DeleteContents;
 }
 
 /** Whether the user is still in the organization; undefined when unknown. */

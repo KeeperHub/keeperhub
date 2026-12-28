@@ -1,0 +1,269 @@
+import "server-only";
+
+import { and, eq, gt, inArray } from "drizzle-orm";
+import { PAYG_PAYMENT_STATUS } from "@/lib/billing/payg/constants";
+import { db } from "@/lib/db";
+import {
+  chains,
+  organizationWallets,
+  type PendingTransaction,
+  paygPayments,
+  pendingTransactions,
+  tempoHeldPayments,
+} from "@/lib/db/schema";
+import { ErrorCategory, logSystemWarn } from "@/lib/logging";
+import { PlatformRpcPurpose, platformScope, rpc } from "@/lib/rpc/engine";
+
+const SCOPE = platformScope(PlatformRpcPurpose.ORGANIZATION_DELETE);
+// Unused this long after sending, and unknown to every connection: dropped.
+const DROPPED_AFTER_MS = 24 * 60 * 60 * 1000;
+
+export type OpenPayment =
+  | { kind: "transaction"; chainId: number; hash: string; nonce: number }
+  | { kind: "held"; chainId: number; id: string }
+  | { kind: "payg"; chainId: number; executionId: string };
+
+export type OpenPayments = {
+  open: OpenPayment[];
+  /** Networks that could not say whether a payment is still open. */
+  unreadable: number[];
+};
+
+/** Every hash signed at the row's nonce: each of them could still land. */
+function hashesOf(row: PendingTransaction): string[] {
+  return [
+    ...new Set([
+      row.txHash,
+      ...row.bundleRuns.flatMap((run) => [
+        ...run.hashes,
+        ...(run.public ? [run.public.hash] : []),
+      ]),
+    ]),
+  ];
+}
+
+type EvmManager = Awaited<ReturnType<typeof rpc.evm>>["manager"];
+
+/** Whether any of KeeperHub's connections knows one of these transactions. */
+async function isKnown(
+  manager: EvmManager,
+  hashes: string[]
+): Promise<boolean> {
+  const primary = manager.getProvider();
+  const fallback = manager.getFallbackProvider();
+  const providers =
+    fallback && fallback !== primary ? [primary, fallback] : [primary];
+  const answers = await Promise.all(
+    providers.flatMap((provider) =>
+      // Asked directly: only whether there is one matters, not its type.
+      hashes.map((hash) => provider.send("eth_getTransactionByHash", [hash]))
+    )
+  );
+  return answers.some(Boolean);
+}
+
+/** Asks each network about its rows, and names the ones that cannot say. */
+async function askNetworks<Row extends { chainId: number }>(
+  rows: Row[],
+  ask: (manager: EvmManager, rows: Row[]) => Promise<OpenPayment[]>
+): Promise<OpenPayments> {
+  const groups = [...Map.groupBy(rows, (row) => row.chainId)];
+  const results = await Promise.allSettled(
+    groups.map(async ([chainId, group]) =>
+      ask((await rpc.evm(SCOPE, chainId)).manager, group)
+    )
+  );
+  const found: OpenPayments = { open: [], unreadable: [] };
+  for (const [index, result] of results.entries()) {
+    const [chainId] = groups[index];
+    if (result.status === "fulfilled") {
+      found.open.push(...result.value);
+    } else {
+      logSystemWarn(
+        ErrorCategory.NETWORK_RPC,
+        "[Delete organization] Could not read open payments",
+        result.reason,
+        { chain_id: String(chainId) }
+      );
+      found.unreadable.push(chainId);
+    }
+  }
+  return found;
+}
+
+/**
+ * The transactions of one network that can still take effect. The network
+ * decides, not our status: once its nonce is used, a transaction is confirmed
+ * or replaced, whatever we stored.
+ */
+async function stillOpen(
+  manager: EvmManager,
+  rows: PendingTransaction[]
+): Promise<OpenPayment[]> {
+  const addresses = [...new Set(rows.map((row) => row.walletAddress))];
+  const used = new Map(
+    await manager.executeWithFailover((provider) =>
+      Promise.all(
+        addresses.map(
+          async (address) =>
+            [
+              address,
+              await provider.getTransactionCount(address, "latest"),
+            ] as const
+        )
+      )
+    )
+  );
+  const unused = rows.filter(
+    (row) => row.nonce >= (used.get(row.walletAddress) ?? 0)
+  );
+  const now = Date.now();
+  const verdicts = await Promise.all(
+    unused.map(
+      async (row) =>
+        now - (row.submittedAt?.getTime() ?? now) < DROPPED_AFTER_MS ||
+        (await isKnown(manager, hashesOf(row)))
+    )
+  );
+  return unused
+    .filter((_, index) => verdicts[index])
+    .map(({ chainId, txHash, nonce }) => ({
+      kind: "transaction",
+      chainId,
+      hash: txHash,
+      nonce,
+    }));
+}
+
+async function openTransactions(
+  organizationId: string,
+  counts: (row: { chainId: number }) => boolean
+): Promise<OpenPayments> {
+  const wallets = await db
+    .select({ address: organizationWallets.walletAddress })
+    .from(organizationWallets)
+    .where(eq(organizationWallets.organizationId, organizationId));
+  if (wallets.length === 0) {
+    return { open: [], unreadable: [] };
+  }
+  const rows = await db
+    .select()
+    .from(pendingTransactions)
+    .where(
+      and(
+        inArray(
+          pendingTransactions.walletAddress,
+          wallets.map(({ address }) => address.toLowerCase())
+        ),
+        // "Dropped" is only what one connection said once.
+        inArray(pendingTransactions.status, ["pending", "dropped"])
+      )
+    );
+  return await askNetworks(rows.filter(counts), stillOpen);
+}
+
+/**
+ * Held payments of one network that can still move money. One we stored as
+ * failed may have been sent all the same, so the network is asked.
+ */
+async function heldStillOpen(
+  manager: EvmManager,
+  rows: { id: string; chainId: number; status: string; hash: string }[]
+): Promise<OpenPayment[]> {
+  const verdicts = await Promise.all(
+    rows.map(async ({ status, hash }) => {
+      if (status === "pending" || status === "broadcasting") {
+        return true;
+      }
+      const receipt = await manager.executeWithFailover((provider) =>
+        provider.getTransactionReceipt(hash)
+      );
+      if (receipt) {
+        return false;
+      }
+      return status === "broadcast" || (await isKnown(manager, [hash]));
+    })
+  );
+  return rows
+    .filter((_, index) => verdicts[index])
+    .map(({ id, chainId }) => ({ kind: "held", chainId, id }));
+}
+
+/** Signed payments that can still be sent, or that were sent and may land. */
+async function heldPayments(
+  organizationId: string,
+  counts: (row: { chainId: number }) => boolean
+): Promise<OpenPayments> {
+  const rows = await db
+    .select({
+      id: tempoHeldPayments.id,
+      chainId: tempoHeldPayments.chainId,
+      status: tempoHeldPayments.status,
+      hash: tempoHeldPayments.precomputedHash,
+    })
+    .from(tempoHeldPayments)
+    .where(
+      and(
+        eq(tempoHeldPayments.organizationId, organizationId),
+        // After this the network itself refuses it.
+        gt(tempoHeldPayments.validBefore, Math.floor(Date.now() / 1000)),
+        inArray(tempoHeldPayments.status, [
+          "pending",
+          "broadcasting",
+          "broadcast",
+          "failed",
+        ])
+      )
+    );
+  return await askNetworks(rows.filter(counts), heldStillOpen);
+}
+
+async function unsettledRuns(organizationId: string): Promise<OpenPayment[]> {
+  const rows = await db
+    .select({
+      chainId: paygPayments.chainId,
+      executionId: paygPayments.executionId,
+    })
+    .from(paygPayments)
+    .where(
+      and(
+        eq(paygPayments.organizationId, organizationId),
+        eq(paygPayments.status, PAYG_PAYMENT_STATUS.pending)
+      )
+    );
+  return rows.map((row) => ({ kind: "payg", ...row }));
+}
+
+/** Money of the organization that is on its way and may still move. */
+export async function readOpenPayments(
+  organizationId: string,
+  options: { testNetworks?: boolean } = {}
+): Promise<OpenPayments> {
+  const networks = await db
+    .select({
+      chainId: chains.chainId,
+      isTestnet: chains.isTestnet,
+      isEnabled: chains.isEnabled,
+    })
+    .from(chains);
+  // The same networks as for balances. One we have no row for still counts.
+  const skipped = new Set(
+    networks
+      .filter(
+        (chain) =>
+          !chain.isEnabled || (chain.isTestnet && !options.testNetworks)
+      )
+      .map((chain) => chain.chainId)
+  );
+  const counts = (row: { chainId: number }): boolean =>
+    !skipped.has(row.chainId);
+  const [transactions, held, runs] = await Promise.all([
+    openTransactions(organizationId, counts),
+    heldPayments(organizationId, counts),
+    unsettledRuns(organizationId),
+  ]);
+  return {
+    open: [...held.open, ...transactions.open, ...runs.filter(counts)],
+    unreadable: [...new Set([...held.unreadable, ...transactions.unreadable])],
+  };
+}

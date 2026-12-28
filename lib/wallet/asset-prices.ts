@@ -32,6 +32,27 @@ function coinId(request: PriceRequest): string | null {
   return `${slug}:${(request.tokenAddress ?? NATIVE_SENTINEL).toLowerCase()}`;
 }
 
+export type PriceAnswer = {
+  prices: Record<string, number>;
+  /** False when DefiLlama did not answer, so a missing price says nothing. */
+  answered: boolean;
+};
+
+/** Like fetchAssetPrices for any number of assets, and says if it was answered. */
+export async function askAssetPrices(
+  requests: PriceRequest[]
+): Promise<PriceAnswer> {
+  const batches: PriceRequest[][] = [];
+  for (let start = 0; start < requests.length; start += MAX_COINS) {
+    batches.push(requests.slice(start, start + MAX_COINS));
+  }
+  const answers = await Promise.all(batches.map(askBatch));
+  return {
+    prices: Object.assign({}, ...answers.map(({ prices }) => prices)),
+    answered: answers.every(({ answered }) => answered),
+  };
+}
+
 /**
  * Current USD prices for a batch of assets, as one upstream call.
  *
@@ -42,6 +63,10 @@ function coinId(request: PriceRequest): string | null {
 export async function fetchAssetPrices(
   requests: PriceRequest[]
 ): Promise<Record<string, number>> {
+  return (await askBatch(requests)).prices;
+}
+
+async function askBatch(requests: PriceRequest[]): Promise<PriceAnswer> {
   const byCoinId = new Map<string, string[]>();
   for (const request of requests.slice(0, MAX_COINS)) {
     const id = coinId(request);
@@ -53,7 +78,7 @@ export async function fetchAssetPrices(
     byCoinId.set(id, keys);
   }
   if (byCoinId.size === 0) {
-    return {};
+    return { prices: {}, answered: true };
   }
 
   const url = `https://coins.llama.fi/prices/current/${[...byCoinId.keys()].join(",")}`;
@@ -63,7 +88,7 @@ export async function fetchAssetPrices(
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
     if (!response.ok) {
-      return {};
+      return { prices: {}, answered: false };
     }
     const data = (await response.json()) as DefillamaCoinsResponse;
     const prices: Record<string, number> = {};
@@ -76,8 +101,8 @@ export async function fetchAssetPrices(
         prices[key] = price;
       }
     }
-    return prices;
+    return { prices, answered: true };
   } catch {
-    return {};
+    return { prices: {}, answered: false };
   }
 }

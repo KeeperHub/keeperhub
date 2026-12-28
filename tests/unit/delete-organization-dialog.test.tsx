@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   check: vi.fn(),
   remove: vi.fn(),
   isStillMember: vi.fn(),
+  contents: vi.fn(),
   sign: vi.fn(),
   toastError: vi.fn(),
   email: "alex@example.com",
@@ -32,9 +33,13 @@ vi.mock("next/link", () => ({
     </a>
   ),
 }));
+vi.mock("@/lib/hooks/use-organization", () => ({
+  useOrganization: () => ({ organization: null }),
+}));
 vi.mock("@/lib/api-client", () => ({
   getOrganizationDeletion: mocks.check,
   isStillMember: mocks.isStillMember,
+  getOrganizationContents: mocks.contents,
   postOrganizationDeletion: mocks.remove,
 }));
 vi.mock("@/lib/wallet/step-up-client", () => ({
@@ -137,6 +142,7 @@ beforeEach(() => {
   mocks.email = "alex@example.com";
   mocks.check.mockImplementation(async () => answer(200));
   mocks.isStillMember.mockResolvedValue(true);
+  mocks.contents.mockRejectedValue(new Error("not asked for here"));
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
@@ -420,6 +426,19 @@ describe("DeleteOrganizationDialog", () => {
     await click("Continue");
     expect(text()).toContain("Only the Owner");
     expect(onDeleted).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [409, "organization_has_wallet", true],
+    [409, "organization_has_records", true],
+    [409, "organization_has_plan", true],
+    [403, "not_owner", false],
+  ])("lists what is still in it: %s %s, %s", async (status, code, listed) => {
+    mocks.check.mockImplementation(async () =>
+      answer(status, { code, error: "Refused." })
+    );
+    await show();
+    expect(mocks.contents).toHaveBeenCalledTimes(listed ? 1 : 0);
   });
 
   it("links to Billing also when the plan refuses after Continue", async () => {

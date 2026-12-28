@@ -120,6 +120,7 @@ function createMockProvider(
       periodEnd: new Date("2025-02-01"),
     }),
     listInvoices: vi.fn(),
+    listOpenInvoices: vi.fn(),
     updateSubscription: vi.fn(),
     cancelSubscription: vi.fn(),
     cancelSubscriptionNow: vi.fn().mockResolvedValue(undefined),

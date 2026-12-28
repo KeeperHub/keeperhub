@@ -32,6 +32,27 @@ export const SUBSCRIPTION_STATUS = {
 export type SubscriptionStatus =
   (typeof SUBSCRIPTION_STATUS)[keyof typeof SUBSCRIPTION_STATUS];
 
+/** A subscription in one of these is over; in any other it still bills. */
+export const ENDED_SUBSCRIPTION_STATUSES: ReadonlySet<string> = new Set<string>(
+  [SUBSCRIPTION_STATUS.CANCELED, SUBSCRIPTION_STATUS.INCOMPLETE_EXPIRED]
+);
+
+/**
+ * Whether the provider still has an open subscription. The plan's name does
+ * not say: after a trial nobody paid for it reads Free while one is open.
+ */
+export function hasLiveSubscription(
+  sub:
+    | { providerSubscriptionId: string | null; status: string }
+    | null
+    | undefined
+): sub is { providerSubscriptionId: string; status: string } {
+  return (
+    Boolean(sub?.providerSubscriptionId) &&
+    !ENDED_SUBSCRIPTION_STATUSES.has(sub?.status ?? "")
+  );
+}
+
 export const PAID_PLANS = new Set<string>(["pro", "business", "enterprise"]);
 export const VALID_INTERVALS = new Set<string>(["monthly", "yearly"]);
 

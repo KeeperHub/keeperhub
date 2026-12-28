@@ -208,6 +208,28 @@ GET /api/organizations/{organizationId}/deletion
 
 Changes nothing and sends no code. Returns `{ "deletable": true }`, or the refusal the delete would answer.
 
+### List What Is Still in It
+
+```http
+GET /api/organizations/{organizationId}/deletion/contents
+```
+
+**Owner only**, signed-in session. Changes nothing. Reads every wallet and Safe on every enabled main network, so it can take some seconds. It does not decide whether the organization can be deleted; `GET .../deletion` does.
+
+| Field | What it holds |
+|-------|---------------|
+| `money` | Amounts worth moving, in the order to withdraw them. `verdict` is `blocks`, `confirm` (a token without a known price) or `unreadable` (the price could not be read) |
+| `unreadableNetworks` | Names of networks where something could not be read |
+| `tooManyTokens` | Names of networks where the organization added more than 100 tokens, so not all were read |
+| `feesNeeded` | Coin the main wallet lacks to pay for these withdrawals, by network. `amount` is null when the fee could not be read |
+| `payments` | Payments on their way: `transaction`, `held`, or `payg` (a run paid from the wallet) |
+| `plan` | `state` is `none`, `live`, `unpaid` (a subscription nobody paid for is open) or `ending`, with `periodEnd`. `unreadable` is true when the payment provider did not answer |
+| `invoices` | Open invoices, with `amountDue` in the smallest unit of `currency` and the `url` to pay at |
+| `debtForSupport` | True when extra usage is unpaid and its invoice cannot be paid any more |
+| `owedUsdc` | What KeeperHub owes the organization, or null |
+
+Answers 401 `session_required`, 403 `not_owner`, 403 for a missing second factor, 429 `rate_limited` after 10 calls in 15 minutes, and 500 when the check failed.
+
 ### Delete It
 
 ```http

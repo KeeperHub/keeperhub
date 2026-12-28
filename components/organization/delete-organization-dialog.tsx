@@ -8,6 +8,7 @@ import {
   mfaRefusalOf,
 } from "@/components/auth/mfa-refusal";
 import { StepUpPhases, useStepUpFlow } from "@/components/auth/step-up-flow";
+import { DeleteContentsList } from "@/components/organization/delete-contents-list";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -38,6 +39,13 @@ const NOT_STARTED = "We could not start. Nothing was changed. Try again.";
 const CLEAR_CODES = new Set([
   "email_send_failed",
   "organization_plan_unreadable",
+]);
+
+// For these the window lists what is still in the organization.
+const CONTENT_CODES = new Set([
+  "organization_has_records",
+  "organization_has_wallet",
+  "organization_has_plan",
 ]);
 
 // Trying again in this window cannot help, or needs new codes.
@@ -307,6 +315,14 @@ export function DeleteOrganizationDialog({
               </>
             )}
           </Notice>
+        )}
+        {refusal?.code && CONTENT_CODES.has(refusal.code) && (
+          <DeleteContentsList
+            emptyIsNotEnough={refusal.code !== "organization_has_plan"}
+            key={organizationId}
+            onNavigate={follow}
+            organizationId={organizationId}
+          />
         )}
         {flow.error && !refusal && (
           <Notice role="alert" tone="danger">
