@@ -370,6 +370,14 @@ app:
     WORKFLOW_UNSIGNED_DELIVERIES:
       type: kv
       value: "log"
+    # App runs record one more step at the start. Runs that began before this time
+    # keep the old order of steps, so runs in progress survive the rollout. Keep
+    # it later than the end of that rollout and do not move it once it has passed.
+    # Set it to shortly after your own upgrade (see INSTALL.md). Remove it only
+    # when no run from before it is in progress.
+    WORKFLOW_STORED_RUN_CHECK_FROM:
+      type: kv
+      value: "2027-02-01T09:00:00Z"
     # Match production exactly. Without these the DevKit falls back to its own
     # defaults, which is the one remaining difference between this stack's
     # workflow engine configuration and prod's.

@@ -146,12 +146,15 @@ export async function executeInProcess(params: {
     // must not be able to fail a transaction, so it must not be able to fail a
     // successful workflow either.
     try {
-      recordInProcessLatency({
-        latency,
-        workflowId,
-        executionId,
-        triggerType,
-      });
+      // A refused run did nothing, so it would only look like a very fast one.
+      if (!result.refused) {
+        recordInProcessLatency({
+          latency,
+          workflowId,
+          executionId,
+          triggerType,
+        });
+      }
     } catch (latencyError) {
       // logSystemError, not console.error: this catch is a swallow path now,
       // so the failure must reach the error metric and Sentry, not just stdout.

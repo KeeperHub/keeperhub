@@ -116,13 +116,22 @@ describe("executeWorkflowInBackground - progress initialization", () => {
       nodes as never,
       edges as never,
       {},
-      { logPrefix: "[Test]", endpoint: "/test" }
+      { logPrefix: "[Test]", endpoint: "/test" },
+      "org-1",
+      "user-1"
     );
 
     expect(mockDbUpdateSet).toHaveBeenCalledWith(
       expect.objectContaining({ totalSteps: "2", completedSteps: "0" })
     );
-    expect(mockStart).toHaveBeenCalled();
+    expect(mockStart).toHaveBeenCalledWith(expect.anything(), [
+      expect.objectContaining({
+        executionId: "exec-1",
+        workflowId: "wf-1",
+        organizationId: "org-1",
+        createdBy: "user-1",
+      }),
+    ]);
 
     const progressIdx = callOrder.indexOf("initializeProgress");
     const startIdx = callOrder.indexOf("start");

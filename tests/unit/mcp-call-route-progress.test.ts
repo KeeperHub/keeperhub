@@ -296,7 +296,23 @@ describe("startExecutionInBackground (MCP call route) - progress initialization"
     expect(mockDbUpdateSet).toHaveBeenCalledWith(
       expect.objectContaining({ totalSteps: "2", completedSteps: "0" })
     );
-    expect(mockStart).toHaveBeenCalled();
+    // The stored run check refuses a run whose row and message differ.
+    const { values } = mockDbInsert.mock.results[0].value;
+    expect(values).toHaveBeenCalledWith(
+      expect.objectContaining({
+        workflowId: "wf-1",
+        organizationId: "org-1",
+        status: "running",
+      })
+    );
+    expect(mockStart).toHaveBeenCalledWith(expect.anything(), [
+      expect.objectContaining({
+        executionId: "exec-progress-1",
+        workflowId: "wf-1",
+        organizationId: "org-1",
+        createdBy: "user-1",
+      }),
+    ]);
 
     const progressIdx = callOrder.indexOf("initializeProgress");
     const startIdx = callOrder.indexOf("start");

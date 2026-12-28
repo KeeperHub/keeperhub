@@ -351,15 +351,14 @@ app:
       type: parameterStore
       name: workflow-delivery-hmac-secret
       parameter_name: /eks/techops-staging/keeperhub/workflow-delivery-hmac-secret
-    # "log" also accepts jobs of stored runs without a valid signature, from
-    # before the signed release. Remove it when "[engine-delivery] accepted" is
-    # no longer logged and this finds 0: SELECT count(*) FROM
-    # graphile_worker._private_jobs WHERE attempts < max_attempts
-    # AND payload->'headers'->>'x-kh-wf-signature' IS NULL
-    # "wrong signature" lines mean that not all processes have the same secret.
-    WORKFLOW_UNSIGNED_DELIVERIES:
+    # App runs record one more step at the start. Runs that began before this time
+    # keep the old order of steps, so runs in progress survive the rollout. Keep
+    # it later than the end of that rollout and do not move it once it has passed.
+    # Keep it earlier than prod, so the new order is tried here first. Remove it
+    # only when no run from before it is in progress.
+    WORKFLOW_STORED_RUN_CHECK_FROM:
       type: kv
-      value: "log"
+      value: "2027-01-18T09:00:00Z"
     NEXT_PUBLIC_API_URL:
       type: kv
       value: "http://localhost:3000"

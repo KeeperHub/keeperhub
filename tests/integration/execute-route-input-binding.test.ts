@@ -342,6 +342,14 @@ describe("execute route - input binding", {
       undefined,
       undefined
     );
+    // The stored run check refuses a run whose row and message differ.
+    expect(mockDbInsertValues).toHaveBeenCalledWith(
+      expect.objectContaining({
+        workflowId: workflow.id,
+        organizationId: workflow.organizationId,
+        status: "pending",
+      })
+    );
   });
 
   it("still binds the legacy nested input shape unchanged, with no deprecation warning", async () => {

@@ -2,6 +2,7 @@ import type {
   ClaimOutcome,
   WaitForAssignmentOptions,
 } from "./warm-pool-client";
+import { STARTABLE_RUN_STATUSES } from "../../lib/errors/execution-status";
 import { RUN_DEADLINE_AT_ENV } from "../../lib/workflow/executor/runner-constants";
 import {
   assignmentToRunnerEnv,
@@ -148,7 +149,7 @@ export function isRunnableRow(
 ): boolean {
   return (
     row?.workflowId === workflowId &&
-    (row.status === "pending" || row.status === "running")
+    STARTABLE_RUN_STATUSES.some((status) => status === row.status)
   );
 }
 
