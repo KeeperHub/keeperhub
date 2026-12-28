@@ -521,8 +521,9 @@ function workflowFilterConditions(
 ): SQL[] {
   const conditions: SQL[] = [];
   if (hasStartupFilter(filters)) {
+    // Materialized: with outdated statistics Postgres would search again for every run.
     conditions.push(
-      sql`${workflowExecutions.id} IN (${startupUnion(filters, scope, sql`${workflowExecutions.id}`, skipStatuses)})`
+      sql`${workflowExecutions.id} IN (WITH found AS MATERIALIZED (${startupUnion(filters, scope, sql`${workflowExecutions.id}`, skipStatuses)}) SELECT id FROM found)`
     );
     return conditions;
   }

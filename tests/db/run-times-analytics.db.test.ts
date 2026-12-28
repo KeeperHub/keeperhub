@@ -253,6 +253,10 @@ beforeAll(async () => {
     createdAt: new Date(NOW - HOUR),
     completedAt: new Date(NOW - HOUR + 2000),
   });
+  // As in production, where Postgres keeps its statistics up to date.
+  await db.execute(
+    sql`ANALYZE workflow_executions, workflow_execution_logs, workflows`
+  );
 });
 
 afterAll(cleanup);
