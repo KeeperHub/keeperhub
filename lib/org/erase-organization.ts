@@ -30,7 +30,7 @@ const OVERDUE_MS = 14 * DAY_MS;
 
 type Executor = typeof db | Tx;
 
-export type EraseResult = {
+type EraseResult = {
   organizationId: string;
   result: "erased" | "waiting" | "not finished" | "failed";
   reason?: OpenBill;

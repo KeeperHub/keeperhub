@@ -230,7 +230,14 @@ describe("payments on their way", () => {
     expect(await open({ testNetworks: true })).toHaveLength(3);
   });
 
-  it("cannot read a network that is switched off", async () => {
+  it("lets an old transaction of a switched-off network go", async () => {
+    evm.mockRejectedValue(new Error("Chain is not supported or is disabled"));
+    await send("0xa", { nonce: 5, chainId: SWITCHED_OFF });
+    await sql`UPDATE pending_transactions SET submitted_at = now() - interval '25 hours' WHERE chain_id = ${SWITCHED_OFF}`;
+    expect(await readOpenPayments(ORG)).toEqual({ open: [], unreadable: [] });
+  });
+
+  it("cannot read a new payment of a network that is switched off", async () => {
     evm.mockRejectedValue(new Error("Chain is not supported or is disabled"));
     expect(await readOpenPayments(ORG)).toEqual({ open: [], unreadable: [] });
     await send("0xa", { nonce: 5, chainId: SWITCHED_OFF });

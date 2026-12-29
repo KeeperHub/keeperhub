@@ -10,8 +10,8 @@ import { Spinner } from "@/components/ui/spinner";
 import { cancelDeletionLink, getDeletionLink } from "@/lib/api-client";
 import type { DeletionLinkState } from "@/lib/org/delete-request-types";
 import { requestExpiry } from "@/lib/org/request-expiry";
+import { SUPPORT_EMAIL } from "@/lib/social-links";
 
-const SUPPORT = "human@keeperhub.com";
 const FAILED = "We could not cancel the deletion. Try again.";
 
 type Answer = {
@@ -40,17 +40,17 @@ function textOf(view: Exclude<View, { state: "loading" }>): {
     case "cancelled":
       return {
         title: `${view.organizationName} stays`,
-        text: `The deletion was cancelled and nothing was deleted. If you did not ask for it, sign out your other sessions and set up a new authenticator, both under Settings > Account security. If you cannot, or if it starts again, write to ${SUPPORT}.`,
+        text: `The deletion was cancelled and nothing was deleted. If you did not ask for it, sign out your other sessions and set up a new authenticator, both under Settings > Account security. If you cannot, or if it starts again, write to ${SUPPORT_EMAIL}.`,
       };
     case "deleted":
       return {
         title: `${view.organizationName} was already deleted`,
-        text: `If this is a mistake, write to ${SUPPORT} soon. We can restore an organization for 30 days.`,
+        text: `If this is a mistake, write to ${SUPPORT_EMAIL} soon. We can restore an organization for 30 days.`,
       };
     case "newer":
       return {
         title: `${view.organizationName} still has an open deletion`,
-        text: `This link is for an earlier request. Open the link in the newest email, or sign in and cancel it in the app. For help, write to ${SUPPORT}.`,
+        text: `This link is for an earlier request. Open the link in the newest email, or sign in and cancel it in the app. For help, write to ${SUPPORT_EMAIL}.`,
       };
     case "restored":
       return {
@@ -65,7 +65,7 @@ function textOf(view: Exclude<View, { state: "loading" }>): {
     case "invalid":
       return {
         title: "This link is not valid",
-        text: `Open it again from the email, and check that all of it was copied. For help, write to ${SUPPORT}.`,
+        text: `Open it again from the email, and check that all of it was copied. For help, write to ${SUPPORT_EMAIL}.`,
       };
     case "busy":
       return {

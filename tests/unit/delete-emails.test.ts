@@ -16,6 +16,7 @@ const EMPTY: DeleteContents = {
   money: [],
   leftovers: [],
   unreadableNetworks: [],
+  switchedOffNetworks: [],
   tooManyTokens: [],
   feesNeeded: [],
   payments: [],

@@ -238,6 +238,7 @@ function isEmpty(contents: DeleteContents): boolean {
     contents.payments.length === 0 &&
     contents.invoices.length === 0 &&
     contents.unreadableNetworks.length === 0 &&
+    contents.switchedOffNetworks.length === 0 &&
     contents.tooManyTokens.length === 0 &&
     contents.plan.state === "none" &&
     !(contents.plan.unreadable || contents.debtForSupport)
@@ -328,6 +329,14 @@ function Found({
           later. If it stays like this, write to {SUPPORT_EMAIL}.
         </Notice>
       )}
+      {contents.switchedOffNetworks.length > 0 && (
+        <Notice role="status" tone="warning">
+          Switched off in KeeperHub, so we cannot look there:{" "}
+          {contents.switchedOffNetworks.join(", ")}. If you used one, check it
+          yourself: export the key and use another wallet. It does not stop the
+          delete.
+        </Notice>
+      )}
       {contents.tooManyTokens.length > 0 && (
         <Notice role="status" tone="warning">
           More than 100 added tokens on {contents.tooManyTokens.join(", ")}, so
@@ -343,8 +352,8 @@ function Found({
       {contents.owedUsdc && (
         <p className="text-muted-foreground text-xs">
           KeeperHub owes this organization {contents.owedUsdc} USDC for runs
-          that did not start. It only pays for later runs here, and ends when
-          the data is erased. For questions, write to {SUPPORT_EMAIL}.
+          that were not billed. It can only pay for later runs here, and is lost
+          when the data is erased. For questions, write to {SUPPORT_EMAIL}.
         </p>
       )}
     </>

@@ -8,8 +8,7 @@ import {
   type StartRefusal,
 } from "@/lib/org/delete-request";
 import { requestExpiry } from "@/lib/org/request-expiry";
-
-const CONTACT = "human@keeperhub.com";
+import { SUPPORT_EMAIL } from "@/lib/social-links";
 
 export type Refusal =
   | DeleteRefusal
@@ -20,8 +19,9 @@ export type Refusal =
   | "EMAIL_FAILED";
 
 // Only when it changes between the check and the delete.
-const USED_MEANWHILE =
-  "This organization was used just now, so it cannot be deleted right away any more. Nothing was changed. Close this and start again: it is then deleted after 72 hours.";
+const changedMeanwhile = (what: string): string =>
+  `${what} just now, so it cannot be deleted right away any more. Nothing was changed. Close this and start again: it is then deleted after 72 hours.`;
+const USED_MEANWHILE = changedMeanwhile("This organization was used");
 
 // Every refusal leaves the organization as it was.
 const ERRORS: Record<
@@ -34,8 +34,7 @@ const ERRORS: Record<
     code: "not_owner",
   },
   HAS_MEMBERS: {
-    message:
-      "Somebody joined this organization just now, so it cannot be deleted right away any more. Nothing was changed. Close this and start again: it is then deleted after 72 hours.",
+    message: changedMeanwhile("Somebody joined this organization"),
     status: 409,
     code: "organization_has_members",
   },
@@ -50,7 +49,7 @@ const ERRORS: Record<
     code: "organization_has_wallet",
   },
   HAS_PLAN: {
-    message: `This organization has a paid plan. Cancel it under Billing first. It can be deleted right after that, also before the paid period ends. Nothing was changed. If you cannot, write to ${CONTACT}.`,
+    message: `This organization has a paid plan. Cancel it under Billing first. It can be deleted right after that, also before the paid period ends. Nothing was changed. If you cannot, write to ${SUPPORT_EMAIL}.`,
     status: 409,
     code: "organization_has_plan",
   },
@@ -61,7 +60,7 @@ const ERRORS: Record<
     code: "organization_plan_changed",
   },
   HAS_UNPAID: {
-    message: `This organization has an open invoice or unpaid extra usage. Pay it under Billing first. Nothing was changed. Questions: ${CONTACT}.`,
+    message: `This organization has an open invoice or unpaid extra usage. Pay it under Billing first. Nothing was changed. Questions: ${SUPPORT_EMAIL}.`,
     status: 409,
     code: "organization_has_unpaid",
   },
@@ -78,7 +77,7 @@ const ERRORS: Record<
     code: "organization_delete_open",
   },
   BLOCKED_BY_SUPPORT: {
-    message: `KeeperHub support has blocked deletions of this organization. Write to ${CONTACT}.`,
+    message: `KeeperHub support has blocked deletions of this organization. Write to ${SUPPORT_EMAIL}.`,
     status: 409,
     code: "organization_delete_blocked",
   },
@@ -124,7 +123,7 @@ export function alreadyAsked(open: DeleteRequest): NextResponse {
 export function justTransferred(until: Date): NextResponse {
   return NextResponse.json(
     {
-      error: `This organization got a new Owner less than 7 days ago. It can be deleted from ${requestExpiry(until)} on. Nothing was changed. Questions: ${CONTACT}.`,
+      error: `This organization got a new Owner less than 7 days ago. It can be deleted from ${requestExpiry(until)} on. Nothing was changed. Questions: ${SUPPORT_EMAIL}.`,
       code: "organization_just_transferred",
     },
     { status: 409 }

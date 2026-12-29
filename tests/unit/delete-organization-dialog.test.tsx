@@ -256,6 +256,7 @@ describe("DeleteOrganizationDialog", () => {
       ],
       leftovers: [],
       unreadableNetworks: [],
+      switchedOffNetworks: [],
       tooManyTokens: [],
       feesNeeded: [],
       payments: [],
@@ -649,7 +650,6 @@ describe("DeleteOrganizationDialog", () => {
   it.each([
     [409, "organization_has_wallet", true],
     [409, "organization_has_records", true],
-    [409, "organization_has_members", true],
     [409, "organization_has_plan", true],
     [409, "organization_delete_open", true],
     [403, "not_owner", false],

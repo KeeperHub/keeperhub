@@ -14,8 +14,8 @@ import {
 } from "@/lib/org/delete-request";
 import { requestExpiry } from "@/lib/org/request-expiry";
 import { appUrl } from "@/lib/site/identity";
+import { SUPPORT_EMAIL } from "@/lib/social-links";
 
-const SUPPORT = "human@keeperhub.com";
 // Anybody can send tokens to a wallet, so a list can be very long.
 const LISTED = 20;
 
@@ -60,7 +60,7 @@ export function stillInTheWay(
     lines.push("Pay the open invoices under Billing");
   }
   if (blockers.has("debt")) {
-    lines.push(`Extra usage is not paid: write to ${SUPPORT}`);
+    lines.push(`Extra usage is not paid: write to ${SUPPORT_EMAIL}`);
   }
   if (blockers.has("too-many-tokens")) {
     lines.push(
@@ -154,7 +154,7 @@ export async function sendRequestedEmail(
         contents ? staysBehind(contents) : []
       ),
       "If this is a mistake, cancel it with the button below. It works without signing in.",
-      `If you did not ask for this and it came from your account, cancel first. Then sign out the other sessions and set up a new authenticator, both under Settings > Account security. If you cannot, or if it starts again, write to ${SUPPORT}.`,
+      `If you did not ask for this and it came from your account, cancel first. Then sign out the other sessions and set up a new authenticator, both under Settings > Account security. If you cannot, or if it starts again, write to ${SUPPORT_EMAIL}.`,
     ],
     ...(await cancelLink(request)),
     failure: "organization delete request notice",
@@ -220,7 +220,7 @@ export function sendEndedEmail(about: About, reason: string): Promise<number> {
     title: `${org} will not be deleted`,
     paragraphs: [
       `The request to delete ${org} has ended, because ${reason}. Nothing was deleted by it.`,
-      `Questions: ${SUPPORT}.`,
+      `Questions: ${SUPPORT_EMAIL}.`,
     ],
     failure: "organization delete ended notice",
   });
@@ -237,7 +237,7 @@ export function sendGivenUpEmail(
     paragraphs: [
       `We tried to delete ${org} for 7 days, but ${lines.length > 0 ? "something was still in the way" : "the last try could not be finished"}. Nothing was deleted and it works as before.`,
       ...listOf("This was in the way:", lines),
-      `You can ask for the deletion again at any time. If you cannot solve it, write to ${SUPPORT}.`,
+      `You can ask for the deletion again at any time. If you cannot solve it, write to ${SUPPORT_EMAIL}.`,
     ],
     failure: "organization delete given up notice",
   });

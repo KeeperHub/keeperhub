@@ -187,7 +187,7 @@ async function checkPlan(organizationId: string): Promise<PlanCheck> {
 }
 
 /** What refuses a delete now, read only. The caller has checked the role. */
-export async function findDeleteRefusal(
+async function findDeleteRefusal(
   organizationId: string
 ): Promise<DeleteRefusal | null> {
   return (

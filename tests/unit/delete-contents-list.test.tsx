@@ -29,6 +29,7 @@ const EMPTY: DeleteContents = {
   money: [],
   leftovers: [],
   unreadableNetworks: [],
+  switchedOffNetworks: [],
   tooManyTokens: [],
   feesNeeded: [],
   payments: [],
@@ -80,6 +81,7 @@ it("says when nothing is left", async () => {
 
 it.each<[string, Partial<DeleteContents>]>([
   ["a network could not be read", { unreadableNetworks: ["Base"] }],
+  ["a network is switched off", { switchedOffNetworks: ["Fantom"] }],
   ["not every token was read", { tooManyTokens: ["Base"] }],
   ["the plan could not be read", { plan: { ...EMPTY.plan, unreadable: true } }],
   ["only support can settle a debt", { debtForSupport: true }],
@@ -106,6 +108,7 @@ it("shows the small rests that stay", async () => {
 it("names what could not be read", async () => {
   const text = await show({
     unreadableNetworks: ["Base", "Optimism"],
+    switchedOffNetworks: ["Fantom"],
     tooManyTokens: ["Polygon"],
     plan: { ...EMPTY.plan, unreadable: true },
     debtForSupport: true,
@@ -113,6 +116,7 @@ it("names what could not be read", async () => {
   });
   for (const part of [
     "Could not be read: Base, Optimism.",
+    "we cannot look there: Fantom.",
     "More than 100 added tokens on Polygon",
     "The plan and invoices could not be read.",
     "Extra usage was not paid",

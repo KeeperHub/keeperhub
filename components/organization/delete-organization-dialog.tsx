@@ -39,6 +39,7 @@ import { refreshOrganizationNotice } from "@/lib/hooks/use-organization-notice";
 import type { DeleteContents } from "@/lib/org/delete-contents-types";
 import type { DeletionState } from "@/lib/org/delete-request-types";
 import { requestExpiry } from "@/lib/org/request-expiry";
+import { SUPPORT_EMAIL } from "@/lib/social-links";
 import { cn } from "@/lib/utils";
 import type { StepUpExtra } from "@/lib/wallet/step-up-client";
 
@@ -59,7 +60,6 @@ const CLEAR_CODES = new Set([
 // For these the window lists what is still in the organization.
 const CONTENT_CODES = new Set([
   "organization_has_records",
-  "organization_has_members",
   "organization_has_wallet",
   "organization_has_plan",
   "organization_has_unpaid",
@@ -292,7 +292,8 @@ function BeforeTheWait({
         </li>
         <li>
           At the end every member loses access, workflows stop, queued runs are
-          cancelled, and API keys and agent connections stop working.
+          cancelled, and API keys and agent connections stop working. What was
+          paid for a cancelled run is not paid back.
         </li>
         <li>
           Support can restore it for 30 days. After that its data is erased, or
@@ -661,7 +662,7 @@ export function DeleteOrganizationDialog({
                     ? "Next, confirm it is you: enter any codes you turned on, then sign with your wallet."
                     : "Next, confirm it is you with an emailed code and your authenticator code."}{" "}
                   Backup codes do not work here. If you lost your authenticator
-                  or your inbox, write to human@keeperhub.com.
+                  or your inbox, write to {SUPPORT_EMAIL}.
                 </p>
               </>
             )}

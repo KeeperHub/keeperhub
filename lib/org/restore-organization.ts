@@ -30,7 +30,7 @@ export type RestoreRefusal =
 
 type NamedWorkflow = { id: string; name: string };
 
-export type RestoreResult =
+type RestoreResult =
   | { ok: false; refusal: RestoreRefusal }
   | {
       ok: true;

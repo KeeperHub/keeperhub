@@ -25,11 +25,11 @@ import {
 import { refreshOrganizationNotice } from "@/lib/hooks/use-organization-notice";
 import type { OrganizationNotice } from "@/lib/org/delete-request-types";
 import { requestExpiry } from "@/lib/org/request-expiry";
+import { SUPPORT_EMAIL } from "@/lib/social-links";
 import { cn } from "@/lib/utils";
 
 const YEAR = / \d{4},/;
 const YEAR_AND_TIME = / \d{4},.*/;
-const SUPPORT = "human@keeperhub.com";
 
 type Ask = {
   title: string;
@@ -210,10 +210,10 @@ export function OrganizationNoticeBanner({
                 "shrink-0 font-medium underline underline-offset-4",
                 TOUCH_TARGET
               )}
-              href={`mailto:${SUPPORT}`}
+              href={`mailto:${SUPPORT_EMAIL}`}
             >
               A mistake?
-              <span className="hidden lg:inline"> {SUPPORT}</span>
+              <span className="hidden lg:inline"> {SUPPORT_EMAIL}</span>
             </a>
           )}
         </div>

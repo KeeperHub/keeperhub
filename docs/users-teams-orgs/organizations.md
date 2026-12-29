@@ -132,7 +132,7 @@ When the time is over, everything in the organization is stopped and it is delet
 
 ### After the deletion
 
-Its workflows stop, queued runs are cancelled, its API keys and agent connections stop working, and all members lose access. They get an email. Runs that were cancelled do not come back, also when the deletion is stopped at the last moment.
+Its workflows stop, queued runs are cancelled, its API keys and agent connections stop working, and all members lose access. They get an email. Runs that were cancelled do not come back, also when the deletion is stopped at the last moment. What was paid for them from the wallet becomes credit for later runs: it is not paid back, and it is lost when the data is erased.
 
 If it was a mistake, write to human@keeperhub.com within 30 days: we can restore the organization with its members and their roles. Everything in it stays stopped until its Owner clicks **Start again** in the banner and turns its workflows on. API keys and agent connections have to be made again.
 

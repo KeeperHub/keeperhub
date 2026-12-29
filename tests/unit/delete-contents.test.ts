@@ -78,6 +78,7 @@ const found = async (...networks: ReturnType<typeof network>[]) => {
   mocks.holdings.mockResolvedValue({
     networks,
     unreadable: [],
+    switchedOff: [],
     tooManyTokens: [],
   });
   return await readContents("org");
@@ -173,6 +174,7 @@ describe("what stands in the way of a delete", () => {
     mocks.holdings.mockResolvedValue({
       networks: [],
       unreadable: [{ chainId: 8453, name: "Base" }],
+      switchedOff: ["Fantom"],
       tooManyTokens: ["Polygon"],
     });
     mocks.payments.mockResolvedValue({
@@ -197,6 +199,7 @@ describe("what stands in the way of a delete", () => {
       money: [],
       leftovers: [],
       unreadableNetworks: ["Base", "Optimism"],
+      switchedOffNetworks: ["Fantom"],
       tooManyTokens: ["Polygon"],
       feesNeeded: [],
       payments: [

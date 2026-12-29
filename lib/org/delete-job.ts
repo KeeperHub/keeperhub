@@ -369,7 +369,7 @@ async function releaseLeftHalts(): Promise<void> {
   }
 }
 
-export type JobResult = { requestId: string; result: string };
+type JobResult = { requestId: string; result: string };
 
 /** Takes the next step of every request that has one to take now. */
 export async function runDeleteRequests(
