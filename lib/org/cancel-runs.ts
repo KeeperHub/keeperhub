@@ -1,7 +1,7 @@
 import "server-only";
 
 import { and, eq, inArray, sql } from "drizzle-orm";
-import { writeRunEnd } from "@/lib/billing/payg/refund";
+import { type OpenUnit, writeRunEnd } from "@/lib/billing/payg/refund";
 import type { db } from "@/lib/db";
 import {
   directExecutions,
@@ -41,19 +41,21 @@ async function idsIn(
         inArray(workflowExecutions.workflowId, workflowsOf(tx, organizationId)),
         inArray(workflowExecutions.status, statuses)
       )
-    );
+    )
+    // One order, so two that do this do not wait for each other.
+    .orderBy(workflowExecutions.id);
   return rows.map(({ id }) => id);
 }
 
 async function cancelRun(
-  tx: Tx,
+  unit: OpenUnit,
   executionId: string,
   from: readonly WorkflowExecutionStatus[],
   neverStarted: boolean
 ): Promise<void> {
   const now = new Date();
   await writeRunEnd({
-    tx,
+    within: unit,
     executionId,
     // Not started, so it is not billed, and a payment for it is owed back.
     free: neverStarted,
@@ -82,22 +84,23 @@ async function cancelRun(
 
 /** Runs that wait in the queue and have not started. */
 export async function cancelQueuedRuns(
-  tx: Tx,
+  unit: OpenUnit,
   organizationId: string
 ): Promise<void> {
-  for (const id of await idsIn(tx, organizationId, QUEUED)) {
-    await cancelRun(tx, id, QUEUED, true);
+  for (const id of await idsIn(unit.tx, organizationId, QUEUED)) {
+    await cancelRun(unit, id, QUEUED, true);
   }
 }
 
 /** Marks what is still running as cancelled, while the organization is halted. */
 export async function cancelRunningRuns(
-  tx: Tx,
+  unit: OpenUnit,
   organizationId: string
 ): Promise<void> {
+  const { tx } = unit;
   const ids = await idsIn(tx, organizationId, ["running"]);
   for (const id of ids) {
-    await cancelRun(tx, id, ["running"], false);
+    await cancelRun(unit, id, ["running"], false);
   }
   if (ids.length > 0) {
     await tx

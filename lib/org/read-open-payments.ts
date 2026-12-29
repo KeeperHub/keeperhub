@@ -15,10 +15,9 @@ import {
   workflows,
 } from "@/lib/db/schema";
 import { ErrorCategory, logSystemWarn } from "@/lib/logging";
-import { PlatformRpcPurpose, platformScope, rpc } from "@/lib/rpc/engine";
+import { type EvmManager, openEvm } from "@/lib/org/open-network";
 import { getChainIdFromNetwork } from "@/lib/rpc/network-utils";
 
-const SCOPE = platformScope(PlatformRpcPurpose.ORGANIZATION_DELETE);
 // Unused this long after sending, and unknown to every connection: dropped.
 const DROPPED_AFTER_MS = 24 * 60 * 60 * 1000;
 
@@ -60,8 +59,6 @@ function hashesOf(row: PendingTransaction): string[] {
   ];
 }
 
-type EvmManager = Awaited<ReturnType<typeof rpc.evm>>["manager"];
-
 /** Whether any of KeeperHub's connections knows one of these transactions. */
 async function isKnown(
   manager: EvmManager,
@@ -82,16 +79,13 @@ async function isKnown(
 
 /** Asks each network about its rows, and names the ones that cannot say. */
 async function askNetworks<Row extends { chainId: number }>(
-  rows: Row[],
+  { rows, off }: { rows: Row[]; off: Set<number> },
   ask: (manager: EvmManager, rows: Row[]) => Promise<OpenPayment[]>
 ): Promise<OpenPayments> {
   const groups = [...Map.groupBy(rows, (row) => row.chainId)];
   const results = await Promise.allSettled(
     groups.map(async ([chainId, group]) =>
-      ask(
-        (await rpc.evm(SCOPE, chainId, { includeSwitchedOff: true })).manager,
-        group
-      )
+      ask(await openEvm({ chainId, switchedOff: off.has(chainId) }), group)
     )
   );
   const found: OpenPayments = {
@@ -160,7 +154,8 @@ async function stillOpen(
 
 async function openTransactions(
   organizationId: string,
-  counts: (row: PendingTransaction) => boolean
+  counts: (row: PendingTransaction) => boolean,
+  off: Set<number>
 ): Promise<OpenPayments> {
   const wallets = await db
     .select({ address: organizationWallets.walletAddress })
@@ -182,7 +177,7 @@ async function openTransactions(
         inArray(pendingTransactions.status, ["pending", "dropped"])
       )
     );
-  return await askNetworks(rows.filter(counts), stillOpen);
+  return await askNetworks({ rows: rows.filter(counts), off }, stillOpen);
 }
 
 /**
@@ -215,7 +210,8 @@ async function heldStillOpen(
 /** Signed payments that can still be sent, or that were sent and may land. */
 async function heldPayments(
   organizationId: string,
-  counts: (row: { chainId: number }) => boolean
+  counts: (row: { chainId: number }) => boolean,
+  off: Set<number>
 ): Promise<OpenPayments> {
   const rows = await db
     .select({
@@ -238,7 +234,7 @@ async function heldPayments(
         ])
       )
     );
-  return await askNetworks(rows.filter(counts), heldStillOpen);
+  return await askNetworks({ rows: rows.filter(counts), off }, heldStillOpen);
 }
 
 async function unsettledRuns(
@@ -341,7 +337,11 @@ export async function readOpenPayments(
   options: { testNetworks?: boolean } = {}
 ): Promise<OpenPayments> {
   const networks = await db
-    .select({ chainId: chains.chainId, isTestnet: chains.isTestnet })
+    .select({
+      chainId: chains.chainId,
+      isEnabled: chains.isEnabled,
+      isTestnet: chains.isTestnet,
+    })
     .from(chains);
   // The same networks as for balances. One we have no row for still counts.
   const skipped = new Set(
@@ -351,9 +351,15 @@ export async function readOpenPayments(
   );
   const counts = (row: { chainId: number }): boolean =>
     !skipped.has(row.chainId);
+  const off = new Set(
+    networks.filter((chain) => !chain.isEnabled).map(({ chainId }) => chainId)
+  );
+  // Dropped long ago on a switched-off network: no sign of use.
+  const isGone = (row: PendingTransaction): boolean =>
+    off.has(row.chainId) && row.status === "dropped" && isOld(row);
   const [transactions, held, allRuns, unconfirmed] = await Promise.all([
-    openTransactions(organizationId, counts),
-    heldPayments(organizationId, counts),
+    openTransactions(organizationId, (row) => counts(row) && !isGone(row), off),
+    heldPayments(organizationId, counts, off),
     unsettledRuns(organizationId),
     unconfirmedRuns(organizationId, counts),
   ]);

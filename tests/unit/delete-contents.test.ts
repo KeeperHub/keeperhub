@@ -154,6 +154,9 @@ describe("what stands in the way of a delete", () => {
     const undeployed = { ...safe, undeployed: true };
     expect(await needed(undeployed, undeployed)).toEqual(["0.016"]);
     expect(await needed(token, safe, { raw: ETH })).toEqual([]);
+    // KeeperHub cannot deploy it there.
+    const off = { ...network(1, [undeployed]), switchedOff: true };
+    expect((await found(off)).feesNeeded).toEqual([]);
     // Nobody can withdraw from it, and an unknown token may stay.
     expect(await needed({ ...token, place: "inactive-wallet" })).toEqual([]);
     expect(

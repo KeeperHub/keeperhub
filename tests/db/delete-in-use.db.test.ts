@@ -21,6 +21,11 @@ const { readContents, sendOrganizationDeletedEmail } = vi.hoisted(() => ({
 vi.mock("@/lib/org/delete-contents", () => ({ readContents }));
 vi.mock("@/lib/email", () => ({ sendOrganizationDeletedEmail }));
 const { captureMessage } = vi.hoisted(() => ({ captureMessage: vi.fn() }));
+const { logSystemWarn } = vi.hoisted(() => ({ logSystemWarn: vi.fn() }));
+vi.mock("@/lib/logging", async (original) => ({
+  ...(await original<typeof import("@/lib/logging")>()),
+  logSystemWarn,
+}));
 vi.mock("@sentry/nextjs", async (original) => ({
   ...(await original<typeof import("@sentry/nextjs")>()),
   captureMessage,
@@ -787,6 +792,9 @@ describe("deleting an organization that is in use", () => {
         "settled",
       ]);
     };
+    const owedLogs = (): number =>
+      logSystemWarn.mock.calls.filter(([, text]) => /is owed/.test(text))
+        .length;
     const queuePaidRun = async () => {
       await addRun("queued", "pending");
       await fillTable(sql, "payg_payments", {
@@ -857,9 +865,37 @@ describe("deleting an organization that is in use", () => {
       );
       expect(result.state).toBe("waiting");
       await untouchedQueue();
+      expect(owedLogs()).toBe(0);
       const { org, ...rest } = before as { org: object };
       expect(await state(ORG)).toMatchObject(rest);
       expect((await halt()).halted_at).not.toBeNull();
+    });
+
+    // Each holds what the other wants; Postgres ends the one that waited first.
+    it("waits and cancels nothing when the database undoes the step", async () => {
+      await queuePaidRun();
+      const result = await meanwhile(
+        (tx) =>
+          tx`SELECT 1 FROM workflow_executions WHERE id = ${`${PREFIX}queued`} FOR UPDATE`,
+        (tx) => tx`UPDATE organization SET name = name WHERE id = ${ORG}`
+      );
+      expect(result.state).toBe("waiting");
+      await untouchedQueue();
+      expect((await halt()).halted_at).not.toBeNull();
+    });
+
+    it("fails, and takes the stop off, when the last step breaks", async () => {
+      await queuePaidRun();
+      await sql`CREATE FUNCTION test_in_use_break() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RAISE EXCEPTION ''broken''; END'`;
+      await sql`CREATE TRIGGER test_in_use_break BEFORE UPDATE OF deleted_at ON organization FOR EACH ROW EXECUTE FUNCTION test_in_use_break()`;
+      try {
+        await expect(step()).rejects.toThrow();
+      } finally {
+        await sql`DROP FUNCTION test_in_use_break CASCADE`;
+      }
+      await untouchedQueue();
+      expect(owedLogs()).toBe(0);
+      expect((await halt()).halted_at).toBeNull();
     });
 
     it("waits for an API call that is running", async () => {
@@ -890,6 +926,7 @@ describe("deleting an organization that is in use", () => {
       const [payment] =
         await sql`SELECT status FROM payg_payments WHERE id = ${`${PREFIX}pay`}`;
       expect(payment.status).toBe("refund_due");
+      expect(owedLogs()).toBe(1);
     });
 
     it("leaves alone what was settled before", async () => {

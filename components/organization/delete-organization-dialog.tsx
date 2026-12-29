@@ -314,8 +314,9 @@ function BeforeTheWait({
           htmlFor="deleteOrganizationConfirmed"
         >
           I checked what KeeperHub cannot see: other tokens and NFTs, money in
-          other protocols (deposits, loans, staking, streams), networks that
-          were switched off, and contracts only this wallet or Safe controls.
+          other protocols (deposits, loans, staking, streams), switched-off
+          networks that are not listed here, and contracts only this wallet or
+          Safe controls.
           {leftText(contents)}
         </Label>
       </div>

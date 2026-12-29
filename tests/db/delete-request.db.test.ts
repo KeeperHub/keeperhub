@@ -747,6 +747,7 @@ describe("asking to delete an organization, and the wait before it", () => {
     });
 
     it("does not delete when the cancel is written but its stop is still on", async () => {
+      await addRuns("pending");
       mocks.readContents
         .mockResolvedValueOnce(EMPTY)
         .mockImplementationOnce(async () => {
@@ -756,6 +757,7 @@ describe("asking to delete an organization, and the wait before it", () => {
       await runJob(0);
       expect((await org()).deleted_at).toBeNull();
       expect((await request()).status).toBe("cancelled");
+      expect(await statusOf("pending")).toBe("pending");
     });
 
     it("starts the organization again at once when it is cancelled during a try", async () => {

@@ -3,7 +3,9 @@ import "server-only";
 import { and, eq, isNull, or } from "drizzle-orm";
 import { ENDED_SUBSCRIPTION_STATUSES } from "@/lib/billing/constants";
 import { isBillingEnabled } from "@/lib/billing/feature-flag";
+import type { OpenUnit } from "@/lib/billing/payg/refund";
 import { db } from "@/lib/db";
+import { isDeadlock } from "@/lib/db/errors";
 import {
   type AcceptedRest,
   invitation,
@@ -237,15 +239,15 @@ class StillRunning extends Error {}
 
 /** Ends every run of an organization about to be marked deleted. */
 async function endRuns(
-  tx: Tx,
+  unit: OpenUnit,
   organizationId: string,
   stop: DeleteStop
 ): Promise<void> {
-  await cancelQueuedRuns(tx, organizationId);
+  await cancelQueuedRuns(unit, organizationId);
   if (isTimeUp(stop)) {
-    await cancelRunningRuns(tx, organizationId);
+    await cancelRunningRuns(unit, organizationId);
   }
-  if (await hasActiveRuns(tx, organizationId)) {
+  if (await hasActiveRuns(unit.tx, organizationId)) {
     throw new StillRunning();
   }
 }
@@ -256,6 +258,7 @@ async function finish(
   subscription: Subscription
 ): Promise<FinishResult> {
   const { organizationId, user, metadata, requestId } = params;
+  const afterCommit: OpenUnit["afterCommit"] = [];
   const work = db.transaction(async (tx): Promise<FinishResult> => {
     // All of them first and in this order, as leaving and a transfer lock them.
     await tx
@@ -284,7 +287,7 @@ async function finish(
     }
     // Only now, so a delete that stops earlier cancels no run and owes nothing
     // back. A run that is still active undoes all of this step.
-    await endRuns(tx, organizationId, stop);
+    await endRuns({ tx, afterCommit }, organizationId, stop);
     const deletedAt = new Date();
     const flows = await tx
       .select({
@@ -333,14 +336,20 @@ async function finish(
     });
     return { name: org.name, members, deletedAt };
   });
+  let result: FinishResult;
   try {
-    return await work;
+    result = await work;
   } catch (error) {
-    if (error instanceof StillRunning) {
+    // Both undid the whole step, so the next look tries it again.
+    if (error instanceof StillRunning || isDeadlock(error)) {
       return "waiting";
     }
     throw error;
   }
+  for (const report of afterCommit) {
+    await report();
+  }
+  return result;
 }
 
 /**

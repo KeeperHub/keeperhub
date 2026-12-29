@@ -29,6 +29,25 @@ const PLACE: Record<MoneyItem["place"], string> = {
 export const moneyLine = (item: MoneyItem): string =>
   `${item.amount} ${item.symbol} in the ${PLACE[item.place]} ${item.address} on ${item.network}`;
 
+/** How to take it out: KeeperHub cannot withdraw everything it can read. */
+function toMove(item: MoneyItem): string {
+  const line = moneyLine(item);
+  if (
+    item.place === "inactive-wallet" ||
+    (item.switchedOff && item.undeployed)
+  ) {
+    return `${line}: you cannot withdraw it yourself, write to ${SUPPORT_EMAIL}`;
+  }
+  if (item.switchedOff) {
+    const how =
+      item.place === "safe"
+        ? "use it as the signer of this Safe in another Safe app"
+        : "use another wallet";
+    return `Move ${line}. ${item.network} is switched off in KeeperHub, so export the key under Wallets and ${how}`;
+  }
+  return `Withdraw ${line}`;
+}
+
 /** What still stands in the way, in words; empty when nothing does. */
 export function stillInTheWay(
   contents: DeleteContents,
@@ -41,14 +60,14 @@ export function stillInTheWay(
     lines.push(
       ...money
         .filter(({ verdict }) => verdict === "blocks")
-        .map((item) => `Withdraw ${moneyLine(item)}`)
+        .map(toMove)
     );
   }
   if (blockers.has("payments")) {
     lines.push(
       ...contents.payments.map(({ kind, network }) =>
         kind === "held"
-          ? `Send or cancel the held payment on ${network}`
+          ? `Cancel the held payment on ${network}, or send it if the network is not switched off in KeeperHub`
           : `A payment on ${network} is not settled yet`
       )
     );
@@ -64,14 +83,14 @@ export function stillInTheWay(
   }
   if (blockers.has("too-many-tokens")) {
     lines.push(
-      `There are more tokens than we read on ${contents.tooManyTokens.join(", ")}: remove some from the wallet page`
+      `There are more added tokens than we read on ${contents.tooManyTokens.join(", ")}: write to ${SUPPORT_EMAIL}`
     );
   }
   if (blockers.has("unreadable")) {
     const again = "We try again by ourselves.";
     if (contents.unreadableNetworks.length > 0) {
       lines.push(
-        `We could not read ${contents.unreadableNetworks.join(", ")}. ${again}`
+        `We could not read ${contents.unreadableNetworks.join(", ")}. ${again} If it stays like this, or a network no longer exists, write to ${SUPPORT_EMAIL}.`
       );
     }
     if (contents.plan.unreadable) {
@@ -82,7 +101,7 @@ export function stillInTheWay(
         .filter(({ verdict }) => verdict === "unreadable")
         .map(
           (item) =>
-            `We could not read the price of ${moneyLine(item)}. Withdraw it, or wait until we try again.`
+            `We could not read the price of ${moneyLine(item)}. Take it out, or wait until we try again.`
         )
     );
   }
@@ -154,7 +173,7 @@ export async function sendRequestedEmail(
         contents ? staysBehind(contents) : []
       ),
       ...listOf(
-        "Switched off in KeeperHub, so we cannot look there. Check these yourself if you used them:",
+        "Switched off in KeeperHub, and not checked because we found no sign that you used them. If you did, check them yourself:",
         contents?.switchedOffNetworks ?? []
       ),
       "If this is a mistake, cancel it with the button below. It works without signing in.",
