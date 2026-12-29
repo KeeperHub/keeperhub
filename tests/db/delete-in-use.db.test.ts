@@ -398,14 +398,6 @@ describe("deleting an organization that is in use", () => {
       },
     ],
     [
-      "a run appears",
-      "changed",
-      async () => {
-        await addRun("late", "running");
-        return EMPTY;
-      },
-    ],
-    [
       "the Owner is somebody else",
       "changed",
       async () => {
@@ -782,6 +774,92 @@ describe("deleting an organization that is in use", () => {
       const [run] =
         await sql`SELECT status FROM workflow_executions WHERE id = ${`${PREFIX}queued`}`;
       expect(run.status).toBe("pending");
+    });
+
+    const untouchedQueue = async () => {
+      const [run] =
+        await sql`SELECT status, billable FROM workflow_executions WHERE id = ${`${PREFIX}queued`}`;
+      const [payment] =
+        await sql`SELECT status FROM payg_payments WHERE id = ${`${PREFIX}pay`}`;
+      expect([run.status, run.billable, payment.status]).toEqual([
+        "pending",
+        true,
+        "settled",
+      ]);
+    };
+    const queuePaidRun = async () => {
+      await addRun("queued", "pending");
+      await fillTable(sql, "payg_payments", {
+        id: `${PREFIX}pay`,
+        organization_id: ORG,
+        execution_id: `${PREFIX}queued`,
+        status: "settled",
+      });
+    };
+
+    it.each<[string, () => Promise<unknown>]>([
+      [
+        "the Owner changes",
+        () =>
+          sql`UPDATE member SET role = CASE role WHEN 'owner' THEN 'admin' ELSE 'owner' END WHERE organization_id = ${ORG}`,
+      ],
+      [
+        "the Owner is deactivated",
+        () => sql`UPDATE users SET deactivated_at = now() WHERE id = ${OWNER}`,
+      ],
+      [
+        "the plan changes",
+        () =>
+          sql`UPDATE organization_subscriptions SET cancel_at_period_end = false WHERE organization_id = ${ORG}`,
+      ],
+    ])("cancels no run when %s during the wait", async (_, change) => {
+      await queuePaidRun();
+      await addRun("running", "running");
+      const { stop } = (await step()) as { stop: DeleteStop };
+      // Also at the end of the wait, when running runs would be cancelled.
+      const late = {
+        ...stop,
+        startedAt: new Date(stop.startedAt.getTime() - 10 * MINUTE),
+      };
+      readContents.mockImplementationOnce(async () => {
+        await change();
+        return EMPTY;
+      });
+      expect(await step(late)).toEqual({ state: "changed" });
+      await untouchedQueue();
+      const [run] =
+        await sql`SELECT status FROM workflow_executions WHERE id = ${`${PREFIX}running`}`;
+      expect(run.status).toBe("running");
+      expect((await halt()).halted_at).toBeNull();
+    });
+
+    it("waits when a run starts while it reads, and cancels nothing", async () => {
+      await queuePaidRun();
+      readContents
+        .mockResolvedValueOnce(EMPTY)
+        .mockImplementationOnce(async () => {
+          await addRun("running", "running");
+          return EMPTY;
+        });
+      expect((await step()).state).toBe("waiting");
+      await untouchedQueue();
+      expect((await halt()).halted_at).not.toBeNull();
+    });
+
+    it("undoes the whole last step when a queued run starts in it", async () => {
+      await queuePaidRun();
+      await addRun("second", "pending");
+      const before = await state(ORG);
+      const result = await meanwhile(
+        (tx) =>
+          tx`UPDATE workflow_executions SET status = 'running' WHERE id = ${`${PREFIX}second`}`,
+        async () => undefined
+      );
+      expect(result.state).toBe("waiting");
+      await untouchedQueue();
+      const { org, ...rest } = before as { org: object };
+      expect(await state(ORG)).toMatchObject(rest);
+      expect((await halt()).halted_at).not.toBeNull();
     });
 
     it("waits for an API call that is running", async () => {
