@@ -15,6 +15,7 @@ import {
 import { requestExpiry } from "@/lib/org/request-expiry";
 import { appUrl } from "@/lib/site/identity";
 import { SUPPORT_EMAIL } from "@/lib/social-links";
+import { SOLANA_MAINNET_CHAIN_ID } from "@/lib/wallet/raw-balances";
 
 // Anybody can send tokens to a wallet, so a list can be very long.
 const LISTED = 20;
@@ -44,6 +45,9 @@ function toMove(item: MoneyItem): string {
         ? "use it as the signer of this Safe in another Safe app"
         : "use another wallet";
     return `Move ${line}. ${item.network} is switched off in KeeperHub, so export the key under Wallets and ${how}`;
+  }
+  if (item.chainId === SOLANA_MAINNET_CHAIN_ID) {
+    return `Move ${line} with a workflow or the exported key: the wallet page cannot withdraw on Solana`;
   }
   return `Withdraw ${line}`;
 }

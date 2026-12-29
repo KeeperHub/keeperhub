@@ -249,7 +249,7 @@ POST /api/organizations/{organizationId}/deletion
 }
 ```
 
-`name` is the organization's name. `confirmed` is needed unless `GET .../deletion` says `atOnce`: it means that you checked what KeeperHub cannot see (other tokens and NFTs, money in other protocols, networks that were switched off, contracts that only this wallet or Safe controls), and that `leftovers` and tokens without a known price can stay behind. The codes and the signature are valid for this organization only. Name, confirmation, plan and invoices are checked before any code is sent.
+`name` is the organization's name. `confirmed` is needed unless `GET .../deletion` says `atOnce`: it means that you checked what KeeperHub cannot see (other tokens and NFTs, money in other protocols, switched-off networks that are not listed, contracts that only this wallet or Safe controls), and that `leftovers` and tokens without a known price can stay behind. The codes and the signature are valid for this organization only. Name, confirmation, plan and invoices are checked before any code is sent.
 
 Deleted at once, it returns `{ "deleted": true }`. Otherwise the wait starts, and the owner is emailed a link that cancels it:
 

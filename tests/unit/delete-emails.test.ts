@@ -73,6 +73,12 @@ it.each<[string, Partial<MoneyItem>, string]>([
   }
 );
 
+it("does not send to the wallet page for Solana", () => {
+  const money = [{ ...item("blocks", "SOL"), chainId: 101 }];
+  const [line] = stillInTheWay({ ...EMPTY, money }, []);
+  expect(line).toContain("with a workflow or the exported key");
+});
+
 it("names each thing that could not be read", () => {
   const lines = stillInTheWay(
     {

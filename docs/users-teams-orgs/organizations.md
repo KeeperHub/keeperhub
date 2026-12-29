@@ -131,11 +131,11 @@ Every member sees a banner with the date. The Owner gets an email at the start a
 
 Until the deletion is done or cancelled, the organization cannot be transferred, and its Owner cannot change their email address or deactivate their account.
 
-When the time is over, everything in the organization is stopped and it is deleted, usually within minutes. If something is still in the way, or a try fails, the organization keeps working. We email you what is in the way and try again for up to 7 days. The deletion continues by itself once it is solved. After the 7 days it is given up and the organization stays.
+When the time is over, everything in the organization is stopped and it is deleted, usually within minutes. If something is still in the way, or a try fails, the organization keeps working. A try can stop it for some minutes, and runs due in that time are skipped. We email you what is in the way and try again for up to 7 days. The deletion continues by itself once it is solved. After the 7 days it is given up and the organization stays.
 
 ### After the deletion
 
-Its workflows stop, queued runs are cancelled, its API keys and agent connections stop working, and all members lose access. They get an email. Runs that were cancelled do not come back, also after a restore. A deletion that is stopped before it is done cancels no run. What was paid for them from the wallet becomes credit for later runs: it is not paid back, and it is lost when the data is erased.
+Its workflows stop, queued runs are cancelled, its API keys and agent connections stop working, and all members lose access. They get an email. Runs that were cancelled do not come back, also after a restore. What was paid for them from the wallet becomes credit for later runs: it is not paid back, and it is lost when the data is erased. A deletion that is stopped before it is done cancels no run.
 
 If it was a mistake, write to human@keeperhub.com within 30 days: we can restore the organization with its members and their roles. Everything in it stays stopped until its Owner clicks **Start again** in the banner and turns its workflows on. API keys and agent connections have to be made again.
 
