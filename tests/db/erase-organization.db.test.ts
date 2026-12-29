@@ -509,34 +509,38 @@ describe("erasing a deleted organization", () => {
     expect(n).toBe(1);
   });
 
-  const oweCredit = () =>
-    sql`UPDATE payg_payments SET status = 'refund_due', amount_raw = '50000' WHERE organization_id = ${ORG}`;
-  const credits = async () => [
-    ...(await sql`SELECT DISTINCT status FROM payg_payments WHERE organization_id = ${ORG}`),
-    ...(await sql`SELECT metadata FROM security_audit_log WHERE organization_id = ${ORG} AND action = 'org.credit_closed'`),
-  ];
+  // One of the two charges; the other one stays paid.
+  const oweCredit = (id = ORG) =>
+    sql`UPDATE payg_payments SET status = 'refund_due', amount_raw = '50000' WHERE id = ${`${id}-p-paid-run`}`;
+  const charges = async (id = ORG) =>
+    Object.fromEntries(
+      (
+        await sql`SELECT id, status FROM payg_payments WHERE organization_id = ${id}`
+      ).map((row) => [row.id.replace(`${id}-p-`, ""), row.status])
+    );
+  const closedEntries = () =>
+    sql`SELECT organization_id, metadata FROM security_audit_log WHERE organization_id IN (${ORG}, ${OTHER}) AND action = 'org.credit_closed'`;
+  const OWED = { "paid-run": "refund_due", "paid-call": "settled" };
 
-  it("closes what KeeperHub owes, with an entry, before it erases", async () => {
-    await oweCredit();
-    expect(await eraseAt(29)).toEqual([]);
-    expect(await credits()).toEqual([{ status: "refund_due" }]);
-    expect((await eraseAt(35))[0].result).toBe("erased");
-    expect(await credits()).toEqual([
-      { status: "closed" },
-      {
-        metadata: {
-          payments: expect.arrayContaining([
-            `${ORG}-p-paid-run`,
-            `${ORG}-p-paid-call`,
-          ]),
-          totalRaw: "100000",
+  it.each(["true", "false"])(
+    "closes only what it owes this organization, with billing %s",
+    async (billing) => {
+      vi.stubEnv("NEXT_PUBLIC_BILLING_ENABLED", billing);
+      await oweCredit();
+      await oweCredit(OTHER);
+      expect(await eraseAt(29)).toEqual([]);
+      expect(await charges()).toEqual(OWED);
+      expect((await eraseAt(35))[0].result).toBe("erased");
+      expect(await charges()).toEqual({ ...OWED, "paid-run": "closed" });
+      expect(await charges(OTHER)).toEqual(OWED);
+      expect([...(await closedEntries())]).toEqual([
+        {
+          organization_id: ORG,
+          metadata: { payments: [`${ORG}-p-paid-run`], totalRaw: "50000" },
         },
-      },
-    ]);
-    const [other] =
-      await sql`SELECT DISTINCT status FROM payg_payments WHERE organization_id = ${OTHER}`;
-    expect(other.status).toBe("settled");
-  });
+      ]);
+    }
+  );
 
   it("keeps what KeeperHub owes while another bill is open", async () => {
     await oweCredit();
@@ -544,7 +548,8 @@ describe("erasing a deleted organization", () => {
     expect((await eraseAt(35))[0]).toMatchObject({
       reason: "extra usage not charged yet",
     });
-    expect(await credits()).toEqual([{ status: "refund_due" }]);
+    expect(await charges()).toEqual(OWED);
+    expect(await closedEntries()).toHaveLength(0);
   });
 
   it("clears a kept row that is only filled in one place", async () => {
