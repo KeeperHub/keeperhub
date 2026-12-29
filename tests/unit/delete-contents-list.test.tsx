@@ -81,12 +81,17 @@ it("says when nothing is left", async () => {
 
 it.each<[string, Partial<DeleteContents>]>([
   ["a network could not be read", { unreadableNetworks: ["Base"] }],
-  ["a network is switched off", { switchedOffNetworks: ["Fantom"] }],
   ["not every token was read", { tooManyTokens: ["Base"] }],
   ["the plan could not be read", { plan: { ...EMPTY.plan, unreadable: true } }],
   ["only support can settle a debt", { debtForSupport: true }],
 ])("never says it is empty when %s", async (_, found) => {
   expect(await show(found)).not.toContain(EMPTY_TEXT);
+});
+
+it("says that it could not look everywhere", async () => {
+  expect(await show({ switchedOffNetworks: ["Fantom"] })).toContain(
+    "We found no money, open payment or invoice where we could look."
+  );
 });
 
 it("shows the small rests that stay", async () => {

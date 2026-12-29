@@ -33,7 +33,7 @@
       "path": "/api/organizations/{organizationId}/deletion",
       "route_file": "app/api/organizations/[organizationId]/deletion/route.ts",
       "source": "docs/api/organizations.md",
-      "line": 321
+      "line": 322
     },
     {
       "method": "DELETE",
@@ -216,7 +216,7 @@
       "path": "/api/organization-deletions/{token}",
       "route_file": "app/api/organization-deletions/[token]/route.ts",
       "source": "docs/api/organizations.md",
-      "line": 329
+      "line": 330
     },
     {
       "method": "GET",
@@ -237,7 +237,7 @@
       "path": "/api/organizations/{organizationId}/deletion/request",
       "route_file": "app/api/organizations/[organizationId]/deletion/request/route.ts",
       "source": "docs/api/organizations.md",
-      "line": 297
+      "line": 298
     },
     {
       "method": "GET",
@@ -538,7 +538,7 @@
       "path": "/api/organization-deletions/{token}",
       "route_file": "app/api/organization-deletions/[token]/route.ts",
       "source": "docs/api/organizations.md",
-      "line": 330
+      "line": 331
     },
     {
       "method": "POST",
@@ -552,7 +552,7 @@
       "path": "/api/organizations/{organizationId}/deletion",
       "route_file": "app/api/organizations/[organizationId]/deletion/route.ts",
       "source": "docs/api/organizations.md",
-      "line": 237
+      "line": 238
     },
     {
       "method": "POST",

@@ -463,7 +463,7 @@ export async function readHoldings(
     switchedOff: reads
       .filter(({ chain }) => !chain.isEnabled)
       .map(({ chain }) => chain.name),
-    tooManyTokens: reads.flatMap(({ chain }) =>
+    tooManyTokens: readable.flatMap(({ chain }) =>
       overLimit.has(chain.chainId) ? [chain.name] : []
     ),
   };

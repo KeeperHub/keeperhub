@@ -153,6 +153,10 @@ export async function sendRequestedEmail(
         "Tokens without a known price. They stay behind unless you withdraw them:",
         contents ? staysBehind(contents) : []
       ),
+      ...listOf(
+        "Switched off in KeeperHub, so we cannot look there. Check these yourself if you used them:",
+        contents?.switchedOffNetworks ?? []
+      ),
       "If this is a mistake, cancel it with the button below. It works without signing in.",
       `If you did not ask for this and it came from your account, cancel first. Then sign out the other sessions and set up a new authenticator, both under Settings > Account security. If you cannot, or if it starts again, write to ${SUPPORT_EMAIL}.`,
     ],
