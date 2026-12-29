@@ -65,6 +65,8 @@ export type RpcClientTuning = {
 export type RouteRequest = {
   purpose?: RpcPurpose;
   privateMempool?: PrivateMempoolRequest;
+  /** Also reads a network that is switched off, through its saved RPC. */
+  includeSwitchedOff?: boolean;
   /** Gets its own cached manager, so the shared one keeps its defaults. */
   tuning?: RpcClientTuning;
   /** A check on the step's outcome, not the step's own call; left out of its attribution. */
@@ -302,6 +304,7 @@ export function createRpcEngine(deps: RpcEngineDeps): RpcEngine {
       org,
       purpose: request.purpose ?? RpcPurpose.READ,
       privateMempool: request.privateMempool,
+      includeSwitchedOff: request.includeSwitchedOff,
     });
     if (!result.ok) {
       throw result.error;

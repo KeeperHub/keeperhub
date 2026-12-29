@@ -100,6 +100,24 @@ it("says that it could not look everywhere", async () => {
   );
 });
 
+it.each([true, false])(
+  "says how to move money, switched off: %s",
+  async (switchedOff) => {
+    const item: DeleteContents["money"][number] = {
+      verdict: "blocks",
+      chainId: 250,
+      network: "Fantom",
+      switchedOff,
+      place: "wallet",
+      address: "0x1",
+      symbol: "FTM",
+      amount: "5",
+    };
+    const text = "Fantom is switched off in KeeperHub, so you cannot withdraw";
+    expect((await show({ money: [item] })).includes(text)).toBe(switchedOff);
+  }
+);
+
 it("says that emptying it is not enough, where that is so", async () => {
   const text = "It cannot be deleted yet, even when it is empty.";
   expect(await show({}, true)).toContain(text);

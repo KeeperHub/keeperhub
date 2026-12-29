@@ -57,6 +57,7 @@ function network(
     symbol: "COIN",
     fees: { coin: 0.000_005, token: tokenFee },
     reserve,
+    switchedOff: false,
     holdings: rows.map((row) => ({
       chainId,
       place: {
@@ -89,7 +90,11 @@ describe("what stands in the way of a delete", () => {
 
   beforeEach(() => {
     vi.resetAllMocks();
-    mocks.payments.mockResolvedValue({ open: [], unreadable: [] });
+    mocks.payments.mockResolvedValue({
+      open: [],
+      unreadable: [],
+      networks: [],
+    });
     mocks.unpaid.mockResolvedValue({
       plan: "none",
       periodEnd: null,
@@ -170,6 +175,22 @@ describe("what stands in the way of a delete", () => {
     ]);
   });
 
+  it("looks where a payment is open, and marks money it cannot withdraw", async () => {
+    mocks.payments.mockResolvedValue({
+      open: [],
+      unreadable: [],
+      networks: [250],
+    });
+    const off = { ...network(1, [{ raw: ETH }]), switchedOff: true };
+    expect((await found(off)).money).toMatchObject([
+      { verdict: "blocks", switchedOff: true },
+    ]);
+    expect(mocks.holdings).toHaveBeenCalledWith("org", {
+      testNetworks: false,
+      paymentsOn: [250],
+    });
+  });
+
   it("passes on everything the readers found", async () => {
     mocks.holdings.mockResolvedValue({
       networks: [],
@@ -184,6 +205,7 @@ describe("what stands in the way of a delete", () => {
         { kind: "run", chainId: null, hash: null },
       ],
       unreadable: [10],
+      networks: [1, 77, 10],
     });
     const invoices = [{ id: "i", amountDue: 1, currency: "usd", url: null }];
     mocks.unpaid.mockResolvedValue({
@@ -258,7 +280,10 @@ describe("what stands in the way of a delete", () => {
     vi.stubEnv("ORG_DELETE_TEST_NETWORKS", value);
     await found();
     for (const read of [mocks.holdings, mocks.payments]) {
-      expect(read).toHaveBeenCalledWith("org", { testNetworks: asked });
+      expect(read).toHaveBeenCalledWith(
+        "org",
+        expect.objectContaining({ testNetworks: asked })
+      );
     }
   });
 

@@ -112,6 +112,11 @@ function Money({
 }): React.ReactElement | null {
   const toMove = contents.money.filter((item) => item.verdict !== "confirm");
   const unpriced = contents.money.filter((item) => item.verdict === "confirm");
+  const switchedOff = [
+    ...new Set(
+      contents.money.flatMap((item) => (item.switchedOff ? [item.network] : []))
+    ),
+  ];
   if (contents.money.length === 0) {
     return null;
   }
@@ -148,6 +153,8 @@ function Money({
           (item) => item.chainId === SOLANA_MAINNET_CHAIN_ID
         ) &&
           " Wallets cannot withdraw on Solana: use a workflow or the exported key."}
+        {switchedOff.length > 0 &&
+          ` ${switchedOff.join(", ")} is switched off in KeeperHub, so you cannot withdraw there: use the exported key, or write to ${SUPPORT_EMAIL}.`}
       </p>
     </>
   );
