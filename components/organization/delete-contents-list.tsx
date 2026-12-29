@@ -236,7 +236,6 @@ function isEmpty(contents: DeleteContents): boolean {
     contents.payments.length === 0 &&
     contents.invoices.length === 0 &&
     contents.unreadableNetworks.length === 0 &&
-    contents.switchedOffNetworks.length === 0 &&
     contents.tooManyTokens.length === 0 &&
     contents.plan.state === "none" &&
     !(contents.plan.unreadable || contents.debtForSupport)
@@ -250,8 +249,10 @@ function statusText(
   if (!contents) {
     return "Checking what is still in it. This can take a moment...";
   }
+  const where =
+    contents.switchedOffNetworks.length > 0 ? "where we could look" : "in it";
   const found = isEmpty(contents)
-    ? "We found no money, open payment or invoice in it."
+    ? `We found no money, open payment or invoice ${where}.`
     : "This is what is still in it.";
   return emptyIsNotEnough
     ? `${found} It cannot be deleted yet, even when it is empty.`
