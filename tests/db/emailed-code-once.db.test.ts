@@ -294,6 +294,19 @@ describe.skipIf(SKIP)("an emailed code works once (db-backed)", () => {
       expect((await send()).status).toBe(200);
     });
 
+    it("makes no session when the code cannot be used up", async () => {
+      await addSignInCode();
+      const spy = vi.spyOn(db, "delete").mockImplementationOnce(() => {
+        throw new Error("down");
+      });
+      const response = await send();
+      spy.mockRestore();
+      expect(response.status).toBe(500);
+      expect(await response.text()).toContain("session_failed");
+      expect(m.signInEmail).not.toHaveBeenCalled();
+      expect(await sessionCount()).toBe(0);
+    });
+
     it("works with a new code after the session step fails", async () => {
       await addSignInCode();
       m.signInEmail.mockRejectedValueOnce(new Error("down"));
