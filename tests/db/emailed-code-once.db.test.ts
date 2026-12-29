@@ -1,5 +1,4 @@
 import "dotenv/config";
-import { createHmac } from "node:crypto";
 import { symmetricEncrypt } from "better-auth/crypto";
 import { count, eq, like } from "drizzle-orm";
 import postgres from "postgres";
@@ -83,6 +82,7 @@ import {
   encodePendingIpCookie,
   pendingIpCookieName,
 } from "@/lib/pending-ip-cookie";
+import { totpCode } from "../utils/totp";
 
 const SKIP =
   !process.env.DATABASE_URL || process.env.SKIP_INFRA_TESTS === "true";
@@ -98,15 +98,6 @@ let seq = 0;
 let userId = "";
 let email = "";
 let locker: ReturnType<typeof postgres>;
-
-function totpNow(): string {
-  const buffer = Buffer.alloc(8);
-  buffer.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000)));
-  const hmac = createHmac("sha1", TOTP_SECRET).update(buffer).digest();
-  const offset = (hmac.at(-1) ?? 0) % 16;
-  const value = hmac.readUInt32BE(offset) % 2 ** 31;
-  return String(value % 1_000_000).padStart(6, "0");
-}
 
 const encrypt = (data: string): Promise<string> =>
   symmetricEncrypt({ key: SECRET, data });
@@ -262,13 +253,13 @@ describe.skipIf(SKIP)("an emailed code works once (db-backed)", () => {
   describe("sign-in", () => {
     const addSignInCode = async (): Promise<string> =>
       addCode(`sign-in-otp-${email}`, `${await encrypt(CODE)}:0`);
-    const send = (totpCode = totpNow()): Promise<Response> =>
+    const send = (authenticator = totpCode(TOTP_SECRET)): Promise<Response> =>
       signIn(
         request("/api/auth/strict-signin", {
           email,
           password: PASSWORD,
           emailOtp: CODE,
-          totpCode,
+          totpCode: authenticator,
         })
       );
 
@@ -297,7 +288,7 @@ describe.skipIf(SKIP)("an emailed code works once (db-backed)", () => {
 
     it("keeps the code when the authenticator code is wrong", async () => {
       const id = await addSignInCode();
-      const wrong = totpNow() === "000000" ? "111111" : "000000";
+      const wrong = totpCode(TOTP_SECRET) === "000000" ? "111111" : "000000";
       expect((await send(wrong)).status).toBe(401);
       expect(await codeLeft(id)).toBe(true);
       expect((await send()).status).toBe(200);
@@ -325,7 +316,7 @@ describe.skipIf(SKIP)("an emailed code works once (db-backed)", () => {
       return verifyIp(
         request(
           "/api/user/verify-ip",
-          { code: totpNow(), emailOtp: CODE },
+          { code: totpCode(TOTP_SECRET), emailOtp: CODE },
           `${pendingIpCookieName()}=${encodeURIComponent(pending)}`
         )
       );

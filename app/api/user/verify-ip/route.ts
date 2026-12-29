@@ -353,7 +353,6 @@ export async function POST(request: Request): Promise<NextResponse> {
       if (!(await consumeEmailCode(row.id, tx))) {
         return false;
       }
-      resetDualFactor(decoded.payload.userId, ACTION);
       await tx.insert(sessions).values({
         id: sessionId,
         userId: decoded.payload.userId,
@@ -399,6 +398,7 @@ export async function POST(request: Request): Promise<NextResponse> {
       { status: HttpStatus.UNAUTHORIZED }
     );
   }
+  resetDualFactor(decoded.payload.userId, ACTION);
 
   // Warm the shared cache so every replica's next request is a hit, not a DB
   // read. Best-effort; the DB upsert above is the durable source of truth.
