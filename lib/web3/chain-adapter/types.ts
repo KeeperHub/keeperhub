@@ -1,6 +1,7 @@
 import type { ethers } from "ethers";
 import type { RpcProviderManager } from "@/lib/rpc/providers";
 import type { BuilderRpcUrls } from "@/lib/rpc/rpc-config";
+import type { BuilderEndpoint } from "@/lib/web3/bundles/builders";
 import type { BroadcastInfo, SendReport } from "@/lib/web3/submit-signed";
 import type {
   NextBlockSimulation,
@@ -130,4 +131,6 @@ export type TransactionOptions = {
   builderRpcUrls?: BuilderRpcUrls;
   /** Signs the requests to those builders (EVM only). */
   builderSearcher?: ethers.Signer;
+  /** Of those builders, the ones also sent a tracked bundle for the target block (EVM only). */
+  trackedBundleBuilders?: BuilderEndpoint[];
 };

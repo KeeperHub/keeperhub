@@ -13,6 +13,8 @@ import {
   type BuilderBroadcastResult,
   broadcastToBuilders,
 } from "@/lib/web3/builder-broadcast";
+import type { BuilderEndpoint } from "@/lib/web3/bundles/builders";
+import { sendTrackedBundles } from "@/lib/web3/bundles/bundle-trace";
 import { broadcastToExtraRpcs } from "@/lib/web3/extra-broadcast";
 import {
   type Delivery,
@@ -61,6 +63,8 @@ type SubmitSignedOptions = {
   builderRpcUrls?: BuilderRpcUrls;
   // Signs the builder requests (X-Flashbots-Signature); unsigned without it.
   builderSearcher?: ethers.Signer;
+  // Also a one-transaction bundle for this block, to builders that report its status.
+  trackedBundle?: { targetBlock: number; builders: BuilderEndpoint[] };
 };
 
 export type BroadcastResult = {
@@ -203,6 +207,36 @@ export async function submitSignedTransactionWithFailover(
   );
 }
 
+// The raw sends, and beside them the tracked bundle, which never changes their results.
+async function sendToBuilders(
+  signedHex: string,
+  expectedHash: string,
+  chainId: number,
+  builderRpcUrls: BuilderRpcUrls,
+  options: SubmitSignedOptions
+): Promise<BuilderBroadcastResult[]> {
+  const { builderSearcher, trackedBundle } = options;
+  const [results] = await Promise.all([
+    broadcastToBuilders(
+      signedHex,
+      expectedHash,
+      builderRpcUrls,
+      builderSearcher
+    ),
+    trackedBundle && builderSearcher && trackedBundle.builders.length > 0
+      ? sendTrackedBundles({
+          builders: trackedBundle.builders,
+          signedHex,
+          txHash: expectedHash,
+          chainId,
+          targetBlock: trackedBundle.targetBlock,
+          searcher: builderSearcher,
+        })
+      : undefined,
+  ]);
+  return results;
+}
+
 /**
  * Broadcast already-signed bytes with RPC failover, reconcile on error: the
  * send half of submitSignedTransactionWithFailover, with the same results and throws.
@@ -235,11 +269,12 @@ export async function submitRawSignedWithFailover(
   // Never beside a private relay send, whatever the caller passed.
   const builderSends =
     options.builderRpcUrls && !hasRelayPrimary(rpcManager)
-      ? broadcastToBuilders(
+      ? sendToBuilders(
           signedHex,
           expectedHash,
+          chainId,
           options.builderRpcUrls,
-          options.builderSearcher
+          options
         )
       : undefined;
   // Only when another endpoint may take the bytes: started before the send so
