@@ -15,15 +15,7 @@ import { assertTestDatabase } from "../utils/assert-test-database";
 vi.mock("server-only", () => ({}));
 vi.unmock("@/lib/db");
 const { evm, solana } = vi.hoisted(() => ({ evm: vi.fn(), solana: vi.fn() }));
-vi.mock("@/lib/rpc/engine", async (original) => ({
-  ...(await original<typeof import("@/lib/rpc/engine")>()),
-  rpc: { evm, solana },
-}));
-
-vi.mock("@/lib/rpc/solana-chains", async (original) => ({
-  ...(await original<typeof import("@/lib/rpc/solana-chains")>()),
-  SOLANA_GENESIS_HASHES: { 990005: "genesis" },
-}));
+vi.mock("@/lib/org/open-network", () => ({ openEvm: evm, openSolana: solana }));
 
 const { getGasConfig } = vi.hoisted(() => ({ getGasConfig: vi.fn() }));
 vi.mock("@/lib/web3/gas-strategy", () => ({
@@ -65,8 +57,6 @@ describe("reading what is left in an organization", () => {
   /** Raw amounts by "chain:owner" or "chain:owner:token". */
   let amounts: Amounts;
   let calls: string[];
-  /** What a connection says it serves: the right network by default. */
-  let identity: { primary?: unknown; fallback?: unknown };
   let decimals: number;
   let mint: string | null;
   let feeData: () => Promise<object>;
@@ -139,7 +129,6 @@ describe("reading what is left in an organization", () => {
   beforeEach(() => {
     amounts = {};
     calls = [];
-    identity = {};
     decimals = 3;
     mint = null;
     feeData = async () => ({ maxFeePerGas: BigInt(1e9) });
@@ -147,15 +136,7 @@ describe("reading what is left in an organization", () => {
       gasLimit: gas * BigInt(2),
       maxFeePerGas: BigInt(3e9),
     }));
-    const says = async (which: "primary" | "fallback", right: unknown) => {
-      const given = which in identity ? identity[which] : right;
-      if (given instanceof Error) {
-        throw given;
-      }
-      return given;
-    };
-    evm.mockImplementation((_scope, chainId: number) => {
-      const hex = `0x${chainId.toString(16)}`;
+    evm.mockImplementation(({ chainId }: { chainId: number }) => {
       const provider = {
         getBalance: async (owner: string) => answer(`${chainId}:${owner}`),
         call: async ({ to, data }: { to: string; data: string }) =>
@@ -163,58 +144,47 @@ describe("reading what is left in an organization", () => {
             ? `0x${(1e12).toString(16).padStart(64, "0")}`
             : `0x${answer(`${chainId}:0x${data.slice(-40)}:${to}`).toString(16)}`,
         getFeeData: () => feeData(),
-        send: () => says("primary", hex),
       };
       return Promise.resolve({
-        manager: {
-          executeWithFailover: (run: (p: unknown) => Promise<unknown>) =>
-            run(provider),
-          getProvider: () => provider,
-          getFallbackProvider: () => ({ send: () => says("fallback", hex) }),
-        },
+        executeWithFailover: (run: (p: unknown) => Promise<unknown>) =>
+          run(provider),
+        getProvider: () => provider,
       });
     });
-    solana.mockImplementation((_scope, chainId: number) =>
+    solana.mockImplementation(({ chainId }: { chainId: number }) =>
       Promise.resolve({
-        manager: {
-          getConnection: () => ({
-            getGenesisHash: () => says("primary", "genesis"),
-          }),
-          getFallbackConnection: () => null,
-          executeWithFailover: (run: (c: unknown) => Promise<unknown>) =>
-            run({
-              getBalance: async (owner: { toBase58(): string }) =>
-                Number(answer(`${chainId}:${owner.toBase58()}`)),
-              getParsedTokenAccountsByOwner: async (
-                owner: { toBase58(): string },
-                { programId }: { programId: { toBase58(): string } }
-              ) => ({
-                value: [
-                  {
-                    account: {
-                      data: {
-                        parsed: {
-                          info: {
-                            mint:
-                              mint ??
-                              `mint-${programId.toBase58().slice(0, 7)}`,
-                            tokenAmount: {
-                              amount: String(
-                                answer(
-                                  `${chainId}:${owner.toBase58()}:${programId.toBase58().slice(0, 7)}`
-                                )
-                              ),
-                              decimals,
-                            },
+        executeWithFailover: (run: (c: unknown) => Promise<unknown>) =>
+          run({
+            getBalance: async (owner: { toBase58(): string }) =>
+              Number(answer(`${chainId}:${owner.toBase58()}`)),
+            getParsedTokenAccountsByOwner: async (
+              owner: { toBase58(): string },
+              { programId }: { programId: { toBase58(): string } }
+            ) => ({
+              value: [
+                {
+                  account: {
+                    data: {
+                      parsed: {
+                        info: {
+                          mint:
+                            mint ?? `mint-${programId.toBase58().slice(0, 7)}`,
+                          tokenAmount: {
+                            amount: String(
+                              answer(
+                                `${chainId}:${owner.toBase58()}:${programId.toBase58().slice(0, 7)}`
+                              )
+                            ),
+                            decimals,
                           },
                         },
                       },
                     },
                   },
-                ],
-              }),
+                },
+              ],
             }),
-        },
+          }),
       })
     );
   });
@@ -263,16 +233,6 @@ describe("reading what is left in an organization", () => {
     expect(
       calls.filter((call) => call === `${MAIN}:${WALLET}:${LISTED}`)
     ).toHaveLength(1);
-  });
-
-  it("uses KeeperHub's own connections", async () => {
-    await found();
-    for (const [scope] of [...evm.mock.calls, ...solana.mock.calls]) {
-      expect(scope).toMatchObject({
-        kind: "platform",
-        purpose: "organization-delete",
-      });
-    }
   });
 
   it("reads test networks only when asked", async () => {
@@ -397,11 +357,10 @@ describe("reading what is left in an organization", () => {
           holdings: [{ raw: BigInt(5), place: { address: place } }],
         });
         expect([unreadable, switchedOff]).toEqual([[], []]);
-        expect(evm).toHaveBeenCalledWith(
-          expect.anything(),
-          SWITCHED_OFF,
-          expect.objectContaining({ includeSwitchedOff: true })
-        );
+        expect(evm).toHaveBeenCalledWith({
+          chainId: SWITCHED_OFF,
+          switchedOff: true,
+        });
         // A read that fails there blocks like on any other network.
         amounts = { [`${SWITCHED_OFF}:${place}`]: new Error("offline") };
         expect(await read()).toMatchObject({
@@ -416,37 +375,25 @@ describe("reading what is left in an organization", () => {
     }
   );
 
-  it.each<["evm" | "solana", string, object, boolean]>([
-    ["evm", "serves it", {}, true],
-    ["evm", "is dead, but the other is not", { primary: new Error("x") }, true],
-    ["evm", "serves another", { primary: "0x1" }, false],
-    ["evm", "has a second one that serves another", { fallback: "0x1" }, false],
-    [
-      "evm",
-      "is dead, and the other as well",
-      { primary: new Error("x"), fallback: new Error("x") },
-      false,
-    ],
-    ["solana", "serves it", {}, true],
-    ["solana", "serves another", { primary: "other" }, false],
+  it.each([
+    ["evm", evm],
+    ["solana", solana],
   ])(
-    "a used switched-off %s network whose connection %s",
-    async (type, _, says, readable) => {
+    "cannot read a used %s network that cannot be opened",
+    async (type, open) => {
       await sql`INSERT INTO chains (id, chain_id, name, symbol, chain_type, default_primary_rpc, is_testnet, is_enabled) VALUES (${`${PREFIX}off`}, ${SWITCHED_OFF}, 'Off', 'COIN', ${type}, 'http://x', false, false)`;
       try {
-        identity = says;
-        amounts = {
-          [`${SWITCHED_OFF}:${type === "evm" ? WALLET : SOLANA}`]: BigInt(5),
-        };
+        const works = open.getMockImplementation();
+        open.mockImplementation((network: { switchedOff: boolean }) =>
+          network.switchedOff
+            ? Promise.reject(new Error("x"))
+            : works?.(network)
+        );
         const { networks, unreadable } = await readHoldings(ORG, {
           paymentsOn: [SWITCHED_OFF],
         });
-        expect(unreadable.map(({ name }) => name)).toEqual(
-          readable ? [] : ["Off"]
-        );
-        expect(networks.filter(({ switchedOff }) => switchedOff)).toMatchObject(
-          readable ? [{ holdings: [{ raw: BigInt(5) }] }] : []
-        );
+        expect(unreadable.map(({ name }) => name)).toEqual(["Off"]);
+        expect(networks.some(({ switchedOff }) => switchedOff)).toBe(false);
       } finally {
         await sql`DELETE FROM chains WHERE chain_id = ${SWITCHED_OFF}`;
       }
@@ -536,11 +483,9 @@ describe("reading what is left in an organization", () => {
     };
     vi.spyOn(provider, "getBalance").mockResolvedValue(BigInt(0));
     evm.mockResolvedValue({
-      manager: {
-        executeWithFailover: (run: (p: unknown) => Promise<unknown>) =>
-          run(provider),
-        getProvider: () => provider,
-      },
+      executeWithFailover: (run: (p: unknown) => Promise<unknown>) =>
+        run(provider),
+      getProvider: () => provider,
     });
     const { unreadable, holdings } = await found();
     expect(unreadable.includes("Main")).toBe(!readable);
@@ -551,10 +496,8 @@ describe("reading what is left in an organization", () => {
 
   it("does not take an answer that is no number for zero", async () => {
     evm.mockResolvedValue({
-      manager: {
-        executeWithFailover: (run: (p: unknown) => Promise<unknown>) =>
-          run({ getBalance: async () => BigInt(0), call: async () => "0xzz" }),
-      },
+      executeWithFailover: (run: (p: unknown) => Promise<unknown>) =>
+        run({ getBalance: async () => BigInt(0), call: async () => "0xzz" }),
     });
     expect((await found()).unreadable).toContain("Main");
   });
