@@ -615,6 +615,19 @@ describe("asking to delete an organization, and the wait before it", () => {
       expect(await link("POST", token)).toMatchObject({ state: "deleted" });
     });
 
+    it("names a network that was switched off meanwhile", async () => {
+      mocks.readContents.mockResolvedValue({
+        ...EMPTY,
+        switchedOffNetworks: ["Fantom"],
+      });
+      expect(await runJob(-23 * HOUR)).toEqual(["reminded"]);
+      const { paragraphs } = mocks.sendNoticeEmail.mock.calls[0][0] as {
+        paragraphs: string[];
+      };
+      expect(paragraphs.join("\n")).toMatch(/Switched off in KeeperHub.*\n- Fantom/);
+      expect(await runJob(1)).toEqual(["deleted"]);
+    });
+
     it("tries again every hour, tells once, and gives up after 7 days", async () => {
       mocks.readContents.mockResolvedValue(MONEY);
       expect(await runJob(0)).toEqual(["waiting"]);
