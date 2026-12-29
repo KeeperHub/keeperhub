@@ -349,6 +349,49 @@ describe("reading what is left in an organization", () => {
     }
   });
 
+  it.each<["Safe" | "token" | "payment"]>([["Safe"], ["token"], ["payment"]])(
+    "reads a switched-off network where they have a %s",
+    async (use) => {
+      await sql`INSERT INTO chains (id, chain_id, name, symbol, default_primary_rpc, is_testnet, is_enabled) VALUES (${`${PREFIX}off`}, ${SWITCHED_OFF}, 'Off', 'COIN', 'http://x', false, false)`;
+      if (use === "Safe") {
+        await sql`INSERT INTO safe_wallets (id, organization_id, chain_id, safe_address, owners, threshold, salt_nonce, singleton_address, factory_address) VALUES
+          (${`${PREFIX}soff`}, ${ORG}, ${SWITCHED_OFF}, ${SAFE}, '[]', 1, '0', 'a', 'b')`;
+      }
+      if (use === "token") {
+        await sql`INSERT INTO organization_tokens (id, organization_id, chain_id, token_address, symbol, name, decimals) VALUES (${`${PREFIX}toff`}, ${ORG}, ${SWITCHED_OFF}, ${ADDED}, 'ODD', 'Odd', 2)`;
+      }
+      const read = () =>
+        readHoldings(ORG, {
+          paymentsOn: use === "payment" ? [SWITCHED_OFF] : [],
+        });
+      const place = use === "Safe" ? SAFE : WALLET;
+      try {
+        amounts = { [`${SWITCHED_OFF}:${place}`]: BigInt(5) };
+        const { networks, unreadable, switchedOff } = await read();
+        expect(
+          networks.find(({ chainId }) => chainId === SWITCHED_OFF)
+        ).toMatchObject({
+          switchedOff: true,
+          holdings: [{ raw: BigInt(5), place: { address: place } }],
+        });
+        expect([unreadable, switchedOff]).toEqual([[], []]);
+        expect(evm).toHaveBeenCalledWith(expect.anything(), SWITCHED_OFF, {
+          includeSwitchedOff: true,
+        });
+        // A read that fails there blocks like on any other network.
+        amounts = { [`${SWITCHED_OFF}:${place}`]: new Error("offline") };
+        expect(await read()).toMatchObject({
+          unreadable: [{ chainId: SWITCHED_OFF, name: "Off" }],
+          switchedOff: [],
+        });
+      } finally {
+        await sql`DELETE FROM safe_wallets WHERE id = ${`${PREFIX}soff`}`;
+        await sql`DELETE FROM organization_tokens WHERE id = ${`${PREFIX}toff`}`;
+        await sql`DELETE FROM chains WHERE chain_id = ${SWITCHED_OFF}`;
+      }
+    }
+  );
+
   it.each([
     ["EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", "USDC"],
     ["Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", "USDT"],
@@ -394,11 +437,11 @@ describe("reading what is left in an organization", () => {
       SELECT ${PREFIX} || 'many' || n, ${ORG}, ${OTHER}, '0x' || lpad(n::text, 40, '0'), 'M', 'M', 2 FROM generate_series(1, 101) n`;
     try {
       expect((await readHoldings(ORG)).tooManyTokens).toEqual(["Other"]);
-      // Switched off, none of them is read, and that must not stop a delete.
+      // They added them there, so it is read when it is switched off too.
       await sql`UPDATE chains SET is_enabled = false WHERE chain_id = ${OTHER}`;
       expect(await readHoldings(ORG)).toMatchObject({
-        tooManyTokens: [],
-        switchedOff: ["Other"],
+        tooManyTokens: ["Other"],
+        switchedOff: [],
       });
       const read = new Set(
         calls.filter((call) => call.startsWith(`${OTHER}:${WALLET}:0x`))

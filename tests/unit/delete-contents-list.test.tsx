@@ -94,6 +94,25 @@ it("says that it could not look everywhere", async () => {
   );
 });
 
+it.each([true, false])(
+  "says how to move money, switched off: %s",
+  async (switchedOff) => {
+    const item: DeleteContents["money"][number] = {
+      verdict: "blocks",
+      chainId: 250,
+      network: "Fantom",
+      switchedOff,
+      place: "wallet",
+      address: "0x1",
+      symbol: "FTM",
+      amount: "5",
+      raw: "5",
+    };
+    const text = "Fantom is switched off in KeeperHub, so you cannot withdraw";
+    expect((await show({ money: [item] })).includes(text)).toBe(switchedOff);
+  }
+);
+
 it("shows the small rests that stay", async () => {
   const rest = {
     verdict: "accepted" as const,

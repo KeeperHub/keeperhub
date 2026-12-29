@@ -8,6 +8,8 @@ export type MoneyItem = {
   verdict: "blocks" | "confirm" | "unreadable" | "accepted";
   chainId: number;
   network: string;
+  /** KeeperHub cannot withdraw there: its network is switched off. */
+  switchedOff?: boolean;
   place: "wallet" | "inactive-wallet" | "safe";
   address: string;
   /** A Safe that must be deployed first. */
@@ -28,7 +30,7 @@ export type DeleteContents = {
   leftovers: MoneyItem[];
   /** Networks where something could not be read. */
   unreadableNetworks: string[];
-  /** Networks that are switched off. Shown only: waiting would not help. */
+  /** Switched-off networks without a sign of use. Shown only, never block. */
   switchedOffNetworks: string[];
   /** Networks where the organization added more tokens than are read. */
   tooManyTokens: string[];
