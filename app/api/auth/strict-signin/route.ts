@@ -19,6 +19,7 @@ import {
 import { ApiErrorCodes, apiError } from "@/lib/errors/api-envelope";
 import { HttpStatus } from "@/lib/http-status";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
+import { consumeEmailCode } from "@/lib/mfa/consume-email-code";
 import {
   checkDualFactorRateLimit,
   resetDualFactor,
@@ -93,8 +94,8 @@ function extractNewSessionToken(setCookies: readonly string[]): string | null {
  * been confirmed; only then do we chain `signInEmail` + `verifyTOTP`
  * server-side to mint the session cookie and relay it back.
  *
- * The email-OTP row stays untouched on failure, so the user can
- * retry with the same code; on success the row is consumed.
+ * The email code stays usable while any factor is wrong. It is used up
+ * once all three pass, just before the session is made.
  */
 
 type Body = {
@@ -295,7 +296,7 @@ export async function POST(request: Request): Promise<NextResponse> {
   // Three factors are now valid but we have not minted a session
   // yet. Consult assessCountryTrust before doing so. If the request
   // comes from a country this user has never signed in from, defer the
-  // session: consume the email-OTP row, set a signed `pending_ip_verify`
+  // session: set a signed `pending_ip_verify`
   // cookie carrying the resolved identity + full IP, and route the user
   // to /verify-ip where they must satisfy another email+TOTP dual
   // factor. No session row exists in between, so a stolen cookie alone
@@ -304,23 +305,31 @@ export async function POST(request: Request): Promise<NextResponse> {
   // requests that did not arrive via Cloudflare (no_cf), so local dev
   // and self-hosted setups still sign in normally.
   const countryTrust = await assessCountryTrust(user.id);
+
+  // Only one request can use the code, so only one gets past this point.
+  try {
+    if (!(await consumeEmailCode(emailOtpResult.rowId))) {
+      return unauthorized(request, "Invalid email code", "invalid_email_otp");
+    }
+  } catch (err) {
+    logSystemError(
+      ErrorCategory.DATABASE,
+      "[strict-signin] failed to consume email OTP row",
+      err,
+      { endpoint: "/api/auth/strict-signin", user_id: user.id }
+    );
+    return serverError(
+      request,
+      "Sign-in failed at session step",
+      "session_failed"
+    );
+  }
+
   // A CF-attested country always arrives with a CF-Connecting-IP, so an
   // untrusted country implies a non-null IP to bind the verify exchange to.
   // Guard on it anyway: without an IP we cannot pin the replay, so fall
   // through to a normal mint rather than issue an unbindable verify cookie.
   if (!countryTrust.trusted && countryTrust.country && countryTrust.ip) {
-    try {
-      await db
-        .delete(verifications)
-        .where(eq(verifications.id, emailOtpResult.rowId));
-    } catch (err) {
-      logSystemError(
-        ErrorCategory.DATABASE,
-        "[strict-signin] failed to consume email OTP row before /verify-ip handoff",
-        err,
-        { endpoint: "/api/auth/strict-signin", user_id: user.id }
-      );
-    }
     const pendingCookieValue = encodePendingIpCookie(
       {
         userId: user.id,
@@ -341,14 +350,11 @@ export async function POST(request: Request): Promise<NextResponse> {
   }
 
   // 5. All three factors verified. Chain Better Auth's standard flow
-  // to mint the session cookie before consuming the email-OTP row.
+  // to mint the session cookie.
   // signInEmail mints a two_factor cookie for TOTP-enrolled users;
   // we forward those Set-Cookie values into verifyTOTP, which
-  // completes the flow and returns the session cookie. The OTP row
-  // is only deleted AFTER both calls succeed so a transient Better
-  // Auth failure leaves the row in place and the user can retry
-  // instead of being permanently locked out with an
-  // invalid_email_otp loop.
+  // completes the flow and returns the session cookie. If either call
+  // fails, the user asks for a new email code and tries again.
   let twoFactorSetCookies: string[] = [];
   try {
     const signInRes = await auth.api.signInEmail({
@@ -447,23 +453,6 @@ export async function POST(request: Request): Promise<NextResponse> {
       ErrorCategory.AUTH,
       "[strict-signin] new session token missing from Set-Cookie",
       new Error("session_token cookie not found"),
-      { endpoint: "/api/auth/strict-signin", user_id: user.id }
-    );
-  }
-
-  // Both Better Auth steps succeeded. Consume the email-OTP row now;
-  // if the delete itself fails we still return success since the
-  // session is already minted, and the row expires in 5 minutes
-  // anyway.
-  try {
-    await db
-      .delete(verifications)
-      .where(eq(verifications.id, emailOtpResult.rowId));
-  } catch (err) {
-    logSystemError(
-      ErrorCategory.DATABASE,
-      "[strict-signin] Failed to consume email OTP row after successful sign-in",
-      err,
       { endpoint: "/api/auth/strict-signin", user_id: user.id }
     );
   }

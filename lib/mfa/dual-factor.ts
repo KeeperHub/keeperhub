@@ -6,6 +6,7 @@ import { db } from "@/lib/db";
 import { twoFactor as twoFactorTable, verifications } from "@/lib/db/schema";
 import { sendVerificationOTP } from "@/lib/email";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
+import { consumeEmailCode } from "@/lib/mfa/consume-email-code";
 import {
   checkDualFactorRateLimit,
   resetDualFactor,
@@ -268,12 +269,7 @@ export async function requireDualFactor(
     };
   }
 
-  // Single-use: the call that deletes the row has used the code.
-  const used = await db
-    .delete(verifications)
-    .where(eq(verifications.id, row.id))
-    .returning({ id: verifications.id });
-  if (used.length === 0) {
+  if (!(await consumeEmailCode(row.id))) {
     return {
       ok: false,
       status: 401,
