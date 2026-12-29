@@ -12,7 +12,7 @@ import {
   tempoHeldPayments,
 } from "@/lib/db/schema";
 import { ErrorCategory, logSystemWarn } from "@/lib/logging";
-import { type EvmManager, openEvm } from "@/lib/org/open-network";
+import { type EvmManager, type Opened, openEvm } from "@/lib/org/open-network";
 
 // Unused this long after sending, and unknown to every connection: dropped.
 const DROPPED_AFTER_MS = 24 * 60 * 60 * 1000;
@@ -49,7 +49,7 @@ function hashesOf(row: PendingTransaction): string[] {
 
 /** Whether any of KeeperHub's connections knows one of these transactions. */
 async function isKnown(
-  manager: EvmManager,
+  { manager, silent }: Opened<EvmManager>,
   hashes: string[]
 ): Promise<boolean> {
   const primary = manager.getProvider();
@@ -62,13 +62,17 @@ async function isKnown(
       hashes.map((hash) => provider.send("eth_getTransactionByHash", [hash]))
     )
   );
-  return answers.some(Boolean);
+  const known = answers.some(Boolean);
+  if (silent && !known) {
+    throw new Error("A connection that did not answer may know it");
+  }
+  return known;
 }
 
 /** Asks each network about its rows, and names the ones that cannot say. */
 async function askNetworks<Row extends { chainId: number }>(
   { rows, off }: { rows: Row[]; off: Set<number> },
-  ask: (manager: EvmManager, rows: Row[]) => Promise<OpenPayment[]>
+  ask: (opened: Opened<EvmManager>, rows: Row[]) => Promise<OpenPayment[]>
 ): Promise<OpenPayments> {
   const groups = [...Map.groupBy(rows, (row) => row.chainId)];
   const results = await Promise.allSettled(
@@ -104,12 +108,12 @@ async function askNetworks<Row extends { chainId: number }>(
  * or replaced, whatever we stored.
  */
 async function stillOpen(
-  manager: EvmManager,
+  opened: Opened<EvmManager>,
   rows: PendingTransaction[]
 ): Promise<OpenPayment[]> {
   const addresses = [...new Set(rows.map((row) => row.walletAddress))];
   const used = new Map(
-    await manager.executeWithFailover((provider) =>
+    await opened.manager.executeWithFailover((provider) =>
       Promise.all(
         addresses.map(
           async (address) =>
@@ -126,7 +130,7 @@ async function stillOpen(
   );
   const verdicts = await Promise.all(
     unused.map(
-      async (row) => !isOld(row) || (await isKnown(manager, hashesOf(row)))
+      async (row) => !isOld(row) || (await isKnown(opened, hashesOf(row)))
     )
   );
   return unused
@@ -172,7 +176,7 @@ async function openTransactions(
  * failed may have been sent all the same, so the network is asked.
  */
 async function heldStillOpen(
-  manager: EvmManager,
+  opened: Opened<EvmManager>,
   rows: { id: string; chainId: number; status: string; hash: string }[]
 ): Promise<OpenPayment[]> {
   const verdicts = await Promise.all(
@@ -180,13 +184,13 @@ async function heldStillOpen(
       if (status === "pending" || status === "broadcasting") {
         return true;
       }
-      const receipt = await manager.executeWithFailover((provider) =>
+      const receipt = await opened.manager.executeWithFailover((provider) =>
         provider.getTransactionReceipt(hash)
       );
       if (receipt) {
         return false;
       }
-      return status === "broadcast" || (await isKnown(manager, [hash]));
+      return status === "broadcast" || (await isKnown(opened, [hash]));
     })
   );
   return rows

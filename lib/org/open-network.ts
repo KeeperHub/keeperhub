@@ -21,6 +21,11 @@ export type EvmManager = EvmRpcClient["manager"];
 type SolanaManager = SolanaRpcClient["manager"];
 
 type Network = { chainId: number; switchedOff: boolean };
+export type Opened<Manager> = {
+  manager: Manager;
+  /** One saved connection did not say what it serves, so it is not asked. */
+  silent: boolean;
+};
 type Endpoints = { primaryRpcUrl: string; fallbackRpcUrl?: string };
 
 /**
@@ -32,7 +37,7 @@ async function openChecked<Manager>(
   { primary, fallback }: RpcRoute,
   build: (endpoints: Endpoints) => Manager,
   isRight: (manager: Manager) => Promise<boolean>
-): Promise<Manager> {
+): Promise<Opened<Manager>> {
   const urls = [primary, fallback].flatMap((one) =>
     one ? [one.url.reveal()] : []
   );
@@ -48,16 +53,20 @@ async function openChecked<Manager>(
   if (!primaryRpcUrl) {
     throw new Error("No saved connection serves this network");
   }
-  return build({ primaryRpcUrl, fallbackRpcUrl });
+  return {
+    manager: build({ primaryRpcUrl, fallbackRpcUrl }),
+    silent: checks.some(({ status }) => status === "rejected"),
+  };
 }
 
 /** KeeperHub's own connection, also to a network that is switched off. */
 export async function openEvm({
   chainId,
   switchedOff,
-}: Network): Promise<EvmManager> {
+}: Network): Promise<Opened<EvmManager>> {
   if (!switchedOff) {
-    return (await rpc.evm(SCOPE, chainId)).manager;
+    const { manager } = await rpc.evm(SCOPE, chainId);
+    return { manager, silent: false };
   }
   const route = await rpc.route(SCOPE, chainId, { includeSwitchedOff: true });
   return openChecked(
@@ -80,9 +89,10 @@ export async function openEvm({
 export async function openSolana({
   chainId,
   switchedOff,
-}: Network): Promise<SolanaManager> {
+}: Network): Promise<Opened<SolanaManager>> {
   if (!switchedOff) {
-    return (await rpc.solana(SCOPE, chainId)).manager;
+    const { manager } = await rpc.solana(SCOPE, chainId);
+    return { manager, silent: false };
   }
   const route = await rpc.route(SCOPE, chainId, { includeSwitchedOff: true });
   return openChecked(

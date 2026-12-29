@@ -209,7 +209,7 @@ async function readEvm(
 ): Promise<NetworkHoldings> {
   const { chainId } = chain;
   const switchedOff = !chain.isEnabled;
-  const manager = await openEvm({ chainId, switchedOff });
+  const { manager } = await openEvm({ chainId, switchedOff });
   const readsCoin = !isTempoChain(chainId);
   const jobs = places.flatMap(
     (
@@ -289,7 +289,7 @@ async function readSolana(
 ): Promise<NetworkHoldings> {
   const { chainId } = chain;
   const switchedOff = !chain.isEnabled;
-  const manager = await openSolana({ chainId, switchedOff });
+  const { manager } = await openSolana({ chainId, switchedOff });
   const holdings = await manager.executeWithFailover(async (connection) => {
     const perPlace = await Promise.all(
       places.map(async (place): Promise<FoundHolding[]> => {
