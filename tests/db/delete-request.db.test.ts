@@ -616,6 +616,7 @@ describe("asking to delete an organization, and the wait before it", () => {
     });
 
     it("names a network that was switched off meanwhile", async () => {
+      await notReminded();
       mocks.readContents.mockResolvedValue({
         ...EMPTY,
         switchedOffNetworks: ["Fantom"],
