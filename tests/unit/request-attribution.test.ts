@@ -4,6 +4,7 @@ import {
   getRequestCountry,
   getRequestSourceIp,
   resolveTriggerLabels,
+  withoutScheduledAlias,
 } from "@/lib/security/request-attribution";
 
 function makeRequest(headers: Record<string, string> = {}): Request {
@@ -65,6 +66,15 @@ describe("resolveTriggerLabels", () => {
       triggerType: "schedule",
       triggerSource: "internal",
     });
+  });
+});
+
+describe("withoutScheduledAlias", () => {
+  it("maps 'scheduled' to 'schedule' and passes other values through", () => {
+    expect(withoutScheduledAlias("scheduled")).toBe("schedule");
+    for (const source of ["schedule", "manual", "internal", "block"] as const) {
+      expect(withoutScheduledAlias(source)).toBe(source);
+    }
   });
 });
 
