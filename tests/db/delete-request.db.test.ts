@@ -624,7 +624,9 @@ describe("asking to delete an organization, and the wait before it", () => {
       const { paragraphs } = mocks.sendNoticeEmail.mock.calls[0][0] as {
         paragraphs: string[];
       };
-      expect(paragraphs.join("\n")).toMatch(/Switched off in KeeperHub.*\n- Fantom/);
+      expect(paragraphs.join("\n")).toMatch(
+        /Switched off in KeeperHub.*\n- Fantom/
+      );
       expect(await runJob(1)).toEqual(["deleted"]);
     });
 
