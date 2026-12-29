@@ -28,6 +28,7 @@ import {
 } from "@/lib/api-client";
 import { isWalletEmail } from "@/lib/auth/wallet-constants";
 import { useSession } from "@/lib/auth-client";
+import { SUPPORT_EMAIL } from "@/lib/social-links";
 import type { StepUpExtra } from "@/lib/wallet/step-up-client";
 
 const UNCONFIRMED =
@@ -356,7 +357,7 @@ export function DeleteOrganizationDialog({
                     ? "Next, confirm it is you: enter any codes you turned on, then sign with your wallet."
                     : "Next, confirm it is you with an emailed code and your authenticator code."}{" "}
                   Backup codes do not work here. If you lost your authenticator
-                  or your inbox, write to human@keeperhub.com.
+                  or your inbox, write to {SUPPORT_EMAIL}.
                 </p>
               </>
             )}
