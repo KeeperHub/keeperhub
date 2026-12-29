@@ -35,7 +35,11 @@ import {
   resetOrgCircuitBreaker,
   tripOrgCircuitBreaker,
 } from "@/lib/execute/org-circuit-breaker";
-import { getScopePolicy } from "@/lib/mcp/scope-policy";
+import {
+  bumpScopeEpoch,
+  forgetAllScopePolicies,
+  getScopePolicy,
+} from "@/lib/mcp/scope-policy";
 import type { DeleteContents } from "@/lib/org/delete-contents-types";
 import {
   continueDelete,
@@ -133,6 +137,7 @@ describe("deleting an organization that is in use", () => {
 
   beforeEach(async () => {
     vi.resetAllMocks();
+    forgetAllScopePolicies();
     vi.stubEnv("KH_ADMIN_SECRET", SECRET);
     vi.stubEnv("NEXT_PUBLIC_BILLING_ENABLED", "true");
     readContents.mockResolvedValue(EMPTY);
@@ -595,6 +600,12 @@ describe("deleting an organization that is in use", () => {
       (
         await sql`SELECT user_id, epoch FROM mcp_scope_epochs WHERE organization_id = ${ORG} ORDER BY user_id`
       ).map((row) => [row.user_id, row.epoch]);
+
+    it("sees a raised epoch at once, also when it was read before", async () => {
+      const { epoch } = await getScopePolicy(OWNER, ORG);
+      await bumpScopeEpoch([OWNER], ORG);
+      expect((await getScopePolicy(OWNER, ORG)).epoch).toBe(epoch + 1);
+    });
 
     it("retires every access token, and says what was on after a restore", async () => {
       await sql`INSERT INTO mcp_scope_epochs (user_id, organization_id, epoch) VALUES (${OWNER}, ${ORG}, 4)`;
