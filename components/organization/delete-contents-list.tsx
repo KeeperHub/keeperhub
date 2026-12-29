@@ -112,11 +112,8 @@ function Money({
 }): React.ReactElement | null {
   const toMove = contents.money.filter((item) => item.verdict !== "confirm");
   const unpriced = contents.money.filter((item) => item.verdict === "confirm");
-  const switchedOff = [
-    ...new Set(
-      contents.money.flatMap((item) => (item.switchedOff ? [item.network] : []))
-    ),
-  ];
+  const off = contents.money.filter((item) => item.switchedOff);
+  const on = contents.money.filter((item) => !item.switchedOff);
   if (contents.money.length === 0) {
     return null;
   }
@@ -141,21 +138,29 @@ function Money({
         >
           Open Wallets
         </Link>{" "}
-        to withdraw, or to export the key and keep the wallet. The coin that
-        pays the network fees goes last; a small rest of it can stay.
+        {on.length > 0 && "to withdraw, or "}to export the key and keep the
+        wallet. The coin that pays the network fees goes last; a small rest of
+        it can stay.
         {contents.money.some((item) => item.place === "safe") &&
           " The main wallet pays the fees for a Safe."}
-        {contents.money.some((item) => item.undeployed) &&
+        {on.some((item) => item.undeployed) &&
           " A Safe that is not deployed yet must be deployed first."}
         {contents.money.some((item) => item.place === "inactive-wallet") &&
           ` For a wallet no longer used, write to ${SUPPORT_EMAIL}.`}
-        {contents.money.some(
-          (item) => item.chainId === SOLANA_MAINNET_CHAIN_ID
-        ) &&
+        {on.some((item) => item.chainId === SOLANA_MAINNET_CHAIN_ID) &&
           " Wallets cannot withdraw on Solana: use a workflow or the exported key."}
-        {switchedOff.length > 0 &&
-          ` ${switchedOff.join(", ")} is switched off in KeeperHub, so you cannot withdraw there: use the exported key, or write to ${SUPPORT_EMAIL}.`}
       </p>
+      {off.length > 0 && (
+        <Notice tone="warning">
+          Switched off in KeeperHub, so nothing can be withdrawn there:{" "}
+          {[...new Set(off.map((item) => item.network))].join(", ")}. Export the
+          key and move the money with another wallet.
+          {off.some((item) => item.place === "safe" && !item.undeployed) &&
+            " For a Safe, use that key as its signer in another Safe app."}
+          {off.some((item) => item.undeployed) &&
+            ` For a Safe that is not deployed, write to ${SUPPORT_EMAIL}.`}
+        </Notice>
+      )}
     </>
   );
 }
@@ -333,15 +338,16 @@ function Found({
       {contents.unreadableNetworks.length > 0 && (
         <Notice role="status" tone="warning">
           Could not be read: {contents.unreadableNetworks.join(", ")}. Try again
-          later. If it stays like this, write to {SUPPORT_EMAIL}.
+          later. If it stays like this, or a network no longer exists, write to{" "}
+          {SUPPORT_EMAIL}.
         </Notice>
       )}
       {contents.switchedOffNetworks.length > 0 && (
         <Notice role="status" tone="warning">
-          Switched off in KeeperHub, so we cannot look there:{" "}
-          {contents.switchedOffNetworks.join(", ")}. If you used one, check it
-          yourself: export the key and use another wallet. It does not stop the
-          delete.
+          Switched off in KeeperHub, and not checked because we found no sign
+          that you used them: {contents.switchedOffNetworks.join(", ")}. If you
+          did, export the key and check with another wallet. This does not stop
+          the delete.
         </Notice>
       )}
       {contents.tooManyTokens.length > 0 && (

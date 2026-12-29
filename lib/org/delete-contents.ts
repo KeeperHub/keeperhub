@@ -97,6 +97,8 @@ function missingFee(
   const paidInCoin = items.filter(
     (item) =>
       item.chainId === chainId &&
+      // KeeperHub cannot deploy a Safe on a switched-off network.
+      !(item.switchedOff && item.undeployed) &&
       item.verdict === "blocks" &&
       (item.place === "safe" ||
         (item.place === "wallet" &&

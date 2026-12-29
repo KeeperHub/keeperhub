@@ -39,6 +39,8 @@ describe("payments on their way", () => {
   /** The first nonce the network has not used, by wallet. */
   let used: Record<string, number>;
   let receipts: string[];
+  /** The network its connections say they serve. */
+  let serves: number;
   let knownTo: { primary: string[]; fallback: string[] };
 
   async function cleanup(): Promise<void> {
@@ -72,6 +74,7 @@ describe("payments on their way", () => {
   beforeEach(async () => {
     used = { [WALLET.toLowerCase()]: 5, [SECOND]: 1 };
     receipts = [];
+    serves = SWITCHED_OFF;
     knownTo = { primary: [], fallback: [] };
     await sql`DELETE FROM pending_transactions WHERE wallet_address IN (${WALLET.toLowerCase()}, ${SECOND})`;
     await sql`DELETE FROM tempo_held_payments WHERE id LIKE ${`${PREFIX}%`}`;
@@ -83,6 +86,9 @@ describe("payments on their way", () => {
       getTransactionReceipt: async (hash: string) =>
         receipts.includes(hash) ? { hash } : null,
       send: async (method: string, [hash]: string[]) => {
+        if (method === "eth_chainId") {
+          return serves;
+        }
         if (method !== "eth_getTransactionByHash" || hash === "0xfail") {
           throw new Error("offline");
         }
@@ -240,13 +246,16 @@ describe("payments on their way", () => {
       { kind: "transaction", chainId: SWITCHED_OFF, hash: "0xa", nonce: 5 },
     ]);
     expect([unreadable, networks]).toEqual([[], [SWITCHED_OFF]]);
-    expect(evm).toHaveBeenCalledWith(expect.anything(), SWITCHED_OFF, {
-      includeSwitchedOff: true,
-    });
+    expect(evm).toHaveBeenCalledWith(
+      expect.anything(),
+      SWITCHED_OFF,
+      expect.objectContaining({ includeSwitchedOff: true })
+    );
   });
 
   it("cannot read a payment when a switched-off network is silent", async () => {
-    evm.mockRejectedValue(new Error("offline"));
+    // It answers, but for another network.
+    serves = 1;
     const unread = {
       open: [],
       unreadable: [SWITCHED_OFF],
@@ -257,6 +266,23 @@ describe("payments on their way", () => {
     await sql`DELETE FROM pending_transactions WHERE chain_id = ${SWITCHED_OFF}`;
     await hold("pending", { chainId: SWITCHED_OFF });
     expect(await readOpenPayments(ORG)).toEqual(unread);
+  });
+
+  it("passes over what was dropped long ago on a switched-off network", async () => {
+    serves = 1;
+    const old = { status: "dropped", hoursAgo: 25 };
+    await send("0xa", { nonce: 5, chainId: SWITCHED_OFF, ...old });
+    expect(await readOpenPayments(ORG)).toEqual({
+      open: [],
+      unreadable: [],
+      networks: [],
+    });
+    // A new one, and one on a network that is on, are asked about.
+    await send("0xb", { nonce: 6, chainId: SWITCHED_OFF, status: "dropped" });
+    await send("0xc", { nonce: 5, ...old });
+    expect((await readOpenPayments(ORG)).networks.sort()).toEqual(
+      [CHAIN, SWITCHED_OFF].sort()
+    );
   });
 
   it("names the network of an unsettled run", async () => {

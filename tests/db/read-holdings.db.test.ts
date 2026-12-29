@@ -20,6 +20,11 @@ vi.mock("@/lib/rpc/engine", async (original) => ({
   rpc: { evm, solana },
 }));
 
+vi.mock("@/lib/rpc/solana-chains", async (original) => ({
+  ...(await original<typeof import("@/lib/rpc/solana-chains")>()),
+  SOLANA_GENESIS_HASHES: { 990005: "genesis" },
+}));
+
 const { getGasConfig } = vi.hoisted(() => ({ getGasConfig: vi.fn() }));
 vi.mock("@/lib/web3/gas-strategy", () => ({
   getGasStrategy: () => ({ getGasConfig }),
@@ -60,6 +65,8 @@ describe("reading what is left in an organization", () => {
   /** Raw amounts by "chain:owner" or "chain:owner:token". */
   let amounts: Amounts;
   let calls: string[];
+  /** What a connection says it serves: the right network by default. */
+  let identity: { primary?: unknown; fallback?: unknown };
   let decimals: number;
   let mint: string | null;
   let feeData: () => Promise<object>;
@@ -132,6 +139,7 @@ describe("reading what is left in an organization", () => {
   beforeEach(() => {
     amounts = {};
     calls = [];
+    identity = {};
     decimals = 3;
     mint = null;
     feeData = async () => ({ maxFeePerGas: BigInt(1e9) });
@@ -139,7 +147,15 @@ describe("reading what is left in an organization", () => {
       gasLimit: gas * BigInt(2),
       maxFeePerGas: BigInt(3e9),
     }));
+    const says = async (which: "primary" | "fallback", right: unknown) => {
+      const given = which in identity ? identity[which] : right;
+      if (given instanceof Error) {
+        throw given;
+      }
+      return given;
+    };
     evm.mockImplementation((_scope, chainId: number) => {
+      const hex = `0x${chainId.toString(16)}`;
       const provider = {
         getBalance: async (owner: string) => answer(`${chainId}:${owner}`),
         call: async ({ to, data }: { to: string; data: string }) =>
@@ -147,18 +163,24 @@ describe("reading what is left in an organization", () => {
             ? `0x${(1e12).toString(16).padStart(64, "0")}`
             : `0x${answer(`${chainId}:0x${data.slice(-40)}:${to}`).toString(16)}`,
         getFeeData: () => feeData(),
+        send: () => says("primary", hex),
       };
       return Promise.resolve({
         manager: {
           executeWithFailover: (run: (p: unknown) => Promise<unknown>) =>
             run(provider),
           getProvider: () => provider,
+          getFallbackProvider: () => ({ send: () => says("fallback", hex) }),
         },
       });
     });
     solana.mockImplementation((_scope, chainId: number) =>
       Promise.resolve({
         manager: {
+          getConnection: () => ({
+            getGenesisHash: () => says("primary", "genesis"),
+          }),
+          getFallbackConnection: () => null,
           executeWithFailover: (run: (c: unknown) => Promise<unknown>) =>
             run({
               getBalance: async (owner: { toBase58(): string }) =>
@@ -375,9 +397,11 @@ describe("reading what is left in an organization", () => {
           holdings: [{ raw: BigInt(5), place: { address: place } }],
         });
         expect([unreadable, switchedOff]).toEqual([[], []]);
-        expect(evm).toHaveBeenCalledWith(expect.anything(), SWITCHED_OFF, {
-          includeSwitchedOff: true,
-        });
+        expect(evm).toHaveBeenCalledWith(
+          expect.anything(),
+          SWITCHED_OFF,
+          expect.objectContaining({ includeSwitchedOff: true })
+        );
         // A read that fails there blocks like on any other network.
         amounts = { [`${SWITCHED_OFF}:${place}`]: new Error("offline") };
         expect(await read()).toMatchObject({
@@ -387,6 +411,43 @@ describe("reading what is left in an organization", () => {
       } finally {
         await sql`DELETE FROM safe_wallets WHERE id = ${`${PREFIX}soff`}`;
         await sql`DELETE FROM organization_tokens WHERE id = ${`${PREFIX}toff`}`;
+        await sql`DELETE FROM chains WHERE chain_id = ${SWITCHED_OFF}`;
+      }
+    }
+  );
+
+  it.each<["evm" | "solana", string, object, boolean]>([
+    ["evm", "serves it", {}, true],
+    ["evm", "is dead, but the other is not", { primary: new Error("x") }, true],
+    ["evm", "serves another", { primary: "0x1" }, false],
+    ["evm", "has a second one that serves another", { fallback: "0x1" }, false],
+    [
+      "evm",
+      "is dead, and the other as well",
+      { primary: new Error("x"), fallback: new Error("x") },
+      false,
+    ],
+    ["solana", "serves it", {}, true],
+    ["solana", "serves another", { primary: "other" }, false],
+  ])(
+    "a used switched-off %s network whose connection %s",
+    async (type, _, says, readable) => {
+      await sql`INSERT INTO chains (id, chain_id, name, symbol, chain_type, default_primary_rpc, is_testnet, is_enabled) VALUES (${`${PREFIX}off`}, ${SWITCHED_OFF}, 'Off', 'COIN', ${type}, 'http://x', false, false)`;
+      try {
+        identity = says;
+        amounts = {
+          [`${SWITCHED_OFF}:${type === "evm" ? WALLET : SOLANA}`]: BigInt(5),
+        };
+        const { networks, unreadable } = await readHoldings(ORG, {
+          paymentsOn: [SWITCHED_OFF],
+        });
+        expect(unreadable.map(({ name }) => name)).toEqual(
+          readable ? [] : ["Off"]
+        );
+        expect(networks.filter(({ switchedOff }) => switchedOff)).toMatchObject(
+          readable ? [{ holdings: [{ raw: BigInt(5) }] }] : []
+        );
+      } finally {
         await sql`DELETE FROM chains WHERE chain_id = ${SWITCHED_OFF}`;
       }
     }

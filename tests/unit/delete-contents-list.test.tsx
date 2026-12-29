@@ -2,7 +2,7 @@
 import type { ReactNode } from "react";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { contents, active } = vi.hoisted(() => ({
   contents: vi.fn(),
@@ -100,23 +100,41 @@ it("says that it could not look everywhere", async () => {
   );
 });
 
-it.each([true, false])(
-  "says how to move money, switched off: %s",
-  async (switchedOff) => {
-    const item: DeleteContents["money"][number] = {
-      verdict: "blocks",
-      chainId: 250,
-      network: "Fantom",
-      switchedOff,
-      place: "wallet",
-      address: "0x1",
-      symbol: "FTM",
-      amount: "5",
-    };
-    const text = "Fantom is switched off in KeeperHub, so you cannot withdraw";
-    expect((await show({ money: [item] })).includes(text)).toBe(switchedOff);
-  }
-);
+describe("money on a switched-off network", () => {
+  const item: DeleteContents["money"][number] = {
+    verdict: "blocks",
+    chainId: 250,
+    network: "Fantom",
+    switchedOff: true,
+    place: "wallet",
+    address: "0x1",
+    symbol: "FTM",
+    amount: "5",
+  };
+
+  it("is not to be withdrawn, and names every network once", async () => {
+    const text = await show({
+      money: [item, { ...item, network: "Celo" }, { ...item, address: "0x2" }],
+    });
+    expect(text).toContain("nothing can be withdrawn there: Fantom, Celo.");
+    expect(text).not.toContain("to withdraw, or");
+    expect(text).not.toContain("Safe");
+  });
+
+  it("says what to do about a Safe", async () => {
+    const safe = { ...item, place: "safe" as const };
+    const text = await show({ money: [safe, { ...safe, undeployed: true }] });
+    expect(text).toContain("use that key as its signer in another Safe app");
+    expect(text).toContain("For a Safe that is not deployed, write to");
+    expect(text).not.toContain("must be deployed first");
+  });
+
+  it("is not mentioned for a network that is on", async () => {
+    const text = await show({ money: [{ ...item, switchedOff: false }] });
+    expect(text).toContain("to withdraw, or");
+    expect(text).not.toContain("Switched off");
+  });
+});
 
 it("says that emptying it is not enough, where that is so", async () => {
   const text = "It cannot be deleted yet, even when it is empty.";
@@ -134,7 +152,7 @@ it("names what could not be read", async () => {
   });
   for (const part of [
     "Could not be read: Base, Optimism.",
-    "we cannot look there: Fantom.",
+    "no sign that you used them: Fantom.",
     "More than 100 added tokens on Polygon",
     "The plan and invoices could not be read.",
     "Extra usage was not paid",
