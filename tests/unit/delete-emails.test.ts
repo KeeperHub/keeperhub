@@ -57,14 +57,21 @@ it("lists only what is in the way, not what was accepted", () => {
 it.each<[string, Partial<MoneyItem>, string]>([
   ["a wallet", {}, "export the key under Wallets and use another wallet"],
   ["a Safe", { place: "safe" }, "the signer of this Safe in another Safe app"],
-  ["a Safe not deployed", { place: "safe", undeployed: true }, "write to human"],
+  [
+    "a Safe not deployed",
+    { place: "safe", undeployed: true },
+    "write to human",
+  ],
   ["an old wallet", { place: "inactive-wallet" }, "write to human"],
-])("never says to withdraw from %s on a switched-off network", (_, more, how) => {
-  const money = [{ ...item("blocks", "FTM"), switchedOff: true, ...more }];
-  const [line] = stillInTheWay({ ...EMPTY, money }, []);
-  expect(line).toContain(how);
-  expect(line).not.toMatch(/^Withdraw/);
-});
+])(
+  "never says to withdraw from %s on a switched-off network",
+  (_, more, how) => {
+    const money = [{ ...item("blocks", "FTM"), switchedOff: true, ...more }];
+    const [line] = stillInTheWay({ ...EMPTY, money }, []);
+    expect(line).toContain(how);
+    expect(line).not.toMatch(/^Withdraw/);
+  }
+);
 
 it("names each thing that could not be read", () => {
   const lines = stillInTheWay(
@@ -103,7 +110,9 @@ it("says what to do about payments, bills and too many tokens", () => {
   expect(lines).toContain("Cancel the paid plan");
   expect(lines).toContain("Pay the open invoices");
   expect(lines).toContain("human@keeperhub.com");
-  expect(lines).toContain("more added tokens than we read on Base: write to human@keeperhub.com");
+  expect(lines).toContain(
+    "more added tokens than we read on Base: write to human@keeperhub.com"
+  );
 });
 
 it("stops after 20 lines and says how many more there are", () => {

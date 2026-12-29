@@ -58,9 +58,7 @@ export function stillInTheWay(
   const money = notAccepted(contents.money, accepted);
   if (blockers.has("money")) {
     lines.push(
-      ...money
-        .filter(({ verdict }) => verdict === "blocks")
-        .map(toMove)
+      ...money.filter(({ verdict }) => verdict === "blocks").map(toMove)
     );
   }
   if (blockers.has("payments")) {
