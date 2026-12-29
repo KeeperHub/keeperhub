@@ -15,7 +15,7 @@ import {
 } from "@/lib/db/schema";
 import { ErrorCategory, logSystemWarn } from "@/lib/logging";
 import type { Holding } from "@/lib/org/delete-money-rules";
-import { PlatformRpcPurpose, platformScope, rpc } from "@/lib/rpc/engine";
+import { type EvmManager, openEvm, openSolana } from "@/lib/org/open-network";
 import {
   isNativeMirror,
   isTempoChain,
@@ -28,7 +28,6 @@ import {
 import { extraNetworkFee } from "@/lib/web3/drain-amount";
 import { getGasStrategy } from "@/lib/web3/gas-strategy";
 
-const SCOPE = platformScope(PlatformRpcPurpose.ORGANIZATION_DELETE);
 const NATIVE_DECIMALS = { evm: 18, solana: 9 } as const;
 const SOLANA_FEE = 0.000_005;
 // What a transfer of the coin or of a token uses, roughly.
@@ -118,8 +117,6 @@ async function evmFees(
     token: ether(TOKEN_GAS * price + tokenExtra),
   };
 }
-
-type EvmManager = Awaited<ReturnType<typeof rpc.evm>>["manager"];
 
 /** The same limits as a real withdrawal: a node refuses a wallet with less. */
 async function evmReserve(
@@ -211,9 +208,8 @@ async function readEvm(
   tokens: Token[]
 ): Promise<NetworkHoldings> {
   const { chainId } = chain;
-  const { manager } = await rpc.evm(SCOPE, chainId, {
-    includeSwitchedOff: true,
-  });
+  const switchedOff = !chain.isEnabled;
+  const manager = await openEvm({ chainId, switchedOff });
   const readsCoin = !isTempoChain(chainId);
   const jobs = places.flatMap(
     (
@@ -252,7 +248,7 @@ async function readEvm(
     chainId,
     name: chain.name,
     symbol: chain.symbol,
-    switchedOff: !chain.isEnabled,
+    switchedOff,
     holdings,
   };
   if (holdings.length === 0) {
@@ -292,9 +288,8 @@ async function readSolana(
   places: Place[]
 ): Promise<NetworkHoldings> {
   const { chainId } = chain;
-  const { manager } = await rpc.solana(SCOPE, chainId, {
-    includeSwitchedOff: true,
-  });
+  const switchedOff = !chain.isEnabled;
+  const manager = await openSolana({ chainId, switchedOff });
   const holdings = await manager.executeWithFailover(async (connection) => {
     const perPlace = await Promise.all(
       places.map(async (place): Promise<FoundHolding[]> => {
@@ -340,7 +335,7 @@ async function readSolana(
     chainId,
     name: chain.name,
     symbol: chain.symbol,
-    switchedOff: !chain.isEnabled,
+    switchedOff,
     fees: { coin: SOLANA_FEE, token: SOLANA_FEE },
     reserve: null,
     holdings: holdings.filter(({ raw }) => raw > BigInt(0)),
