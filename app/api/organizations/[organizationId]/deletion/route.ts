@@ -24,7 +24,6 @@ import {
   AUDIT_RESOURCE_TYPES,
 } from "@/lib/security/audit-actions";
 import { alertHighRiskAudit } from "@/lib/security/audit-alerts";
-import { buildAuditMetadata } from "@/lib/security/audit-log";
 import { getOrgRole } from "@/lib/security/org-role";
 
 type Context = { params: Promise<{ organizationId: string }> };
@@ -148,7 +147,6 @@ export async function POST(
     const refusal = await deleteOrganization({
       organizationId,
       user: session.user,
-      metadata: buildAuditMetadata(request),
     });
     if (refusal) {
       return deleteRefusal(refusal);
