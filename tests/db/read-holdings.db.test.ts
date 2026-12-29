@@ -394,11 +394,18 @@ describe("reading what is left in an organization", () => {
       SELECT ${PREFIX} || 'many' || n, ${ORG}, ${OTHER}, '0x' || lpad(n::text, 40, '0'), 'M', 'M', 2 FROM generate_series(1, 101) n`;
     try {
       expect((await readHoldings(ORG)).tooManyTokens).toEqual(["Other"]);
+      // Switched off, none of them is read, and that must not stop a delete.
+      await sql`UPDATE chains SET is_enabled = false WHERE chain_id = ${OTHER}`;
+      expect(await readHoldings(ORG)).toMatchObject({
+        tooManyTokens: [],
+        switchedOff: ["Other"],
+      });
       const read = new Set(
         calls.filter((call) => call.startsWith(`${OTHER}:${WALLET}:0x`))
       );
       expect(read.size).toBe(100);
     } finally {
+      await sql`UPDATE chains SET is_enabled = true WHERE chain_id = ${OTHER}`;
       await sql`DELETE FROM organization_tokens WHERE id LIKE ${`${PREFIX}many%`}`;
     }
   });
