@@ -10,9 +10,9 @@ import type {
   DeleteContents,
   MoneyItem,
 } from "@/lib/org/delete-contents-types";
+import { SUPPORT_EMAIL } from "@/lib/social-links";
 import { SOLANA_MAINNET_CHAIN_ID } from "@/lib/wallet/raw-balances";
 
-const SUPPORT = "human@keeperhub.com";
 // Anybody can send tokens to a wallet, so a list can be very long.
 const SHOWN = 20;
 
@@ -143,7 +143,7 @@ function Money({
         {contents.money.some((item) => item.undeployed) &&
           " A Safe that is not deployed yet must be deployed first."}
         {contents.money.some((item) => item.place === "inactive-wallet") &&
-          ` For a wallet no longer used, write to ${SUPPORT}.`}
+          ` For a wallet no longer used, write to ${SUPPORT_EMAIL}.`}
         {contents.money.some(
           (item) => item.chainId === SOLANA_MAINNET_CHAIN_ID
         ) &&
@@ -192,7 +192,7 @@ function Plan({
         {invoices.map((invoice) => (
           <li key={invoice.id}>
             An invoice of {price(invoice.amountDue, invoice.currency)} is open.
-            {!invoice.url && ` Write to ${SUPPORT}.`}
+            {!invoice.url && ` Write to ${SUPPORT_EMAIL}.`}
             {invoice.url && (
               <>
                 {" "}
@@ -211,7 +211,7 @@ function Plan({
         {debtForSupport && (
           <li>
             Extra usage was not paid, and its invoice cannot be paid any more.
-            Write to {SUPPORT}.
+            Write to {SUPPORT_EMAIL}.
           </li>
         )}
       </ul>
@@ -324,13 +324,14 @@ function Found({
       {contents.unreadableNetworks.length > 0 && (
         <Notice role="status" tone="warning">
           Could not be read: {contents.unreadableNetworks.join(", ")}. Try again
-          later.
+          later. If it stays like this, write to {SUPPORT_EMAIL}.
         </Notice>
       )}
       {contents.tooManyTokens.length > 0 && (
         <Notice role="status" tone="warning">
           More than 100 added tokens on {contents.tooManyTokens.join(", ")}, so
-          not all were read. Check the rest yourself, or write to {SUPPORT}.
+          not all were read. Check the rest yourself, or write to{" "}
+          {SUPPORT_EMAIL}.
         </Notice>
       )}
       {contents.plan.unreadable && (
@@ -341,7 +342,7 @@ function Found({
       {contents.owedUsdc && (
         <p className="text-muted-foreground text-xs">
           KeeperHub owes this organization {contents.owedUsdc} USDC. For
-          questions, write to {SUPPORT}.
+          questions, write to {SUPPORT_EMAIL}.
         </p>
       )}
     </>

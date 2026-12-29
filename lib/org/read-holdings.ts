@@ -2,7 +2,7 @@ import "server-only";
 
 import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import { PublicKey } from "@solana/web3.js";
-import { and, eq, isNull, or } from "drizzle-orm";
+import { eq, isNull, or } from "drizzle-orm";
 import { type ethers, isError } from "ethers";
 import { db } from "@/lib/db";
 import {
@@ -14,11 +14,13 @@ import {
   supportedTokens,
 } from "@/lib/db/schema";
 import { ErrorCategory, logSystemWarn } from "@/lib/logging";
-import { type Holding, isNativeMirror } from "@/lib/org/delete-money-rules";
+import type { Holding } from "@/lib/org/delete-money-rules";
 import { PlatformRpcPurpose, platformScope, rpc } from "@/lib/rpc/engine";
-import { isTempoChain } from "@/lib/wallet/build-withdrawable-assets";
 import {
-  CHAINS_WITHOUT_NATIVE_BALANCE,
+  isNativeMirror,
+  isTempoChain,
+} from "@/lib/wallet/build-withdrawable-assets";
+import {
   encodeBalanceOfCall,
   parseHexQuantity,
   type TokenAccount,
@@ -41,8 +43,13 @@ const WORD_HEX_LENGTH = 66;
 // What nodes say when the contract itself refuses, with or without data.
 const REFUSED_BY_CONTRACT = /revert|invalid opcode|out of gas/i;
 const REVERT_CODE = 3;
+// Dollar coins on Solana, by mint: no list of ours has them.
+const SOLANA_STABLECOINS: Readonly<Record<string, string>> = {
+  EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v: "USDC",
+  Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB: "USDT",
+};
 
-export type Place = {
+type Place = {
   address: string;
   kind: "wallet" | "inactive-wallet" | "safe";
   /** A Safe that must be deployed before anything can leave it. */
@@ -56,7 +63,7 @@ export type FoundHolding = Holding & {
   isStablecoin: boolean;
 };
 
-export type Reserve = { token: number; safe: number; deploy: number };
+type Reserve = { token: number; safe: number; deploy: number };
 
 export type NetworkHoldings = {
   chainId: number;
@@ -73,9 +80,9 @@ export type NetworkHoldings = {
   holdings: FoundHolding[];
 };
 
-export type Holdings = {
+type Holdings = {
   networks: NetworkHoldings[];
-  /** Networks where at least one balance could not be read. */
+  /** Networks where a balance could not be read, or that are switched off. */
   unreadable: { chainId: number; name: string }[];
   /** Networks with more added tokens than are read. */
   tooManyTokens: string[];
@@ -201,9 +208,7 @@ async function readEvm(
 ): Promise<NetworkHoldings> {
   const { chainId } = chain;
   const { manager } = await rpc.evm(SCOPE, chainId);
-  const readsCoin = !(
-    CHAINS_WITHOUT_NATIVE_BALANCE.has(chainId) || isTempoChain(chainId)
-  );
+  const readsCoin = !isTempoChain(chainId);
   const jobs = places.flatMap(
     (
       place
@@ -308,7 +313,9 @@ async function readSolana(
             raw,
             decimals,
             tokenAddress: mint,
-            symbol: mint,
+            symbol: SOLANA_STABLECOINS[mint] ?? mint,
+            onOurList: mint in SOLANA_STABLECOINS,
+            isStablecoin: mint in SOLANA_STABLECOINS,
           })),
         ];
       })
@@ -401,13 +408,10 @@ export async function readHoldings(
       .select()
       .from(chains)
       .where(
-        and(
-          eq(chains.isEnabled, true),
-          // Not marked either way is read too: skipping would hide money.
-          options.testNetworks
-            ? undefined
-            : or(eq(chains.isTestnet, false), isNull(chains.isTestnet))
-        )
+        // Not marked either way is read too: skipping would hide money.
+        options.testNetworks
+          ? undefined
+          : or(eq(chains.isTestnet, false), isNull(chains.isTestnet))
       ),
     tokensByChain(organizationId),
   ]);
@@ -449,16 +453,20 @@ export async function readHoldings(
       : [];
   });
 
-  const results = await Promise.allSettled(reads.map(({ read }) => read()));
+  const readable = reads.filter(({ chain }) => chain.isEnabled);
+  const results = await Promise.allSettled(readable.map(({ read }) => read()));
   const found: Holdings = {
     networks: [],
-    unreadable: [],
+    // Switched off, so nothing can be asked, but money may still be there.
+    unreadable: reads
+      .filter(({ chain }) => !chain.isEnabled)
+      .map(({ chain }) => ({ chainId: chain.chainId, name: chain.name })),
     tooManyTokens: reads.flatMap(({ chain }) =>
       overLimit.has(chain.chainId) ? [chain.name] : []
     ),
   };
   for (const [index, result] of results.entries()) {
-    const { chain } = reads[index];
+    const { chain } = readable[index];
     if (result.status === "fulfilled") {
       found.networks.push(result.value);
     } else {

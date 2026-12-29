@@ -217,10 +217,15 @@ describe("payments on their way", () => {
     expect(await open({ testNetworks: true })).toHaveLength(3);
   });
 
-  it("passes over networks that are switched off", async () => {
+  it("cannot read a network that is switched off", async () => {
+    evm.mockRejectedValue(new Error("Chain is not supported or is disabled"));
+    expect(await readOpenPayments(ORG)).toEqual({ open: [], unreadable: [] });
     await send("0xa", { nonce: 5, chainId: SWITCHED_OFF });
     await hold("pending", { chainId: SWITCHED_OFF });
-    expect(await readOpenPayments(ORG)).toEqual({ open: [], unreadable: [] });
+    expect(await readOpenPayments(ORG)).toEqual({
+      open: [],
+      unreadable: [SWITCHED_OFF],
+    });
   });
 
   it("passes over payments of another organization", async () => {

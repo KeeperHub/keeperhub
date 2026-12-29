@@ -1,7 +1,7 @@
 import { ethers } from "ethers";
 import {
+  isNativeMirror,
   isTempoChain,
-  NATIVE_MIRROR_TOKEN_ADDRESS,
 } from "@/lib/wallet/build-withdrawable-assets";
 
 /**
@@ -57,11 +57,7 @@ export async function extraNetworkFee(
 
 /** Whether sending this token also pays the network fee out of it. */
 export function paysFeeInToken(chainId: number, tokenAddress: string): boolean {
-  return (
-    isTempoChain(chainId) ||
-    NATIVE_MIRROR_TOKEN_ADDRESS.get(chainId)?.toLowerCase() ===
-      tokenAddress.toLowerCase()
-  );
+  return isTempoChain(chainId) || isNativeMirror(chainId, tokenAddress);
 }
 
 /** Everything the sender holds, minus what must stay for the fee. */

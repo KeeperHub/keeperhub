@@ -1,3 +1,4 @@
+import { CHAINS_WITHOUT_NATIVE_BALANCE } from "./raw-balances";
 import type {
   ChainBalance,
   ChainData,
@@ -27,8 +28,6 @@ export type BuildWithdrawableAssetsInput = {
   tokens: TokenData[];
 };
 
-const TEMPO_CHAIN_IDS: ReadonlySet<number> = new Set([42_431, 4217]);
-
 /**
  * True for chains that use stablecoins for gas and so never show a native
  * row at all. Categorical: unlike `nativeMirrorsSupportedToken` below, this
@@ -36,7 +35,7 @@ const TEMPO_CHAIN_IDS: ReadonlySet<number> = new Set([42_431, 4217]);
  * balance to reconcile against, just none to show.
  */
 export function isTempoChain(chainId: number): boolean {
-  return TEMPO_CHAIN_IDS.has(chainId);
+  return CHAINS_WITHOUT_NATIVE_BALANCE.has(chainId);
 }
 
 // Chains where the native gas balance and one specific supported_tokens row
@@ -51,12 +50,18 @@ export function isTempoChain(chainId: number): boolean {
 // because two rows would double-count one balance. This is the single
 // source of truth for the mapping; other wallet modules import it (or the
 // helper) from here rather than re-declaring it.
-export const NATIVE_MIRROR_TOKEN_ADDRESS: ReadonlyMap<number, string> = new Map(
-  [
-    [5042, "0x3600000000000000000000000000000000000000"], // Arc Mainnet USDC precompile
-    [5_042_002, "0x3600000000000000000000000000000000000000"], // Arc Testnet USDC precompile
-  ]
-);
+const NATIVE_MIRROR_TOKEN_ADDRESS: ReadonlyMap<number, string> = new Map([
+  [5042, "0x3600000000000000000000000000000000000000"], // Arc Mainnet USDC precompile
+  [5_042_002, "0x3600000000000000000000000000000000000000"], // Arc Testnet USDC precompile
+]);
+
+/** Whether this token is the network's own coin under another address. */
+export function isNativeMirror(chainId: number, tokenAddress: string): boolean {
+  return (
+    NATIVE_MIRROR_TOKEN_ADDRESS.get(chainId)?.toLowerCase() ===
+    tokenAddress.toLowerCase()
+  );
+}
 
 const DEFAULT_STABLECOIN_DECIMALS = 6;
 
@@ -84,13 +89,16 @@ type MirrorCandidateRow = { balance: string } & (
  * wallet digest can't drift on what counts as a real row.
  */
 export function hasFundedMirrorRow(
-  rows: readonly MirrorCandidateRow[],
-  mirrorTokenAddress: string
+  chainId: number,
+  rows: readonly MirrorCandidateRow[]
 ): boolean {
-  const target = mirrorTokenAddress.toLowerCase();
   return rows.some((row) => {
     const address = row.tokenAddress ?? row.address;
-    return address?.toLowerCase() === target && hasPositiveBalance(row.balance);
+    return (
+      address !== undefined &&
+      isNativeMirror(chainId, address) &&
+      hasPositiveBalance(row.balance)
+    );
   });
 }
 
@@ -110,13 +118,9 @@ export function nativeMirrorsSupportedToken(
   chainId: number,
   supportedTokenBalances: readonly (MirrorCandidateRow & { chainId: number })[]
 ): boolean {
-  const mirrorTokenAddress = NATIVE_MIRROR_TOKEN_ADDRESS.get(chainId);
-  if (mirrorTokenAddress === undefined) {
-    return false;
-  }
   return hasFundedMirrorRow(
-    supportedTokenBalances.filter((t) => t.chainId === chainId),
-    mirrorTokenAddress
+    chainId,
+    supportedTokenBalances.filter((t) => t.chainId === chainId)
   );
 }
 

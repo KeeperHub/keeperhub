@@ -18,12 +18,12 @@ const SCOPE = platformScope(PlatformRpcPurpose.ORGANIZATION_DELETE);
 // Unused this long after sending, and unknown to every connection: dropped.
 const DROPPED_AFTER_MS = 24 * 60 * 60 * 1000;
 
-export type OpenPayment =
+type OpenPayment =
   | { kind: "transaction"; chainId: number; hash: string; nonce: number }
   | { kind: "held"; chainId: number; id: string }
   | { kind: "payg"; chainId: number; executionId: string };
 
-export type OpenPayments = {
+type OpenPayments = {
   open: OpenPayment[];
   /** Networks that could not say whether a payment is still open. */
   unreadable: number[];
@@ -243,16 +243,13 @@ export async function readOpenPayments(
     .select({
       chainId: chains.chainId,
       isTestnet: chains.isTestnet,
-      isEnabled: chains.isEnabled,
     })
     .from(chains);
-  // The same networks as for balances. One we have no row for still counts.
+  // The same networks as for balances. One we have no row for still counts,
+  // and one that is switched off cannot be asked, so it is unreadable.
   const skipped = new Set(
     networks
-      .filter(
-        (chain) =>
-          !chain.isEnabled || (chain.isTestnet && !options.testNetworks)
-      )
+      .filter((chain) => chain.isTestnet && !options.testNetworks)
       .map((chain) => chain.chainId)
   );
   const counts = (row: { chainId: number }): boolean =>
