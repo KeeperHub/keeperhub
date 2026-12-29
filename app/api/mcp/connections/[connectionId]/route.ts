@@ -54,7 +54,7 @@ export async function DELETE(
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
     await revokeConnection(connectionId, caller.organizationId);
-    await bumpScopeEpoch(connection.userId, caller.organizationId);
+    await bumpScopeEpoch([connection.userId], caller.organizationId);
 
     await recordAuditEvent({
       action: AUDIT_ACTIONS.mcpConnectionRevoked,

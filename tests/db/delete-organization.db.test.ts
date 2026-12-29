@@ -242,6 +242,9 @@ describe("deleting an organization", () => {
     // Three years later the cleanup removes other entries, not this one.
     await sql`INSERT INTO security_audit_log (id, actor_user_id, auth_method, action, resource_id)
       VALUES (${`${PREFIX}old`}, ${OWNER}, 'session', 'org.updated', ${`${PREFIX}old`})`;
+    // One whose organization row stays names people, so it is not kept.
+    await sql`INSERT INTO security_audit_log (id, organization_id, auth_method, action, resource_id)
+      VALUES (${`${PREFIX}in-use`}, ${OTHER}, 'session', 'org.deleted', ${`${PREFIX}in-use`})`;
     await sql.begin(async (tx) => {
       await tx`SET LOCAL session_replication_role = 'replica'`;
       await tx`UPDATE security_audit_log SET created_at = now() - interval '3 years' WHERE resource_id LIKE ${`${PREFIX}%`}`;

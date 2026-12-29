@@ -17,6 +17,8 @@ export const PAYG_PAYMENT_STATUS = {
   refundDue: "refund_due",
   // An owed charge that paid a later charge of the same org (that row's credited_from_id names it).
   credited: "credited",
+  // Owed until its deleted organization was erased, so no later charge can use it.
+  closed: "closed",
 } as const;
 export type PaygPaymentStatus =
   (typeof PAYG_PAYMENT_STATUS)[keyof typeof PAYG_PAYMENT_STATUS];

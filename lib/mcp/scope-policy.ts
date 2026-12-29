@@ -113,47 +113,23 @@ export async function getScopePolicyForMint(
 }
 
 /**
- * Retires every access token this person holds in this organization.
+ * Retires every access token these people hold in this organization.
  *
  * Called whenever what they may do changes: a revoke, a ceiling, a scope edit.
  * Tokens already handed out cannot be recalled, so moving the epoch past them
  * is what takes the access away before they would have expired.
+ *
+ * Inside a transaction, call forgetScopePolicies once it is committed.
  */
 export async function bumpScopeEpoch(
-  userId: string,
-  organizationId: string
-): Promise<number> {
-  const [row] = await db
-    .insert(mcpScopeEpochs)
-    .values({ userId, organizationId, epoch: DEFAULT_EPOCH + 1 })
-    .onConflictDoUpdate({
-      target: [mcpScopeEpochs.userId, mcpScopeEpochs.organizationId],
-      set: {
-        epoch: sql`${mcpScopeEpochs.epoch} + 1`,
-        updatedAt: new Date(),
-      },
-    })
-    .returning({ epoch: mcpScopeEpochs.epoch });
-
-  // Visible to this process at once; other instances pick it up as their own
-  // cached copies age out.
-  forgetScopePolicy(userId, organizationId);
-  return row?.epoch ?? DEFAULT_EPOCH + 1;
-}
-
-/**
- * The same for several people, inside a transaction. Call forgetScopePolicies
- * once it is committed.
- */
-export async function retireAccessTokens(
-  tx: Tx,
+  userIds: string[],
   organizationId: string,
-  userIds: string[]
+  tx?: Tx
 ): Promise<void> {
   if (userIds.length === 0) {
     return;
   }
-  await tx
+  await (tx ?? db)
     .insert(mcpScopeEpochs)
     .values(
       userIds.map((userId) => ({
@@ -164,8 +140,16 @@ export async function retireAccessTokens(
     )
     .onConflictDoUpdate({
       target: [mcpScopeEpochs.userId, mcpScopeEpochs.organizationId],
-      set: { epoch: sql`${mcpScopeEpochs.epoch} + 1`, updatedAt: new Date() },
+      set: {
+        epoch: sql`${mcpScopeEpochs.epoch} + 1`,
+        updatedAt: new Date(),
+      },
     });
+  if (!tx) {
+    // Visible to this process at once; other instances pick it up as their own
+    // cached copies age out.
+    forgetScopePolicies(organizationId, userIds);
+  }
 }
 
 export function forgetScopePolicies(

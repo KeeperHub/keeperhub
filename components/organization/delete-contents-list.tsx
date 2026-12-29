@@ -341,8 +341,9 @@ function Found({
       )}
       {contents.owedUsdc && (
         <p className="text-muted-foreground text-xs">
-          KeeperHub owes this organization {contents.owedUsdc} USDC. For
-          questions, write to {SUPPORT_EMAIL}.
+          KeeperHub owes this organization {contents.owedUsdc} USDC for runs
+          that did not start. It only pays for later runs here, and ends when
+          the data is erased. For questions, write to {SUPPORT_EMAIL}.
         </p>
       )}
     </>
