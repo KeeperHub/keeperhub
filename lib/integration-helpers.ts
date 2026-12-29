@@ -4,7 +4,23 @@
  */
 
 import type { IntegrationType } from "@/lib/types/integration";
-import { findActionById, getIntegration } from "@/plugins/registry";
+import {
+  findActionById,
+  getIntegration,
+  type IntegrationPlugin,
+  type PluginAction,
+} from "@/plugins/registry";
+
+/**
+ * Whether an action needs a connection: its own flag when set, else its
+ * plugin's, where a plugin that leaves the flag out needs one.
+ */
+export function requiresCredentialsFor(
+  action: Pick<PluginAction, "requiresCredentials">,
+  plugin: Pick<IntegrationPlugin, "requiresCredentials"> | undefined
+): boolean {
+  return action.requiresCredentials ?? plugin?.requiresCredentials !== false;
+}
 
 /**
  * Check if an integration type requires credentials
@@ -79,12 +95,5 @@ export function actionRequiresCredentials(
     return false;
   }
 
-  // Check action-level first
-  if (action.requiresCredentials !== undefined) {
-    return action.requiresCredentials;
-  }
-
-  // Fall back to plugin-level
-  const plugin = getIntegration(action.integration);
-  return plugin?.requiresCredentials !== false;
+  return requiresCredentialsFor(action, getIntegration(action.integration));
 }
