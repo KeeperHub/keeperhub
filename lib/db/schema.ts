@@ -831,7 +831,8 @@ export const workflowExecutions = pgTable(
      * - `triggered_by_ip` is the canonical client IP (Cloudflare
      *   `cf-connecting-ip` preferred). See lib/security/request-attribution.ts.
      * - `trigger_source` records the entry point: manual | webhook |
-     *   scheduled | mcp | internal | block | event.
+     *   schedule | mcp | internal | block | event | upstream. Older rows
+     *   may hold the legacy `scheduled` spelling for schedule runs.
      */
     triggeredByUserApiKeyId: text("triggered_by_user_api_key_id").references(
       () => apiKeys.id,

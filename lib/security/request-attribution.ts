@@ -54,6 +54,15 @@ export type TriggerLabels = {
   triggerSource: TriggerSource;
 };
 
+/** Map the legacy "scheduled" alias to the canonical "schedule"; other values pass through. */
+export function withoutScheduledAlias(value: TriggerType): TriggerType;
+export function withoutScheduledAlias(value: TriggerSource): TriggerSource;
+export function withoutScheduledAlias(
+  value: TriggerType | TriggerSource
+): TriggerType | TriggerSource {
+  return value === "scheduled" ? "schedule" : value;
+}
+
 /**
  * Resolve the (metric, audit) trigger labels for an execution created by the
  * manual/internal execute route, from the `x-trigger-type` header and whether
@@ -79,8 +88,7 @@ export function resolveTriggerLabels(
     // an explicit `x-trigger-type: scheduled` header can't re-fragment the
     // metric/audit series -- TriggerType still accepts "scheduled" for back-
     // compat, but nothing downstream should ever see it.
-    const normalized: TriggerType =
-      headerTrigger === "scheduled" ? "schedule" : headerTrigger;
+    const normalized = withoutScheduledAlias(headerTrigger);
     return {
       triggerType: normalized,
       triggerSource: normalized as TriggerSource,
