@@ -1,4 +1,4 @@
-import { and, lt, ne } from "drizzle-orm";
+import { and, isNotNull, lt, ne, or } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { securityAuditLog } from "@/lib/db/schema";
 import { AUDIT_ACTIONS } from "@/lib/security/audit-actions";
@@ -29,8 +29,12 @@ export async function purgeExpiredAuditEvents(now: Date): Promise<number> {
     .where(
       and(
         lt(securityAuditLog.createdAt, cutoff),
-        // Kept: the only trace that a deleted organization existed.
-        ne(securityAuditLog.action, AUDIT_ACTIONS.orgDeleted)
+        // Kept when the organization's row is gone: its only trace, IDs only.
+        // The entry of one whose row stays also names people, so it goes.
+        or(
+          ne(securityAuditLog.action, AUDIT_ACTIONS.orgDeleted),
+          isNotNull(securityAuditLog.organizationId)
+        )
       )
     )
     .returning({ id: securityAuditLog.id });

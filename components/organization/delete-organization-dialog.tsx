@@ -59,6 +59,7 @@ const CLEAR_CODES = new Set([
 // For these the window lists what is still in the organization.
 const CONTENT_CODES = new Set([
   "organization_has_records",
+  "organization_has_members",
   "organization_has_wallet",
   "organization_has_plan",
   "organization_has_unpaid",
@@ -75,6 +76,7 @@ const BILLING_CODES = new Set([
 const FINAL_CODES = new Set([
   "not_owner",
   "organization_has_records",
+  "organization_has_members",
   "organization_has_wallet",
   "organization_has_plan",
   "organization_has_unpaid",

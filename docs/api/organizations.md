@@ -275,7 +275,7 @@ Every refusal leaves the organization as it was.
 | 403 | `mfa_not_enrolled`, `mfa_enrollment_required`, `mfa_pending` | Your account has no two-factor authentication set up, or this session has not finished it |
 | 403 | `org_mfa_enrollment_required` | You sign in with a wallet, the organization requires two-factor authentication, and your account has none |
 | 400 | `wrong_name`, `not_confirmed` | `name` is not the organization's name, or `confirmed` is missing |
-| 409 | `organization_has_records`, `organization_has_wallet` | It was used between the check and the delete, so it is not deleted at once any more; start again |
+| 409 | `organization_has_records`, `organization_has_wallet`, `organization_has_members` | It was used, or somebody joined, between the check and the delete, so it is not deleted at once any more; start again |
 | 409 | `organization_has_plan` | It has a paid plan; cancel it first. You do not have to wait until the paid period ends |
 | 409 | `organization_has_unpaid` | It has an open invoice or unpaid extra usage |
 | 409 | `organization_delete_open` | The delete was already asked for; the answer has its `deleteAfter`, `isRunning` and `triesUntil` |

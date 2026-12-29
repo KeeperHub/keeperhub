@@ -43,6 +43,7 @@ import { recordAuditEvent } from "@/lib/security/audit-log";
 
 export type DeleteRefusal =
   | "NOT_OWNER"
+  | "HAS_MEMBERS"
   | "HAS_RECORDS"
   | "HAS_WALLET"
   | "HAS_PLAN"
@@ -202,21 +203,28 @@ export async function findDeleteRefusal(
 export async function canDeleteAtOnce(
   organizationId: string
 ): Promise<boolean> {
-  const members = await db
+  return (
+    !(await hasOtherMembers(db, organizationId)) &&
+    (await findDeleteRefusal(organizationId)) === null
+  );
+}
+
+// More than the Owner, who is always one of them.
+async function hasOtherMembers(
+  executor: typeof db | Tx,
+  organizationId: string
+): Promise<boolean> {
+  const members = await executor
     .select({ id: member.id })
     .from(member)
     .where(eq(member.organizationId, organizationId))
     .limit(2);
-  return (
-    members.length === 1 && (await findDeleteRefusal(organizationId)) === null
-  );
+  return members.length > 1;
 }
 
 type DeleteParams = {
   organizationId: string;
-  user: { id: string; email: string | null; name?: string | null };
-  /** Request context for the audit entry. */
-  metadata: Record<string, unknown>;
+  user: { id: string };
 };
 
 // The Owner's row and the organization, locked: nothing that refers to the
@@ -263,10 +271,14 @@ async function deleteLocked(
   params: DeleteParams,
   subscriptionId: string | null
 ): Promise<DeleteRefusal | null> {
-  const { organizationId, user, metadata } = params;
+  const { organizationId, user } = params;
   const org = await lockAsOwner(tx, params);
   if (!org) {
     return "NOT_OWNER";
+  }
+  // Counted again: somebody may have joined since the first look.
+  if (await hasOtherMembers(tx, organizationId)) {
+    return "HAS_MEMBERS";
   }
   // Locked before the checks, as a checkout changes only this row.
   const [stored] = await tx
@@ -307,19 +319,13 @@ async function deleteLocked(
     .set({ activeOrganizationId: null })
     .where(eq(sessions.activeOrganizationId, organizationId));
   await tx.delete(organization).where(eq(organization.id, organizationId));
-  // Without the organization's ID in its own column: that row is gone.
+  // IDs only: this row is never purged, so it holds no personal data. The
+  // organization's own column stays empty, as that row is gone.
   await recordAuditEvent({
-    actor: {
-      userId: user.id,
-      organizationId: null,
-      authMethod: "session",
-      actorLabel: user.email ?? user.name ?? null,
-      organizationLabel: org.name,
-    },
+    actor: { userId: user.id, organizationId: null, authMethod: "session" },
     action: AUDIT_ACTIONS.orgDeleted,
     resourceType: AUDIT_RESOURCE_TYPES.organization,
     resourceId: organizationId,
-    metadata,
     executor: tx,
   });
   return null;

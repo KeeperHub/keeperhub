@@ -1,5 +1,3 @@
-import { NATIVE_MIRROR_TOKEN_ADDRESS } from "@/lib/wallet/build-withdrawable-assets";
-
 /**
  * Which money left in an organization's wallets stops it from being deleted.
  * A wallet can almost never be emptied to zero, so small amounts are accepted.
@@ -47,7 +45,7 @@ export type Holding = {
   raw: bigint;
 };
 
-export type Verdict = "accepted" | "blocks" | "confirm" | "unreadable";
+type Verdict = "accepted" | "blocks" | "confirm" | "unreadable";
 
 /** A raw amount as a number; exact enough for a limit of a few dollars. */
 export function amountOf(raw: bigint, decimals: number): number {
@@ -71,14 +69,6 @@ export function amountToSend(amount: number): string {
   const factor = 10 ** places;
   // The small part keeps 0.0040 from becoming 0.0041.
   return (Math.ceil(amount * factor - 1e-6) / factor).toFixed(places);
-}
-
-/** Whether this token is the network's own coin under another address. */
-export function isNativeMirror(chainId: number, tokenAddress: string): boolean {
-  return (
-    NATIVE_MIRROR_TOKEN_ADDRESS.get(chainId)?.toLowerCase() ===
-    tokenAddress.toLowerCase()
-  );
 }
 
 /**

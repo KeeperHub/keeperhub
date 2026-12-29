@@ -1,5 +1,6 @@
 import "server-only";
 
+import { isSolanaChain } from "@/lib/rpc/solana-chains";
 import { safeFetch } from "@/lib/safe-fetch";
 import { DEFILLAMA_CHAIN_SLUGS } from "@/lib/scan/price/defillama";
 
@@ -19,9 +20,15 @@ type DefillamaCoinsResponse = {
   coins?: Record<string, { price?: number }>;
 };
 
+// A Solana mint means another token in another case; an EVM address does not.
+function assetAddress({ chainId, tokenAddress }: PriceRequest): string {
+  const address = tokenAddress ?? NATIVE_SENTINEL;
+  return isSolanaChain(chainId) ? address : address.toLowerCase();
+}
+
 /** The key both sides of the wire agree on for one asset. */
 export function priceKey(chainId: number, tokenAddress?: string): string {
-  return `${chainId}:${(tokenAddress ?? NATIVE_SENTINEL).toLowerCase()}`;
+  return `${chainId}:${assetAddress({ chainId, tokenAddress })}`;
 }
 
 function coinId(request: PriceRequest): string | null {
@@ -29,7 +36,7 @@ function coinId(request: PriceRequest): string | null {
   if (!slug) {
     return null;
   }
-  return `${slug}:${(request.tokenAddress ?? NATIVE_SENTINEL).toLowerCase()}`;
+  return `${slug}:${assetAddress(request)}`;
 }
 
 export type PriceAnswer = {

@@ -294,7 +294,7 @@ describe("deleting an organization that is in use", () => {
     expect(run.status).toBe("pending");
   });
 
-  it("cancels the queue, waits for a running run, then marks it", async () => {
+  it("waits for a running run, cancels the queue, then marks it", async () => {
     await addRun("queued", "pending");
     await addRun("phantom", "phantom");
     await addRun("running", "running");
@@ -313,9 +313,10 @@ describe("deleting an organization that is in use", () => {
 
     const first = await step();
     expect(first.state).toBe("waiting");
+    // The queue is cancelled only once nothing blocks any more.
     expect(await runs()).toEqual({
-      queued: ["cancelled", false],
-      phantom: ["cancelled", false],
+      queued: ["pending", true],
+      phantom: ["phantom", true],
       running: ["running", true],
     });
     const { stop } = first as { stop: DeleteStop };
@@ -327,7 +328,11 @@ describe("deleting an organization that is in use", () => {
       startedAt: new Date(stop.startedAt.getTime() - 10 * MINUTE),
     };
     expect(await step(late)).toEqual({ state: "deleted" });
-    expect((await runs()).running).toEqual(["cancelled", true]);
+    expect(await runs()).toEqual({
+      queued: ["cancelled", false],
+      phantom: ["cancelled", false],
+      running: ["cancelled", true],
+    });
     const [log] =
       await sql`SELECT status FROM workflow_execution_logs WHERE id = ${`${PREFIX}log`}`;
     expect(log.status).toBe("cancelled");
@@ -726,6 +731,45 @@ describe("deleting an organization that is in use", () => {
       const [run] =
         await sql`SELECT status FROM workflow_executions WHERE id = ${`${PREFIX}running`}`;
       expect(run.status).toBe("running");
+    });
+
+    it.each([
+      ["money arrives", MONEY],
+      ["a network does not answer", { ...EMPTY, unreadableNetworks: ["Base"] }],
+    ])(
+      "keeps the queue and its payments when %s after the stop",
+      async (_, then) => {
+        await addRun("queued", "pending");
+        await fillTable(sql, "payg_payments", {
+          id: `${PREFIX}pay`,
+          organization_id: ORG,
+          execution_id: `${PREFIX}queued`,
+          status: "settled",
+        });
+        readContents.mockResolvedValueOnce(EMPTY).mockResolvedValueOnce(then);
+        expect((await step()).state).toBe("blocked");
+        expect((await halt()).halted_at).toBeNull();
+        const [run] =
+          await sql`SELECT status, billable FROM workflow_executions WHERE id = ${`${PREFIX}queued`}`;
+        expect(run).toEqual({ status: "pending", billable: true });
+        const [payment] =
+          await sql`SELECT status FROM payg_payments WHERE id = ${`${PREFIX}pay`}`;
+        expect(payment.status).toBe("settled");
+      }
+    );
+
+    it("keeps the queue when the stop is taken off while it reads", async () => {
+      await addRun("queued", "pending");
+      readContents
+        .mockResolvedValueOnce(EMPTY)
+        .mockImplementationOnce(async () => {
+          await sql`UPDATE organization SET halted_at = NULL WHERE id = ${ORG}`;
+          return EMPTY;
+        });
+      expect((await step()).state).toBe("changed");
+      const [run] =
+        await sql`SELECT status FROM workflow_executions WHERE id = ${`${PREFIX}queued`}`;
+      expect(run.status).toBe("pending");
     });
 
     it("waits for an API call that is running", async () => {

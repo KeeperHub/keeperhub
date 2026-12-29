@@ -33,6 +33,12 @@ const ERRORS: Record<
     status: 403,
     code: "not_owner",
   },
+  HAS_MEMBERS: {
+    message:
+      "Somebody joined this organization just now, so it cannot be deleted right away any more. Nothing was changed. Close this and start again: it is then deleted after 72 hours.",
+    status: 409,
+    code: "organization_has_members",
+  },
   HAS_RECORDS: {
     message: USED_MEANWHILE,
     status: 409,

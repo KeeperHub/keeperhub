@@ -1,8 +1,9 @@
 import "server-only";
 
 import { and, eq, isNull, lt, type SQL, sql } from "drizzle-orm";
+import { PAYG_PAYMENT_STATUS } from "@/lib/billing/payg/constants";
 import { db } from "@/lib/db";
-import { organization } from "@/lib/db/schema";
+import { organization, paygPayments } from "@/lib/db/schema";
 import type { Tx } from "@/lib/db/tx";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { restorableUntil } from "@/lib/org/deleted-record";
@@ -88,7 +89,7 @@ function targets(id: string): Target[] {
     {
       table: "workflows",
       where: sql`organization_id = ${id} AND NOT EXISTS (SELECT 1 FROM workflow_executions e WHERE e.workflow_id = workflows.id)
-        AND NOT EXISTS (SELECT 1 FROM workflow_payments p WHERE p.workflow_id = workflows.id AND ${isFilled("workflow_payments")})`,
+        AND NOT EXISTS (SELECT 1 FROM workflow_payments p WHERE p.workflow_id = workflows.id)`,
     },
   ];
 }
@@ -235,11 +236,6 @@ const BARE: Partial<Record<EmptiedTable, SQL>> = {
 
 type FilledRows = Target & { table: EmptiedTable };
 
-const filledSales = (id: string): FilledRows => ({
-  table: "workflow_payments",
-  where: sql`workflow_id IN ${workflowsOf(id)} AND ${isFilled("workflow_payments")}`,
-});
-
 /** Kept rows that still hold something. */
 function unemptied(id: string): FilledRows[] {
   return [
@@ -255,7 +251,10 @@ function unemptied(id: string): FilledRows[] {
       table: "workflows",
       where: sql`organization_id = ${id} AND (${isFilled("workflows")} OR name <> 'Erased' OR nodes <> '[]'::jsonb OR edges <> '[]'::jsonb)`,
     },
-    filledSales(id),
+    {
+      table: "workflow_payments",
+      where: sql`workflow_id IN ${workflowsOf(id)} AND ${isFilled("workflow_payments")}`,
+    },
   ];
 }
 
@@ -319,6 +318,56 @@ async function lockDue(tx: Tx, id: string, now: Date): Promise<boolean> {
   );
 }
 
+/**
+ * Closes what KeeperHub still owes for runs that did not start. It pays only
+ * for later runs of the same organization, and from now on there are none.
+ */
+async function closeCredits(
+  { id: organizationId, name }: { id: string; name: string },
+  now: Date
+): Promise<void> {
+  await db.transaction(async (tx) => {
+    // Not while it can still be restored: then the credit is good again.
+    if (!(await lockDue(tx, organizationId, now))) {
+      return;
+    }
+    const closed = await tx
+      .update(paygPayments)
+      .set({ status: PAYG_PAYMENT_STATUS.closed })
+      .where(
+        and(
+          eq(paygPayments.organizationId, organizationId),
+          eq(paygPayments.status, PAYG_PAYMENT_STATUS.refundDue)
+        )
+      )
+      .returning({ id: paygPayments.id, amountRaw: paygPayments.amountRaw });
+    if (closed.length === 0) {
+      return;
+    }
+    const total = closed.reduce(
+      (sum, { amountRaw }) => sum + BigInt(amountRaw),
+      BigInt(0)
+    );
+    await recordAuditEvent({
+      actor: {
+        userId: null,
+        organizationId,
+        authMethod: "internal",
+        actorLabel: "KeeperHub",
+        organizationLabel: name,
+      },
+      action: AUDIT_ACTIONS.orgCreditClosed,
+      resourceType: AUDIT_RESOURCE_TYPES.organization,
+      resourceId: organizationId,
+      metadata: {
+        payments: closed.map(({ id }) => id),
+        totalRaw: total.toString(),
+      },
+      executor: tx,
+    });
+  });
+}
+
 /** Says once a day that an organization waits, when that takes too long. */
 function warnWhenOverdue(
   organizationId: string,
@@ -344,7 +393,11 @@ async function eraseOne(
   deadline: number
 ): Promise<EraseResult> {
   const { id: organizationId } = org;
-  const reason = await findOpenBill(organizationId, org.deletedAt, now);
+  let reason = await findOpenBill(organizationId, org.deletedAt, now);
+  if (reason === "credit owed") {
+    await closeCredits(org, now);
+    reason = await findOpenBill(organizationId, org.deletedAt, now);
+  }
   if (reason) {
     warnWhenOverdue(organizationId, org.deletedAt, now, reason);
     return { organizationId, result: "waiting", reason };
@@ -358,8 +411,6 @@ async function eraseOne(
     ...runOwners(organizationId).map(
       (owner) => () => eraseRuns(organizationId, owner, engine)
     ),
-    // Sales first: they are found through workflows that are erased after them.
-    () => emptyRows(filledSales(organizationId), engine),
     ...targets(organizationId).map((target) => () => eraseRows(target)),
     ...unemptied(organizationId).map((rows) => () => emptyRows(rows, engine)),
   ];

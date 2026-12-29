@@ -458,6 +458,7 @@ describe("DeleteOrganizationDialog", () => {
 
   it.each([
     [409, "organization_has_records"],
+    [409, "organization_has_members"],
     [409, "organization_plan_changed"],
     [409, "organization_busy"],
     [503, "organization_plan_unreadable"],
@@ -648,6 +649,7 @@ describe("DeleteOrganizationDialog", () => {
   it.each([
     [409, "organization_has_wallet", true],
     [409, "organization_has_records", true],
+    [409, "organization_has_members", true],
     [409, "organization_has_plan", true],
     [409, "organization_delete_open", true],
     [403, "not_owner", false],

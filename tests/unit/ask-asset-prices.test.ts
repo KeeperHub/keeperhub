@@ -38,3 +38,8 @@ it.each([
   expect(answered).toBe(false);
   expect(prices[priceKey(1, token(60))]).toBe(2);
 });
+
+it("keeps the case of a Solana mint, and only that", () => {
+  expect(priceKey(101, "EPjF")).toBe("101:EPjF");
+  expect(priceKey(1, "0xAB")).toBe("1:0xab");
+});

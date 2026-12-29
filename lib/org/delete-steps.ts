@@ -19,10 +19,7 @@ import {
 } from "@/lib/db/schema";
 import type { Tx } from "@/lib/db/tx";
 import { releaseDeleteHalt } from "@/lib/execute/org-circuit-breaker";
-import {
-  forgetScopePolicies,
-  retireAccessTokens,
-} from "@/lib/mcp/scope-policy";
+import { bumpScopeEpoch, forgetScopePolicies } from "@/lib/mcp/scope-policy";
 import {
   cancelQueuedRuns,
   cancelRunningRuns,
@@ -143,9 +140,9 @@ async function lookAgain(
   if (!(await isStillHalted(organizationId, stop))) {
     return { state: "changed" };
   }
-  await cancelQueuedRuns(organizationId);
   const timeIsUp = Date.now() - stop.startedAt.getTime() >= MAX_WAIT_MS;
-  if (!timeIsUp && (await hasActiveRuns(db, organizationId))) {
+  // Queued runs do not start while it is stopped, so only the others count.
+  if (!timeIsUp && (await hasActiveRuns(db, organizationId, ["running"]))) {
     return { state: "waiting", stop };
   }
   // Read before the provider is asked, to see a change after that.
@@ -153,12 +150,13 @@ async function lookAgain(
   const contents = await readContents(organizationId);
   const blockers = deleteBlockers(contents, { accepted });
   if (blockers.length === 0) {
-    // Only now, so a delete that something blocks cancels no running run.
+    // Reading takes a while, and the stop may have been taken off meanwhile.
+    if (!(await isStillHalted(organizationId, stop))) {
+      return { state: "changed" };
+    }
+    // Only now, so a delete that something blocks cancels no run.
+    await cancelQueuedRuns(organizationId);
     if (timeIsUp) {
-      // Reading takes a while, and it may have been cancelled meanwhile.
-      if (!(await isStillHalted(organizationId, stop))) {
-        return { state: "changed" };
-      }
       await cancelRunningRuns(organizationId);
     }
     return { state: "clear", subscription, contents };
@@ -223,10 +221,10 @@ async function closeDoors(
       mcpMaxScope: member.mcpMaxScope,
     });
   // An agent's access token would be good again after a restore.
-  await retireAccessTokens(
-    tx,
+  await bumpScopeEpoch(
+    members.map(({ userId }) => userId),
     organizationId,
-    members.map(({ userId }) => userId)
+    tx
   );
   // After the members, in the order leaving takes them.
   await tx

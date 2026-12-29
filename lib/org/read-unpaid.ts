@@ -14,7 +14,7 @@ import {
 } from "@/lib/db/schema";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 
-export type UnpaidInvoice = {
+type UnpaidInvoice = {
   id: string;
   amountDue: number;
   currency: string;

@@ -477,7 +477,7 @@ describe("erasing a deleted organization", () => {
     });
   });
 
-  it("clears what was sold without a run, before its workflow goes", async () => {
+  it("clears what was sold without a run, and keeps its bare workflow", async () => {
     await fillTable(sql, "workflow_payments", {
       id: `${ORG}-calldata`,
       workflow_id: `${ORG}-flow`,
@@ -490,8 +490,62 @@ describe("erasing a deleted organization", () => {
       await sql`SELECT deliverable, amount_usdc FROM workflow_payments WHERE id = ${`${ORG}-calldata`}`;
     expect(sale).toEqual({ deliverable: null, amount_usdc: "1" });
     const flows =
-      await sql`SELECT id FROM workflows WHERE organization_id = ${ORG}`;
-    expect(flows.map(({ id }) => id)).toEqual([`${ORG}-paid-flow`]);
+      await sql`SELECT id, name, nodes FROM workflows WHERE organization_id = ${ORG} ORDER BY id`;
+    expect(flows).toEqual([
+      { id: `${ORG}-flow`, name: "Erased", nodes: [] },
+      { id: `${ORG}-paid-flow`, name: "Erased", nodes: [] },
+    ]);
+  });
+
+  it("keeps the workflow of a sale that holds nothing to clear", async () => {
+    await fillTable(sql, "workflow_payments", {
+      id: `${ORG}-bare`,
+      workflow_id: `${ORG}-flow`,
+      payment_hash: `${ORG}-bare`,
+      amount_usdc: "1",
+    });
+    expect((await eraseAt(35))[0].result).toBe("erased");
+    const [{ n }] =
+      await sql`SELECT count(*)::int AS n FROM workflows WHERE id = ${`${ORG}-flow`}`;
+    expect(n).toBe(1);
+  });
+
+  const oweCredit = () =>
+    sql`UPDATE payg_payments SET status = 'refund_due', amount_raw = '50000' WHERE organization_id = ${ORG}`;
+  const credits = async () => [
+    ...(await sql`SELECT DISTINCT status FROM payg_payments WHERE organization_id = ${ORG}`),
+    ...(await sql`SELECT metadata FROM security_audit_log WHERE organization_id = ${ORG} AND action = 'org.credit_closed'`),
+  ];
+
+  it("closes what KeeperHub owes, with an entry, before it erases", async () => {
+    await oweCredit();
+    expect(await eraseAt(29)).toEqual([]);
+    expect(await credits()).toEqual([{ status: "refund_due" }]);
+    expect((await eraseAt(35))[0].result).toBe("erased");
+    expect(await credits()).toEqual([
+      { status: "closed" },
+      {
+        metadata: {
+          payments: expect.arrayContaining([
+            `${ORG}-p-paid-run`,
+            `${ORG}-p-paid-call`,
+          ]),
+          totalRaw: "100000",
+        },
+      },
+    ]);
+    const [other] =
+      await sql`SELECT DISTINCT status FROM payg_payments WHERE organization_id = ${OTHER}`;
+    expect(other.status).toBe("settled");
+  });
+
+  it("keeps what KeeperHub owes while another bill is open", async () => {
+    await oweCredit();
+    await addCharge("failed");
+    expect((await eraseAt(35))[0]).toMatchObject({
+      reason: "extra usage not charged yet",
+    });
+    expect(await credits()).toEqual([{ status: "refund_due" }]);
   });
 
   it("clears a kept row that is only filled in one place", async () => {

@@ -22,7 +22,7 @@ export async function revokeMcpGrantsOnViewerDowngrade(params: {
   }
   try {
     await revokeRefreshTokensForUserOrg(params.userId, params.organizationId);
-    await bumpScopeEpoch(params.userId, params.organizationId);
+    await bumpScopeEpoch([params.userId], params.organizationId);
   } catch (err) {
     logSystemError(
       ErrorCategory.AUTH,

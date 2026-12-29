@@ -7,7 +7,10 @@ import {
   monthStartUtc,
 } from "@/lib/billing/execution-usage-periods";
 import { isBillingEnabled } from "@/lib/billing/feature-flag";
-import { PAYG_PAYMENT_STATUS } from "@/lib/billing/payg/constants";
+import {
+  PAYG_PAYMENT_STATUS,
+  type PaygPaymentStatus,
+} from "@/lib/billing/payg/constants";
 import { db } from "@/lib/db";
 import {
   executionDebt,
@@ -29,7 +32,8 @@ export type OpenBill =
   | "subscription still open"
   | "extra usage not charged yet"
   | "debt not paid"
-  | "payment not settled";
+  | "payment not settled"
+  | "credit owed";
 
 /** Whether the usage of the paid period that began then was written down. */
 async function isCounted(
@@ -79,22 +83,43 @@ export async function findOpenBill(
   ) {
     return "month not counted yet";
   }
-  const [payment] = await db
+  if (await hasPayment(organizationId, PAYG_PAYMENT_STATUS.pending)) {
+    return "payment not settled";
+  }
+  const bill = isBillingEnabled()
+    ? await openPlanBill(organizationId, deletedAt, now)
+    : null;
+  if (bill) {
+    return bill;
+  }
+  // Last: it is closed as soon as nothing else is open.
+  return (await hasPayment(organizationId, PAYG_PAYMENT_STATUS.refundDue))
+    ? "credit owed"
+    : null;
+}
+
+async function hasPayment(
+  organizationId: string,
+  status: PaygPaymentStatus
+): Promise<boolean> {
+  const rows = await db
     .select({ id: paygPayments.id })
     .from(paygPayments)
     .where(
       and(
         eq(paygPayments.organizationId, organizationId),
-        eq(paygPayments.status, PAYG_PAYMENT_STATUS.pending)
+        eq(paygPayments.status, status)
       )
     )
     .limit(1);
-  if (payment) {
-    return "payment not settled";
-  }
-  if (!isBillingEnabled()) {
-    return null;
-  }
+  return rows.length > 0;
+}
+
+async function openPlanBill(
+  organizationId: string,
+  deletedAt: Date,
+  now: Date
+): Promise<OpenBill | null> {
   const [subscription] = await db
     .select({
       providerSubscriptionId: organizationSubscriptions.providerSubscriptionId,

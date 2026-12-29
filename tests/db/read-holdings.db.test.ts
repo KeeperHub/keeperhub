@@ -61,9 +61,13 @@ describe("reading what is left in an organization", () => {
   let amounts: Amounts;
   let calls: string[];
   let decimals: number;
-  let oneMint: boolean;
+  let mint: string | null;
   let feeData: () => Promise<object>;
-  let chainsBefore: { chain_id: number; is_enabled: boolean }[];
+  let chainsBefore: {
+    chain_id: number;
+    is_enabled: boolean;
+    is_testnet: boolean | null;
+  }[];
 
   const answer = (key: string): bigint => {
     calls.push(key);
@@ -86,8 +90,9 @@ describe("reading what is left in an organization", () => {
     sql = postgres(DATABASE_URL, { max: 1, onnotice: () => undefined });
     await cleanup();
     chainsBefore =
-      await sql`SELECT chain_id, is_enabled FROM chains WHERE is_enabled`;
-    await sql`UPDATE chains SET is_enabled = false`;
+      await sql`SELECT chain_id, is_enabled, is_testnet FROM chains`;
+    // Test networks are not read, so rows of a seeded database do not matter.
+    await sql`UPDATE chains SET is_enabled = false, is_testnet = true`;
     for (const [id, name, type, testnet] of [
       [MAIN, "Main", "evm", false],
       [OTHER, "Other", "evm", null],
@@ -96,9 +101,8 @@ describe("reading what is left in an organization", () => {
     ] as const) {
       await sql`INSERT INTO chains (id, chain_id, name, symbol, chain_type, default_primary_rpc, is_testnet, is_enabled) VALUES (${`${PREFIX}${id}`}, ${id}, ${name}, 'COIN', ${type}, 'http://x', ${testnet}, true)`;
     }
-    await sql`INSERT INTO chains (id, chain_id, name, symbol, default_primary_rpc, is_testnet, is_enabled) VALUES (${`${PREFIX}off`}, ${SWITCHED_OFF}, 'Off', 'COIN', 'http://x', false, false)`;
     for (const id of [ARC, TEMPO, TEMPO_TEST, BASE]) {
-      await sql`INSERT INTO chains (id, chain_id, name, symbol, default_primary_rpc, is_testnet, is_enabled) VALUES (${`${PREFIX}${id}`}, ${id}, ${`n${id}`}, 'USDC', 'http://x', false, true) ON CONFLICT (chain_id) DO UPDATE SET is_enabled = true`;
+      await sql`INSERT INTO chains (id, chain_id, name, symbol, default_primary_rpc, is_testnet, is_enabled) VALUES (${`${PREFIX}${id}`}, ${id}, ${`n${id}`}, 'USDC', 'http://x', false, true) ON CONFLICT (chain_id) DO UPDATE SET is_enabled = true, is_testnet = false`;
     }
     await sql`INSERT INTO supported_tokens (id, chain_id, token_address, symbol, name, decimals, is_stablecoin) VALUES
       (${`${PREFIX}t1`}, ${MAIN}, ${LISTED}, 'USDC', 'USD Coin', 6, true)`;
@@ -119,9 +123,8 @@ describe("reading what is left in an organization", () => {
 
   afterAll(async () => {
     await cleanup();
-    await sql`UPDATE chains SET is_enabled = false`;
     for (const row of chainsBefore) {
-      await sql`UPDATE chains SET is_enabled = true WHERE chain_id = ${row.chain_id}`;
+      await sql`UPDATE chains SET is_enabled = ${row.is_enabled}, is_testnet = ${row.is_testnet} WHERE chain_id = ${row.chain_id}`;
     }
     await sql.end();
   }, 60_000);
@@ -130,7 +133,7 @@ describe("reading what is left in an organization", () => {
     amounts = {};
     calls = [];
     decimals = 3;
-    oneMint = false;
+    mint = null;
     feeData = async () => ({ maxFeePerGas: BigInt(1e9) });
     getGasConfig.mockImplementation(async (_provider, gas: bigint) => ({
       gasLimit: gas * BigInt(2),
@@ -170,9 +173,9 @@ describe("reading what is left in an organization", () => {
                       data: {
                         parsed: {
                           info: {
-                            mint: oneMint
-                              ? "mint"
-                              : `mint-${programId.toBase58().slice(0, 7)}`,
+                            mint:
+                              mint ??
+                              `mint-${programId.toBase58().slice(0, 7)}`,
                             tokenAmount: {
                               amount: String(
                                 answer(
@@ -320,18 +323,55 @@ describe("reading what is left in an organization", () => {
     });
   });
 
-  it("reads only this organization's tokens, on networks that are on", async () => {
+  it("reads only this organization's tokens", async () => {
     await found();
     expect(calls).toContain(`${MAIN}:${WALLET}:${ADDED}`);
     expect(calls.some((call) => call.endsWith(THEIRS))).toBe(false);
-    expect(calls.some((call) => call.startsWith(`${SWITCHED_OFF}:`))).toBe(
-      false
-    );
+  });
+
+  it.each([
+    ["evm", OTHER_ORG, false],
+    ["evm", ORG, true],
+    ["solana", ORG, true],
+  ])("names a switched-off %s network of %s: %s", async (type, id, named) => {
+    await sql`INSERT INTO chains (id, chain_id, name, symbol, chain_type, default_primary_rpc, is_testnet, is_enabled) VALUES (${`${PREFIX}off`}, ${SWITCHED_OFF}, 'Off', 'COIN', ${type}, 'http://x', false, false)`;
+    try {
+      const { networks, unreadable } = await readHoldings(id);
+      expect(unreadable).toEqual(
+        named ? [{ chainId: SWITCHED_OFF, name: "Off" }] : []
+      );
+      // The others are read all the same.
+      expect(networks.length > 0).toBe(named);
+      expect(calls.some((call) => call.startsWith(`${SWITCHED_OFF}:`))).toBe(
+        false
+      );
+    } finally {
+      await sql`DELETE FROM chains WHERE chain_id = ${SWITCHED_OFF}`;
+    }
+  });
+
+  it.each([
+    ["EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", "USDC"],
+    ["Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", "USDT"],
+    // The same letters in another case are another token.
+    ["epjfwdd5aufqssqem2qn1xzybapc8g4weggkzwytdt1v", null],
+  ])("knows the dollar coins of Solana: %s", async (mintAddress, symbol) => {
+    mint = mintAddress;
+    amounts = { [`${SOL}:${SOLANA}:Tokenke`]: BigInt(7) };
+    const { networks } = await found();
+    expect(networks.flatMap(({ holdings }) => holdings)).toEqual([
+      expect.objectContaining({
+        tokenAddress: mintAddress,
+        symbol: symbol ?? mintAddress,
+        onOurList: symbol !== null,
+        isStablecoin: symbol !== null,
+      }),
+    ]);
   });
 
   it("takes any number of decimals, and adds up accounts of one token", async () => {
     decimals = 255;
-    oneMint = true;
+    mint = "mint";
     amounts = {
       [`${SOL}:${SOLANA}:Tokenke`]: BigInt(7),
       [`${SOL}:${SOLANA}:TokenzQ`]: BigInt(5),

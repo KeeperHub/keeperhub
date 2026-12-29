@@ -247,14 +247,20 @@ describe("deleting an organization", () => {
     expect(entries[0]).toMatchObject({
       action: "org.deleted",
       organization_id: null,
-      organization_label: "Acme",
       actor_user_id: OWNER,
-      actor_label: `${OWNER}@delete.test`,
+      // Never purged, so nothing about a person or the organization's name.
+      organization_label: null,
+      actor_label: null,
+      metadata: null,
+      diff: null,
     });
 
     // Three years later the cleanup removes other entries, not this one.
     await sql`INSERT INTO security_audit_log (id, actor_user_id, auth_method, action, resource_id)
       VALUES (${`${PREFIX}old`}, ${OWNER}, 'session', 'org.updated', ${`${PREFIX}old`})`;
+    // One whose organization row stays names people, so it is not kept.
+    await sql`INSERT INTO security_audit_log (id, organization_id, auth_method, action, resource_id)
+      VALUES (${`${PREFIX}in-use`}, ${OTHER}, 'session', 'org.deleted', ${`${PREFIX}in-use`})`;
     await sql.begin(async (tx) => {
       await tx`SET LOCAL session_replication_role = 'replica'`;
       await tx`UPDATE security_audit_log SET created_at = now() - interval '3 years' WHERE resource_id LIKE ${`${PREFIX}%`}`;
@@ -493,6 +499,7 @@ describe("deleting an organization", () => {
 
   it.each<[string, string, () => Promise<unknown>]>([
     ["a record appears", "organization_has_records", () => addSpendCap()],
+    ["somebody joins", "organization_has_members", () => addAdmin()],
     ["a wallet appears", "organization_has_wallet", () => addWallet()],
     [
       "a plan is bought",

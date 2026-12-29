@@ -28,6 +28,7 @@ export const AUDIT_ACTIONS = {
   orgCircuitBreakerReset: "org.circuit_breaker.reset",
   orgDeactivated: "org.deactivated",
   orgDeleted: "org.deleted",
+  orgCreditClosed: "org.credit_closed",
   orgDeleteAllowed: "org.delete_allowed",
   orgDeleteBlocked: "org.delete_blocked",
   orgDeleteCancelled: "org.delete_cancelled",
@@ -318,6 +319,10 @@ const ACTION_MAP: Partial<Record<AuditAction, AuditActionDescription>> = {
   },
   [AUDIT_ACTIONS.orgDeleted]: {
     phrase: "deleted the organization",
+    kind: "remove",
+  },
+  [AUDIT_ACTIONS.orgCreditClosed]: {
+    phrase: "closed the pay-as-you-go credit of the organization",
     kind: "remove",
   },
   [AUDIT_ACTIONS.orgDeleteAllowed]: {

@@ -194,7 +194,6 @@ export async function POST(
     const refusal = await deleteOrganization({
       organizationId,
       user: session.user,
-      metadata,
     });
     if (refusal) {
       return deleteRefusal(refusal);

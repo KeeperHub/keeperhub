@@ -165,6 +165,9 @@ const MFA_EXEMPT_API_PREFIXES: readonly string[] = [
   // The wallet enforce-mfa enrollment flow adds a verified email here; without
   // this the gate would block the very call needed to satisfy it (a lockout).
   "/api/user/step-up/email",
+  // The link in the delete emails. Its token is the check, and a member who
+  // is asked to finish signing in must still be able to stop the delete.
+  "/api/organization-deletions/",
   "/api/user/verify-ip",
   "/api/user/forgot-password",
   "/api/og/",
@@ -199,6 +202,7 @@ const MFA_EXEMPT_PAGE_PREFIXES: readonly string[] = [
   "/docs",
   "/sign-in",
   "/sign-up",
+  "/organization-deletion/",
 ];
 
 function isMfaExemptPath(pathname: string): boolean {

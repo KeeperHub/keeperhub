@@ -112,10 +112,11 @@ export async function cancelRunningRuns(organizationId: string): Promise<void> {
     );
 }
 
-/** Whether anything of the organization is queued or running. */
+/** Whether anything of the organization is running, or queued as well. */
 export async function hasActiveRuns(
   executor: Executor,
-  organizationId: string
+  organizationId: string,
+  statuses: readonly WorkflowExecutionStatus[] = ACTIVE_RUN_STATUSES
 ): Promise<boolean> {
   const runs = await executor
     .select({ id: workflowExecutions.id })
@@ -126,7 +127,7 @@ export async function hasActiveRuns(
           workflowExecutions.workflowId,
           workflowsOf(executor, organizationId)
         ),
-        inArray(workflowExecutions.status, ACTIVE_RUN_STATUSES)
+        inArray(workflowExecutions.status, statuses)
       )
     )
     .limit(1);
