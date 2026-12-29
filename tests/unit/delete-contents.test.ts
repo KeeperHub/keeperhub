@@ -232,6 +232,15 @@ describe("what stands in the way of a delete", () => {
     expect((await found(network(4217, tempo, 1))).money).toHaveLength(1);
   });
 
+  it("counts a Solana dollar coin as money, not as an unknown token", async () => {
+    const usdc = (raw: number) =>
+      network(101, [{ token: OTHER, raw: BigInt(raw), isStablecoin: true }]);
+    expect((await found(usdc(20_000_000))).money).toEqual([
+      expect.objectContaining({ verdict: "blocks", usd: 20 }),
+    ]);
+    expect((await found(usdc(4_000_000))).money).toEqual([]);
+  });
+
   it("shows a token with any number of decimals", async () => {
     const odd = network(101, [{ token: OTHER, raw: BigInt(1) }]);
     odd.holdings[0].decimals = 255;

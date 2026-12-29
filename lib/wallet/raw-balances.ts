@@ -8,7 +8,8 @@ export const SOLANA_MAINNET_CHAIN_ID = 101;
 // Tempo has no native token. eth_getBalance there returns a fixed placeholder
 // for every address, so only its ERC-20 balances are meaningful.
 export const CHAINS_WITHOUT_NATIVE_BALANCE: ReadonlySet<number> = new Set([
-  4217,
+  4217, // Tempo
+  42_431, // Tempo testnet
 ]);
 
 const HEX_QUANTITY = /^0x[0-9a-f]*$/i;
