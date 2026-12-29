@@ -727,6 +727,19 @@ describe("Country gate", () => {
     expect(res.status).toBe(200);
   });
 
+  it.each([
+    "/organization-deletion/some-token",
+    "/api/organization-deletions/some-token",
+  ])("lets %s of the delete emails through from any country", async (path) => {
+    mockGateCountry.mockResolvedValue({
+      kind: "untrusted",
+      country: "DE",
+      ip: "9.9.9.9",
+    });
+    const res = await proxy(make(path, { headers: gateHeaders() }));
+    expect(res.status).toBe(200);
+  });
+
   it("redirects a page navigation to /verify-ip on an untrusted country", async () => {
     mockGateCountry.mockResolvedValue({
       kind: "untrusted",
