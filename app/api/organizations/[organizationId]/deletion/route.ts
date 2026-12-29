@@ -20,7 +20,6 @@ import {
   AUDIT_RESOURCE_TYPES,
 } from "@/lib/security/audit-actions";
 import { alertHighRiskAudit } from "@/lib/security/audit-alerts";
-import { buildAuditMetadata } from "@/lib/security/audit-log";
 
 function failed(error: unknown, operation: string): NextResponse {
   logSystemError(
@@ -102,7 +101,6 @@ export async function POST(
     const refusal = await deleteOrganization({
       organizationId,
       user: session.user,
-      metadata: buildAuditMetadata(request),
     });
     if (refusal) {
       return deleteRefusal(refusal);
