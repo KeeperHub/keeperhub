@@ -1,7 +1,13 @@
 import "server-only";
 
-import type { RouteRequest } from "@/lib/rpc/engine";
-import { PlatformRpcPurpose, platformScope, rpc } from "@/lib/rpc/engine";
+import {
+  type EvmRpcClient,
+  PlatformRpcPurpose,
+  platformScope,
+  type RouteRequest,
+  rpc,
+  type SolanaRpcClient,
+} from "@/lib/rpc/engine";
 import { SOLANA_GENESIS_HASHES } from "@/lib/rpc/solana-chains";
 import { withTimeout } from "@/lib/utils/with-timeout";
 
@@ -12,6 +18,8 @@ const SWITCHED_OFF: RouteRequest = {
   includeSwitchedOff: true,
   tuning: { maxRetries: 1, timeoutMs: TIMEOUT_MS },
 };
+
+export type EvmManager = EvmRpcClient["manager"];
 
 type Network = { chainId: number; switchedOff: boolean };
 
@@ -33,7 +41,10 @@ async function checkIdentity(
 }
 
 /** KeeperHub's own connection, also to a network that is switched off. */
-export async function openEvm({ chainId, switchedOff }: Network) {
+export async function openEvm({
+  chainId,
+  switchedOff,
+}: Network): Promise<EvmManager> {
   if (!switchedOff) {
     return (await rpc.evm(SCOPE, chainId)).manager;
   }
@@ -49,9 +60,10 @@ export async function openEvm({ chainId, switchedOff }: Network) {
   return manager;
 }
 
-export type EvmManager = Awaited<ReturnType<typeof openEvm>>;
-
-export async function openSolana({ chainId, switchedOff }: Network) {
+export async function openSolana({
+  chainId,
+  switchedOff,
+}: Network): Promise<SolanaRpcClient["manager"]> {
   if (!switchedOff) {
     return (await rpc.solana(SCOPE, chainId)).manager;
   }

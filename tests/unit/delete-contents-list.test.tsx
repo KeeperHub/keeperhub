@@ -124,6 +124,13 @@ describe("money on a switched-off network", () => {
     expect(text).not.toContain("must be deployed first");
   });
 
+  it("sends to support for a wallet no longer used", async () => {
+    const old = { ...item, place: "inactive-wallet" as const };
+    const text = await show({ money: [old] });
+    expect(text).toContain("For a wallet no longer used, write to");
+    expect(text).not.toContain("Export the key");
+  });
+
   it("is not mentioned for a network that is on", async () => {
     const text = await show({ money: [{ ...item, switchedOff: false }] });
     expect(text).toContain("to withdraw, or");
