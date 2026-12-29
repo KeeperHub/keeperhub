@@ -10,6 +10,7 @@ import {
   RpcConfigUrlSlot,
   SLOT_TRANSPORT,
 } from "@/lib/rpc/engine/org/url-slots";
+import { RpcRouteErrorCode } from "@/lib/rpc/engine/route-error";
 import { RpcChainType, RpcTransport } from "@/lib/rpc/engine/types";
 import {
   type CreateRpcConfigBody,
@@ -161,11 +162,40 @@ export function groupConfigsByChain(
   return sorted;
 }
 
+/** Gaps from a step's own pinned config, which break it whatever the policy. */
+const PINNED_CONFIG_GAPS: ReadonlySet<RpcRouteErrorCode> = new Set([
+  RpcRouteErrorCode.CONFIG_NOT_FOUND,
+  RpcRouteErrorCode.CONFIG_CHAIN_MISMATCH,
+  RpcRouteErrorCode.CONFIG_DISABLED,
+]);
+
+/** Whether the gap stops its step now, not only once own RPC only is on. */
+export function gapBreaksNow(gap: CoverageGap, ownRpcOnly: boolean): boolean {
+  return ownRpcOnly || PINNED_CONFIG_GAPS.has(gap.code);
+}
+
+const IF_OWN_RPC_ONLY: Readonly<Partial<Record<RpcRouteErrorCode, string>>> = {
+  [RpcRouteErrorCode.PLATFORM_FORBIDDEN]:
+    "it is set to KeeperHub's endpoints. Set its RPC endpoint to one of yours.",
+  [RpcRouteErrorCode.NOT_COVERED]:
+    "none of your endpoints can serve this kind of call. Add one that can.",
+  [RpcRouteErrorCode.NO_PRIVATE_URL]:
+    "it sends privately, and none of your endpoints has a private transaction URL. Add one that has.",
+};
+
+/** Why the gap's step fails, or with own RPC only off, why it would. */
+export function gapReason(gap: CoverageGap, ownRpcOnly: boolean): string {
+  if (gapBreaksNow(gap, ownRpcOnly)) {
+    return gap.message;
+  }
+  return IF_OWN_RPC_ONLY[gap.code] ?? gap.message;
+}
+
 /** How a chain's endpoints are doing, for its summary row. */
 export type ChainGroupHealth = {
   /** URLs whose last check failed, across the chain's configs. */
   failedChecks: number;
-  /** Workflow nodes on the chain that block or break own RPC only. */
+  /** Workflow nodes on the chain that cannot get an endpoint now. */
   gaps: number;
 };
 
@@ -178,7 +208,10 @@ export function chainGroupHealth(group: RpcChainGroup): ChainGroupHealth {
       }
     }
   }
-  return { failedChecks, gaps: group.gaps.length };
+  const gaps = group.gaps.filter((gap) =>
+    gapBreaksNow(gap, group.ownRpcOnly)
+  ).length;
+  return { failedChecks, gaps };
 }
 
 export const RpcChainFilter = {
