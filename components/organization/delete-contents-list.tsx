@@ -236,6 +236,7 @@ function isEmpty(contents: DeleteContents): boolean {
     contents.payments.length === 0 &&
     contents.invoices.length === 0 &&
     contents.unreadableNetworks.length === 0 &&
+    contents.switchedOffNetworks.length === 0 &&
     contents.tooManyTokens.length === 0 &&
     contents.plan.state === "none" &&
     !(contents.plan.unreadable || contents.debtForSupport)
@@ -325,6 +326,14 @@ function Found({
         <Notice role="status" tone="warning">
           Could not be read: {contents.unreadableNetworks.join(", ")}. Try again
           later. If it stays like this, write to {SUPPORT_EMAIL}.
+        </Notice>
+      )}
+      {contents.switchedOffNetworks.length > 0 && (
+        <Notice role="status" tone="warning">
+          Switched off in KeeperHub, so we cannot look there:{" "}
+          {contents.switchedOffNetworks.join(", ")}. If you used one, check it
+          yourself: export the key and use another wallet. It does not stop the
+          delete.
         </Notice>
       )}
       {contents.tooManyTokens.length > 0 && (

@@ -220,6 +220,7 @@ GET /api/organizations/{organizationId}/deletion/contents
 |-------|---------------|
 | `money` | Amounts worth moving, in the order to withdraw them. `verdict` is `blocks`, `confirm` (a token without a known price) or `unreadable` (the price could not be read) |
 | `unreadableNetworks` | Names of networks where something could not be read |
+| `switchedOffNetworks` | Names of main networks that are switched off in KeeperHub, so nothing was read there. Check them yourself. They do not stop the delete |
 | `tooManyTokens` | Names of networks where the organization added more than 100 tokens, so not all were read |
 | `feesNeeded` | Coin the main wallet lacks to pay for these withdrawals, by network. `amount` is null when the fee could not be read |
 | `payments` | Payments on their way: `transaction`, `held`, or `payg` (a run paid from the wallet) |

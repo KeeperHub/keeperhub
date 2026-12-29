@@ -336,10 +336,9 @@ describe("reading what is left in an organization", () => {
   ])("names a switched-off %s network of %s: %s", async (type, id, named) => {
     await sql`INSERT INTO chains (id, chain_id, name, symbol, chain_type, default_primary_rpc, is_testnet, is_enabled) VALUES (${`${PREFIX}off`}, ${SWITCHED_OFF}, 'Off', 'COIN', ${type}, 'http://x', false, false)`;
     try {
-      const { networks, unreadable } = await readHoldings(id);
-      expect(unreadable).toEqual(
-        named ? [{ chainId: SWITCHED_OFF, name: "Off" }] : []
-      );
+      const { networks, unreadable, switchedOff } = await readHoldings(id);
+      expect(switchedOff).toEqual(named ? ["Off"] : []);
+      expect(unreadable).toEqual([]);
       // The others are read all the same.
       expect(networks.length > 0).toBe(named);
       expect(calls.some((call) => call.startsWith(`${SWITCHED_OFF}:`))).toBe(
