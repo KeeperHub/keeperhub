@@ -116,6 +116,9 @@ async function isStillHalted(
   return row?.haltedAt?.getTime() === haltedAt.getTime();
 }
 
+const isTimeUp = ({ startedAt }: DeleteStop): boolean =>
+  Date.now() - startedAt.getTime() >= MAX_WAIT_MS;
+
 type Look =
   | Exclude<StepResult, { state: "deleted" }>
   | { state: "clear"; subscription: Subscription };
@@ -127,7 +130,7 @@ async function lookAgain(
   if (!(await isStillHalted(organizationId, stop))) {
     return { state: "changed" };
   }
-  const timeIsUp = Date.now() - stop.startedAt.getTime() >= MAX_WAIT_MS;
+  const timeIsUp = isTimeUp(stop);
   // Queued runs do not start while it is stopped, so only the others count.
   if (!timeIsUp && (await hasActiveRuns(db, organizationId, ["running"]))) {
     return { state: "waiting", stop };
@@ -137,15 +140,6 @@ async function lookAgain(
   const contents = await readContents(organizationId);
   const blockers = deleteBlockers(contents);
   if (blockers.length === 0) {
-    // Reading takes a while, and the stop may have been taken off meanwhile.
-    if (!(await isStillHalted(organizationId, stop))) {
-      return { state: "changed" };
-    }
-    // Only now, so a delete that something blocks cancels no run.
-    await cancelQueuedRuns(organizationId);
-    if (timeIsUp) {
-      await cancelRunningRuns(organizationId);
-    }
     return { state: "clear", subscription };
   }
   const settling = deleteBlockers(contents, {
@@ -221,14 +215,34 @@ async function closeDoors(
 }
 
 type Finished = { name: string; members: DeletedMember[]; deletedAt: Date };
+/** "waiting" while a run is active; null when something changed meanwhile. */
+type FinishResult = Finished | "waiting" | null;
+
+/** Thrown to undo the last step, cancelled runs included. */
+class StillRunning extends Error {}
+
+/** Ends every run of an organization about to be marked deleted. */
+async function endRuns(
+  tx: Tx,
+  organizationId: string,
+  stop: DeleteStop
+): Promise<void> {
+  await cancelQueuedRuns(tx, organizationId);
+  if (isTimeUp(stop)) {
+    await cancelRunningRuns(tx, organizationId);
+  }
+  if (await hasActiveRuns(tx, organizationId)) {
+    throw new StillRunning();
+  }
+}
 
 async function finish(
   params: DeleteParams,
   stop: DeleteStop,
   subscription: Subscription
-): Promise<Finished | null> {
+): Promise<FinishResult> {
   const { organizationId, user, metadata } = params;
-  return await db.transaction(async (tx) => {
+  const work = db.transaction(async (tx): Promise<FinishResult> => {
     // All of them first and in this order, as leaving and a transfer lock them.
     await tx
       .select({ id: member.id })
@@ -244,9 +258,15 @@ async function finish(
     if (isBillingEnabled() && !samePlan(subscription, plan)) {
       return null;
     }
-    if (await hasActiveRuns(tx, organizationId)) {
-      return null;
+    if (
+      !isTimeUp(stop) &&
+      (await hasActiveRuns(tx, organizationId, ["running"]))
+    ) {
+      return "waiting";
     }
+    // Only once nothing refuses any more, so a delete that stops here cancels
+    // no run and owes nothing back.
+    await endRuns(tx, organizationId, stop);
     const deletedAt = new Date();
     const flows = await tx
       .select({
@@ -295,6 +315,14 @@ async function finish(
     });
     return { name: org.name, members, deletedAt };
   });
+  try {
+    return await work;
+  } catch (error) {
+    if (error instanceof StillRunning) {
+      return "waiting";
+    }
+    throw error;
+  }
 }
 
 /**
@@ -333,8 +361,13 @@ export async function continueDelete(
       result = look;
       return look;
     }
-    finished = await finish(params, stop, look.subscription);
-    result = finished ? { state: "deleted" } : { state: "changed" };
+    const end = await finish(params, stop, look.subscription);
+    if (end === "waiting") {
+      result = { state: "waiting", stop };
+    } else if (end) {
+      finished = end;
+      result = { state: "deleted" };
+    }
   } finally {
     if (result.state !== "waiting" && result.state !== "deleted") {
       await releaseDeleteHalt(organizationId, stop.haltedAt);

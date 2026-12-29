@@ -79,7 +79,7 @@ function logOwed(rows: RefundedCharge[]): void {
  * Write a run's end. When the write frees the run (KeeperHub's pause, or a busy run the skip_if_running switch
  * let through), its PAYG charge turns refund_due in the same transaction, inside a savepoint: a crash never
  * leaves a free run with a settled charge, and a failed flip is rolled back alone and logged, so the run still
- * ends (the reconciler's sweep usually repairs it).
+ * ends (the reconciler's sweep usually repairs it). With `tx` it is part of the caller's transaction.
  */
 export async function writeRunEnd<T>(params: {
   executionId: string;
@@ -87,27 +87,31 @@ export async function writeRunEnd<T>(params: {
   write: (q: typeof db | Tx) => Promise<T>;
   // Whether the write changed the run (its compare-and-set matched).
   wrote: (result: T) => boolean;
+  tx?: Tx;
 }): Promise<T> {
+  const executor = params.tx ?? db;
   if (!params.free) {
-    return await params.write(db);
+    return await params.write(executor);
   }
-  const { result, owed, failedFlip } = await db.transaction(async (tx) => {
-    const written = await params.write(tx);
-    if (!params.wrote(written)) {
-      return { result: written, owed: [], failedFlip: undefined };
+  const { result, owed, failedFlip } = await executor.transaction(
+    async (tx) => {
+      const written = await params.write(tx);
+      if (!params.wrote(written)) {
+        return { result: written, owed: [], failedFlip: undefined };
+      }
+      try {
+        return {
+          result: written,
+          owed: await tx.transaction((savepoint) =>
+            markChargeOwed(savepoint, params.executionId)
+          ),
+          failedFlip: undefined,
+        };
+      } catch (error) {
+        return { result: written, owed: [], failedFlip: { error } };
+      }
     }
-    try {
-      return {
-        result: written,
-        owed: await tx.transaction((savepoint) =>
-          markChargeOwed(savepoint, params.executionId)
-        ),
-        failedFlip: undefined,
-      };
-    } catch (error) {
-      return { result: written, owed: [], failedFlip: { error } };
-    }
-  });
+  );
   if (failedFlip) {
     await logFlipFailed(params.executionId, failedFlip.error);
   }

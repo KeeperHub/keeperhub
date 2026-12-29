@@ -2,7 +2,7 @@ import "server-only";
 
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { writeRunEnd } from "@/lib/billing/payg/refund";
-import { db } from "@/lib/db";
+import type { db } from "@/lib/db";
 import {
   directExecutions,
   workflowExecutionLogs,
@@ -29,15 +29,16 @@ const workflowsOf = (executor: Executor, organizationId: string) =>
     .where(eq(workflows.organizationId, organizationId));
 
 async function idsIn(
+  tx: Tx,
   organizationId: string,
   statuses: readonly WorkflowExecutionStatus[]
 ): Promise<string[]> {
-  const rows = await db
+  const rows = await tx
     .select({ id: workflowExecutions.id })
     .from(workflowExecutions)
     .where(
       and(
-        inArray(workflowExecutions.workflowId, workflowsOf(db, organizationId)),
+        inArray(workflowExecutions.workflowId, workflowsOf(tx, organizationId)),
         inArray(workflowExecutions.status, statuses)
       )
     );
@@ -45,12 +46,14 @@ async function idsIn(
 }
 
 async function cancelRun(
+  tx: Tx,
   executionId: string,
   from: readonly WorkflowExecutionStatus[],
   neverStarted: boolean
 ): Promise<void> {
   const now = new Date();
   await writeRunEnd({
+    tx,
     executionId,
     // Not started, so it is not billed, and a payment for it is owed back.
     free: neverStarted,
@@ -78,20 +81,26 @@ async function cancelRun(
 }
 
 /** Runs that wait in the queue and have not started. */
-export async function cancelQueuedRuns(organizationId: string): Promise<void> {
-  for (const id of await idsIn(organizationId, QUEUED)) {
-    await cancelRun(id, QUEUED, true);
+export async function cancelQueuedRuns(
+  tx: Tx,
+  organizationId: string
+): Promise<void> {
+  for (const id of await idsIn(tx, organizationId, QUEUED)) {
+    await cancelRun(tx, id, QUEUED, true);
   }
 }
 
 /** Marks what is still running as cancelled, while the organization is halted. */
-export async function cancelRunningRuns(organizationId: string): Promise<void> {
-  const ids = await idsIn(organizationId, ["running"]);
+export async function cancelRunningRuns(
+  tx: Tx,
+  organizationId: string
+): Promise<void> {
+  const ids = await idsIn(tx, organizationId, ["running"]);
   for (const id of ids) {
-    await cancelRun(id, ["running"], false);
+    await cancelRun(tx, id, ["running"], false);
   }
   if (ids.length > 0) {
-    await db
+    await tx
       .update(workflowExecutionLogs)
       .set({ status: "cancelled", error: REASON, completedAt: new Date() })
       .where(
@@ -101,7 +110,7 @@ export async function cancelRunningRuns(organizationId: string): Promise<void> {
         )
       );
   }
-  await db
+  await tx
     .update(directExecutions)
     .set({ status: "failed", error: REASON, completedAt: new Date() })
     .where(
