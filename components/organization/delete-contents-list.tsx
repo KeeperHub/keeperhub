@@ -153,8 +153,9 @@ function Money({
       {off.length > 0 && (
         <Notice tone="warning">
           Switched off in KeeperHub, so nothing can be withdrawn there:{" "}
-          {[...new Set(off.map((item) => item.network))].join(", ")}. Export the
-          key and move the money with another wallet.
+          {[...new Set(off.map((item) => item.network))].join(", ")}.
+          {off.some((item) => item.place !== "inactive-wallet") &&
+            " Export the key and move the money with another wallet."}
           {off.some((item) => item.place === "safe" && !item.undeployed) &&
             " For a Safe, use that key as its signer in another Safe app."}
           {off.some((item) => item.undeployed) &&
