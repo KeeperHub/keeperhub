@@ -1,8 +1,8 @@
-import { createHmac } from "node:crypto";
 import type { Locator, Page } from "@playwright/test";
 import { expect } from "@playwright/test";
 import { symmetricDecrypt } from "better-auth/crypto";
 import postgres from "postgres";
+import { totpCode } from "../../../utils/totp";
 import { getAdminFetchHeaders } from "./admin-fetch";
 
 const WELCOME_URL_REGEX = /\/welcome/;
@@ -261,7 +261,6 @@ export async function fillContentEditableOtp(
 
 const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 const BASE32_PAD_REGEX = /=+$/;
-const TOTP_PERIOD_SECONDS = 30;
 
 /**
  * Decode an RFC 4648 base32 string (no padding) to its raw bytes. The TOTP
@@ -294,19 +293,7 @@ function base32Decode(input: string): Buffer {
  * Validated against the app's generateTotp for byte-identical output.
  */
 export function generateTotpCode(manualEntryKey: string): string {
-  const step = Math.floor(Date.now() / 1000 / TOTP_PERIOD_SECONDS);
-  const counter = Buffer.alloc(8);
-  counter.writeBigUInt64BE(BigInt(step));
-  const hmac = createHmac("sha1", base32Decode(manualEntryKey))
-    .update(counter)
-    .digest();
-  const offset = (hmac.at(-1) ?? 0) & 0xf;
-  const truncated =
-    ((hmac[offset] & 0x7f) << 24) |
-    ((hmac[offset + 1] & 0xff) << 16) |
-    ((hmac[offset + 2] & 0xff) << 8) |
-    (hmac[offset + 3] & 0xff);
-  return (truncated % 1_000_000).toString().padStart(6, "0");
+  return totpCode(base32Decode(manualEntryKey));
 }
 
 /**

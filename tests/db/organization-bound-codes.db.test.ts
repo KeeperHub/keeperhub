@@ -1,5 +1,4 @@
 import "dotenv/config";
-import { createHmac } from "node:crypto";
 import { symmetricEncrypt } from "better-auth/crypto";
 import postgres from "postgres";
 import { privateKeyToAccount } from "viem/accounts";
@@ -13,6 +12,7 @@ import {
   vi,
 } from "vitest";
 import { assertTestDatabase } from "../utils/assert-test-database";
+import { totpCode } from "../utils/totp";
 
 vi.mock("server-only", () => ({}));
 vi.unmock("@/lib/db");
@@ -37,18 +37,6 @@ const ORG_B = `${PREFIX}org-b`;
 const EMAIL_USER = `${PREFIX}email`;
 const WALLET_USER = `${PREFIX}wallet`;
 const WALLET = privateKeyToAccount(`0x${"6f".repeat(32)}`);
-
-// The code an authenticator app shows now (same steps as totp-verify.ts).
-function authenticatorCode(): string {
-  const counter = Buffer.alloc(8);
-  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000)));
-  const hmac = createHmac("sha1", Buffer.from(TOTP_SECRET, "utf8"))
-    .update(counter)
-    .digest();
-  const offset = hmac[19] & 0xf;
-  const value = hmac.readUInt32BE(offset) & 0x7f_ff_ff_ff;
-  return (value % 1_000_000).toString().padStart(6, "0");
-}
 
 type Factors = { code?: string; emailOtp?: string; signature?: string };
 type Answer = { status: number; code?: string; challenge?: string };
@@ -156,7 +144,7 @@ describe("codes and signatures bound to one organization", () => {
       });
       const { otp, confirms } = lastEmail();
       expect(confirms).toContain(`Acme (${ORG_A})`);
-      const factors = { code: authenticatorCode(), emailOtp: otp };
+      const factors = { code: totpCode(TOTP_SECRET), emailOtp: otp };
 
       expect(await confirm("email", action, ORG_B, factors)).toMatchObject({
         status: 401,

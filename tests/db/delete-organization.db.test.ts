@@ -231,9 +231,12 @@ describe("deleting an organization", () => {
     expect(entries[0]).toMatchObject({
       action: "org.deleted",
       organization_id: null,
-      organization_label: "Acme",
       actor_user_id: OWNER,
-      actor_label: `${OWNER}@delete.test`,
+      // Never purged, so nothing about a person or the organization's name.
+      organization_label: null,
+      actor_label: null,
+      metadata: null,
+      diff: null,
     });
 
     // Three years later the cleanup removes other entries, not this one.
