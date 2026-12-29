@@ -27,6 +27,8 @@ type OpenPayments = {
   open: OpenPayment[];
   /** Networks that could not say whether a payment is still open. */
   unreadable: number[];
+  /** Every network that was asked about, or has an unsettled run. */
+  networks: number[];
 };
 
 const isOld = ({ submittedAt }: PendingTransaction): boolean =>
@@ -74,10 +76,17 @@ async function askNetworks<Row extends { chainId: number }>(
   const groups = [...Map.groupBy(rows, (row) => row.chainId)];
   const results = await Promise.allSettled(
     groups.map(async ([chainId, group]) =>
-      ask((await rpc.evm(SCOPE, chainId)).manager, group)
+      ask(
+        (await rpc.evm(SCOPE, chainId, { includeSwitchedOff: true })).manager,
+        group
+      )
     )
   );
-  const found: OpenPayments = { open: [], unreadable: [] };
+  const found: OpenPayments = {
+    open: [],
+    unreadable: [],
+    networks: groups.map(([chainId]) => chainId),
+  };
   for (const [index, result] of results.entries()) {
     const [chainId] = groups[index];
     if (result.status === "fulfilled") {
@@ -145,7 +154,7 @@ async function openTransactions(
     .from(organizationWallets)
     .where(eq(organizationWallets.organizationId, organizationId));
   if (wallets.length === 0) {
-    return { open: [], unreadable: [] };
+    return { open: [], unreadable: [], networks: [] };
   }
   const rows = await db
     .select()
@@ -241,11 +250,7 @@ export async function readOpenPayments(
   options: { testNetworks?: boolean } = {}
 ): Promise<OpenPayments> {
   const networks = await db
-    .select({
-      chainId: chains.chainId,
-      isEnabled: chains.isEnabled,
-      isTestnet: chains.isTestnet,
-    })
+    .select({ chainId: chains.chainId, isTestnet: chains.isTestnet })
     .from(chains);
   // The same networks as for balances. One we have no row for still counts.
   const skipped = new Set(
@@ -255,20 +260,21 @@ export async function readOpenPayments(
   );
   const counts = (row: { chainId: number }): boolean =>
     !skipped.has(row.chainId);
-  // A network that is switched off cannot say what became of a transaction,
-  // so there only the time can tell that it was dropped.
-  const off = new Set(
-    networks.filter((chain) => !chain.isEnabled).map(({ chainId }) => chainId)
-  );
-  const mayBeOpen = (row: PendingTransaction): boolean =>
-    counts(row) && !(off.has(row.chainId) && isOld(row));
-  const [transactions, held, runs] = await Promise.all([
-    openTransactions(organizationId, mayBeOpen),
+  const [transactions, held, allRuns] = await Promise.all([
+    openTransactions(organizationId, counts),
     heldPayments(organizationId, counts),
     unsettledRuns(organizationId),
   ]);
+  const runs = allRuns.filter(counts);
   return {
-    open: [...held.open, ...transactions.open, ...runs.filter(counts)],
+    open: [...held.open, ...transactions.open, ...runs],
     unreadable: [...new Set([...held.unreadable, ...transactions.unreadable])],
+    networks: [
+      ...new Set([
+        ...held.networks,
+        ...transactions.networks,
+        ...runs.map(({ chainId }) => chainId),
+      ]),
+    ],
   };
 }

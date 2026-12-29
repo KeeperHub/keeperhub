@@ -36,6 +36,8 @@ export type ResolveRouteInput = {
   purpose: RpcPurpose;
   /** Only honoured for `RpcPurpose.WRITE`. */
   privateMempool?: PrivateMempoolRequest;
+  /** Only honoured for KeeperHub's own reads. */
+  includeSwitchedOff?: boolean;
 };
 
 export type ResolveRouteResult =
@@ -395,7 +397,11 @@ function routeKey(
  */
 export function resolveRoute(input: ResolveRouteInput): ResolveRouteResult {
   const { chainId, scope, chain, platform, org, purpose } = input;
-  if (!(chain?.isEnabled && platform)) {
+  const mayBeOff =
+    input.includeSwitchedOff === true &&
+    scope.kind === RpcScopeKind.PLATFORM &&
+    purpose === RpcPurpose.READ;
+  if (!(chain && platform && (chain.isEnabled || mayBeOff))) {
     return fail(
       new RpcRouteError(RpcRouteErrorCode.CHAIN_UNAVAILABLE, chainId)
     );

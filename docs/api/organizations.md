@@ -214,13 +214,13 @@ Changes nothing and sends no code. Returns `{ "deletable": true }`, or the refus
 GET /api/organizations/{organizationId}/deletion/contents
 ```
 
-**Owner only**, signed-in session. Changes nothing. Reads every wallet and Safe on every enabled main network, so it can take some seconds. It does not decide whether the organization can be deleted; `GET .../deletion` does.
+**Owner only**, signed-in session. Changes nothing. Reads every wallet and Safe on every enabled main network, and on a switched-off one that the organization used (a token it added, a Safe or an open payment there), so it can take some seconds. It does not decide whether the organization can be deleted; `GET .../deletion` does.
 
 | Field | What it holds |
 |-------|---------------|
-| `money` | Amounts worth moving, in the order to withdraw them. `verdict` is `blocks`, `confirm` (a token without a known price) or `unreadable` (the price could not be read) |
+| `money` | Amounts worth moving, in the order to withdraw them. `verdict` is `blocks`, `confirm` (a token without a known price) or `unreadable` (the price could not be read). `switchedOff` is true when KeeperHub cannot withdraw there because the network is switched off: use the exported key |
 | `unreadableNetworks` | Names of networks where something could not be read |
-| `switchedOffNetworks` | Names of main networks that are switched off in KeeperHub, so nothing was read there. Check them yourself. They do not stop the delete |
+| `switchedOffNetworks` | Names of main networks that are switched off in KeeperHub and that the organization shows no use of, so nothing was read there. Check them yourself if you used one. They do not stop the delete |
 | `tooManyTokens` | Names of networks where the organization added more than 100 tokens, so not all were read |
 | `feesNeeded` | Coin the main wallet lacks to pay for these withdrawals, by network. `amount` is null when the fee could not be read |
 | `payments` | Payments on their way: `transaction`, `held`, or `payg` (a run paid from the wallet) |

@@ -64,6 +64,7 @@ function judge(
     verdict,
     chainId,
     network: network.name,
+    ...(network.switchedOff ? { switchedOff: true } : {}),
     place: place.kind,
     address: place.address,
     ...(place.undeployed ? { undeployed: true } : {}),
@@ -140,9 +141,18 @@ export async function readContents(
 ): Promise<DeleteContents> {
   // Only the PR environment sets this: its wallets hold test money.
   const testNetworks = process.env.ORG_DELETE_TEST_NETWORKS === "true";
-  const [holdings, payments, unpaid] = await Promise.all([
-    readHoldings(organizationId, { testNetworks }),
-    readOpenPayments(organizationId, { testNetworks }),
+  const [[payments, holdings], unpaid] = await Promise.all([
+    // In this order: a payment on a switched-off network shows it was used.
+    readOpenPayments(organizationId, { testNetworks }).then(
+      async (found) =>
+        [
+          found,
+          await readHoldings(organizationId, {
+            testNetworks,
+            paymentsOn: found.networks,
+          }),
+        ] as const
+    ),
     readUnpaid(organizationId),
   ]);
   const all = holdings.networks.flatMap((network) => network.holdings);

@@ -69,6 +69,8 @@ export type NetworkHoldings = {
   chainId: number;
   name: string;
   symbol: string;
+  /** Read all the same, because the organization used it. */
+  switchedOff: boolean;
   /** What a withdrawal costs now, in the coin (dollars on Tempo). */
   fees: { coin: number; token: number };
   /**
@@ -84,7 +86,7 @@ type Holdings = {
   networks: NetworkHoldings[];
   /** Networks where a balance could not be read. */
   unreadable: { chainId: number; name: string }[];
-  /** Names of networks that are switched off, so nothing can be asked there. */
+  /** Names of switched-off networks they show no use of; nothing was read. */
   switchedOff: string[];
   /** Networks with more added tokens than are read. */
   tooManyTokens: string[];
@@ -209,7 +211,9 @@ async function readEvm(
   tokens: Token[]
 ): Promise<NetworkHoldings> {
   const { chainId } = chain;
-  const { manager } = await rpc.evm(SCOPE, chainId);
+  const { manager } = await rpc.evm(SCOPE, chainId, {
+    includeSwitchedOff: true,
+  });
   const readsCoin = !isTempoChain(chainId);
   const jobs = places.flatMap(
     (
@@ -244,7 +248,13 @@ async function readEvm(
     );
     holdings.push(...read.filter(({ raw }) => raw > BigInt(0)));
   }
-  const base = { chainId, name: chain.name, symbol: chain.symbol, holdings };
+  const base = {
+    chainId,
+    name: chain.name,
+    symbol: chain.symbol,
+    switchedOff: !chain.isEnabled,
+    holdings,
+  };
   if (holdings.length === 0) {
     return { ...base, fees: { coin: 0, token: 0 }, reserve: null };
   }
@@ -282,7 +292,9 @@ async function readSolana(
   places: Place[]
 ): Promise<NetworkHoldings> {
   const { chainId } = chain;
-  const { manager } = await rpc.solana(SCOPE, chainId);
+  const { manager } = await rpc.solana(SCOPE, chainId, {
+    includeSwitchedOff: true,
+  });
   const holdings = await manager.executeWithFailover(async (connection) => {
     const perPlace = await Promise.all(
       places.map(async (place): Promise<FoundHolding[]> => {
@@ -328,6 +340,7 @@ async function readSolana(
     chainId,
     name: chain.name,
     symbol: chain.symbol,
+    switchedOff: !chain.isEnabled,
     fees: { coin: SOLANA_FEE, token: SOLANA_FEE },
     reserve: null,
     holdings: holdings.filter(({ raw }) => raw > BigInt(0)),
@@ -335,9 +348,12 @@ async function readSolana(
 }
 
 /** The tokens to look for on each network: ours, and the ones they added. */
-async function tokensByChain(
-  organizationId: string
-): Promise<{ tokens: Map<number, Token[]>; overLimit: Set<number> }> {
+async function tokensByChain(organizationId: string): Promise<{
+  tokens: Map<number, Token[]>;
+  /** Networks where they added a token themselves. */
+  addedOn: Set<number>;
+  overLimit: Set<number>;
+}> {
   const [ours, theirs] = await Promise.all([
     db.select().from(supportedTokens),
     db
@@ -385,38 +401,42 @@ async function tokensByChain(
     tokens: new Map(
       [...byChain].map(([chainId, known]) => [chainId, [...known.values()]])
     ),
+    addedOn: new Set(added.keys()),
     overLimit,
   };
 }
 
 /**
  * Reads what is left in every wallet and Safe of the organization, also in
- * wallets no longer used, through KeeperHub's own connections.
+ * wallets no longer used, through KeeperHub's own connections. Every wallet
+ * exists on every EVM network, so a switched-off one is read only when they
+ * used it: an added token, a Safe or an open payment there.
  */
 export async function readHoldings(
   organizationId: string,
-  options: { testNetworks?: boolean } = {}
+  options: { testNetworks?: boolean; paymentsOn?: number[] } = {}
 ): Promise<Holdings> {
-  const [wallets, safes, networks, { tokens, overLimit }] = await Promise.all([
-    db
-      .select()
-      .from(organizationWallets)
-      .where(eq(organizationWallets.organizationId, organizationId)),
-    db
-      .select()
-      .from(safeWallets)
-      .where(eq(safeWallets.organizationId, organizationId)),
-    db
-      .select()
-      .from(chains)
-      .where(
-        // Not marked either way is read too: skipping would hide money.
-        options.testNetworks
-          ? undefined
-          : or(eq(chains.isTestnet, false), isNull(chains.isTestnet))
-      ),
-    tokensByChain(organizationId),
-  ]);
+  const [wallets, safes, networks, { tokens, addedOn, overLimit }] =
+    await Promise.all([
+      db
+        .select()
+        .from(organizationWallets)
+        .where(eq(organizationWallets.organizationId, organizationId)),
+      db
+        .select()
+        .from(safeWallets)
+        .where(eq(safeWallets.organizationId, organizationId)),
+      db
+        .select()
+        .from(chains)
+        .where(
+          // Not marked either way is read too: skipping would hide money.
+          options.testNetworks
+            ? undefined
+            : or(eq(chains.isTestnet, false), isNull(chains.isTestnet))
+        ),
+      tokensByChain(organizationId),
+    ]);
 
   const kindOf = (wallet: (typeof wallets)[number]): Place["kind"] =>
     wallet.isActive ? "wallet" : "inactive-wallet";
@@ -455,13 +475,20 @@ export async function readHoldings(
       : [];
   });
 
-  const readable = reads.filter(({ chain }) => chain.isEnabled);
+  const used = new Set([
+    ...addedOn,
+    ...safes.map(({ chainId }) => chainId),
+    ...(options.paymentsOn ?? []),
+  ]);
+  const isRead = (chain: Chain): boolean =>
+    chain.isEnabled === true || used.has(chain.chainId);
+  const readable = reads.filter(({ chain }) => isRead(chain));
   const results = await Promise.allSettled(readable.map(({ read }) => read()));
   const found: Holdings = {
     networks: [],
     unreadable: [],
     switchedOff: reads
-      .filter(({ chain }) => !chain.isEnabled)
+      .filter(({ chain }) => !isRead(chain))
       .map(({ chain }) => chain.name),
     tooManyTokens: readable.flatMap(({ chain }) =>
       overLimit.has(chain.chainId) ? [chain.name] : []

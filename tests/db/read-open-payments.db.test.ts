@@ -177,6 +177,7 @@ describe("payments on their way", () => {
     expect(await readOpenPayments(ORG)).toEqual({
       open: [],
       unreadable: [CHAIN],
+      networks: [CHAIN],
     });
   });
 
@@ -217,22 +218,38 @@ describe("payments on their way", () => {
     expect(await open({ testNetworks: true })).toHaveLength(3);
   });
 
-  it("lets an old transaction of a switched-off network go", async () => {
-    evm.mockRejectedValue(new Error("Chain is not supported or is disabled"));
+  it("asks a switched-off network about its payments too", async () => {
     await send("0xa", { nonce: 5, chainId: SWITCHED_OFF });
-    await sql`UPDATE pending_transactions SET submitted_at = now() - interval '25 hours' WHERE chain_id = ${SWITCHED_OFF}`;
-    expect(await readOpenPayments(ORG)).toEqual({ open: [], unreadable: [] });
+    await send("0xb", { nonce: 6, chainId: SWITCHED_OFF, hoursAgo: 25 });
+    const { open: found, unreadable, networks } = await readOpenPayments(ORG);
+    // The old one is unknown to every connection, so it was dropped.
+    expect(found).toEqual([
+      { kind: "transaction", chainId: SWITCHED_OFF, hash: "0xa", nonce: 5 },
+    ]);
+    expect([unreadable, networks]).toEqual([[], [SWITCHED_OFF]]);
+    expect(evm).toHaveBeenCalledWith(expect.anything(), SWITCHED_OFF, {
+      includeSwitchedOff: true,
+    });
   });
 
-  it("cannot read a new payment of a network that is switched off", async () => {
-    evm.mockRejectedValue(new Error("Chain is not supported or is disabled"));
-    expect(await readOpenPayments(ORG)).toEqual({ open: [], unreadable: [] });
-    const unread = { open: [], unreadable: [SWITCHED_OFF] };
-    await send("0xa", { nonce: 5, chainId: SWITCHED_OFF });
+  it("cannot read a payment when a switched-off network is silent", async () => {
+    evm.mockRejectedValue(new Error("offline"));
+    const unread = {
+      open: [],
+      unreadable: [SWITCHED_OFF],
+      networks: [SWITCHED_OFF],
+    };
+    await send("0xa", { nonce: 5, chainId: SWITCHED_OFF, hoursAgo: 25 });
     expect(await readOpenPayments(ORG)).toEqual(unread);
     await sql`DELETE FROM pending_transactions WHERE chain_id = ${SWITCHED_OFF}`;
     await hold("pending", { chainId: SWITCHED_OFF });
     expect(await readOpenPayments(ORG)).toEqual(unread);
+  });
+
+  it("names the network of an unsettled run", async () => {
+    await pay("pending", {});
+    const { open: found, networks } = await readOpenPayments(ORG);
+    expect(networks).toEqual([found[0].chainId]);
   });
 
   it("passes over payments of another organization", async () => {

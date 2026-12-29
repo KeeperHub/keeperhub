@@ -131,6 +131,26 @@ describe("resolveRoute", () => {
       purpose: PlatformRpcPurpose.BILLING,
     };
 
+    it("reads a switched-off chain only when asked, for KeeperHub itself", () => {
+      const off = {
+        chain: { ...evmChain, isEnabled: false },
+        includeSwitchedOff: true,
+      };
+      expect(ok(resolveRoute(input({ scope, ...off }))).chain.chainId).toBe(
+        CHAIN_ID
+      );
+      for (const refused of [
+        input({ scope, ...off, includeSwitchedOff: undefined }),
+        input({ scope, ...off, purpose: RpcPurpose.WRITE }),
+        input({ scope, ...off, platform: null }),
+        input(off),
+      ]) {
+        expect(errorCode(resolveRoute(refused))).toBe(
+          RpcRouteErrorCode.CHAIN_UNAVAILABLE
+        );
+      }
+    });
+
     it("uses KeeperHub endpoints and is not attributed to an organization", () => {
       const route = ok(resolveRoute(input({ scope })));
       expect(hosts(route)).toEqual([
