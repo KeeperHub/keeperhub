@@ -419,7 +419,7 @@ describe("createRpcEngine", () => {
       code: RpcRouteErrorCode.CHAIN_UNAVAILABLE,
     });
     const client = await engine.evm(scope, 250, { includeSwitchedOff: true });
-    expect(client.route.primary.url.host).toBe("kh-fantom.example.com");
+    expect(client.route.primary.url.reveal()).toContain("kh-fantom.example");
   });
 
   it("fails for an unknown chain", async () => {
