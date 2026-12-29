@@ -79,7 +79,10 @@ describe("opening a switched-off network", () => {
       five: "0x5",
       zero: "0x0",
       read: async () => {
-        const manager = await openEvm({ chainId: FANTOM, switchedOff: true });
+        const { manager } = await openEvm({
+          chainId: FANTOM,
+          switchedOff: true,
+        });
         return Number(
           await manager.executeWithFailover((one) => one.getBalance(OWNER))
         );
@@ -92,7 +95,7 @@ describe("opening a switched-off network", () => {
       five: 5,
       zero: 0,
       read: async () => {
-        const manager = await openSolana({
+        const { manager } = await openSolana({
           chainId: SOLANA,
           switchedOff: true,
         });
@@ -171,13 +174,33 @@ describe("opening a switched-off network", () => {
     });
   });
 
+  it.each([
+    ["answers", "0xfa", false],
+    ["serves another network", "0x1", false],
+    ["does not answer", DOWN, true],
+  ])(
+    "says whether a connection is silent: it %s",
+    async (_, identity, silent) => {
+      network = {
+        primary: { identity: ["0xfa"], balance: [] },
+        fallback: { identity: [identity], balance: [] },
+      };
+      const opened = await openEvm({ chainId: FANTOM, switchedOff: true });
+      expect(opened.silent).toBe(silent);
+    }
+  );
+
   it("uses the shared client for a network that is on", async () => {
     evm.mockResolvedValue({ manager: "evm" });
     solana.mockResolvedValue({ manager: "solana" });
-    expect(await openEvm({ chainId: 1, switchedOff: false })).toBe("evm");
-    expect(await openSolana({ chainId: SOLANA, switchedOff: false })).toBe(
-      "solana"
-    );
+    expect(await openEvm({ chainId: 1, switchedOff: false })).toEqual({
+      manager: "evm",
+      silent: false,
+    });
+    expect(await openSolana({ chainId: SOLANA, switchedOff: false })).toEqual({
+      manager: "solana",
+      silent: false,
+    });
     expect(evm).toHaveBeenCalledWith(OWN, 1);
     expect(solana).toHaveBeenCalledWith(OWN, SOLANA);
     expect(route).not.toHaveBeenCalled();

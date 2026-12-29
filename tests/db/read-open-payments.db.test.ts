@@ -38,6 +38,8 @@ describe("payments on their way", () => {
   let receipts: string[];
   /** Whether the switched-off network can be opened. */
   let opens: boolean;
+  /** Whether one of its connections gives no answer. */
+  let silent: boolean;
   let knownTo: { primary: string[]; fallback: string[] };
 
   async function cleanup(): Promise<void> {
@@ -72,6 +74,7 @@ describe("payments on their way", () => {
     used = { [WALLET.toLowerCase()]: 5, [SECOND]: 1 };
     receipts = [];
     opens = true;
+    silent = false;
     knownTo = { primary: [], fallback: [] };
     await sql`DELETE FROM pending_transactions WHERE wallet_address IN (${WALLET.toLowerCase()}, ${SECOND})`;
     await sql`DELETE FROM tempo_held_payments WHERE id LIKE ${`${PREFIX}%`}`;
@@ -95,10 +98,13 @@ describe("payments on their way", () => {
         throw new Error("cannot be opened");
       }
       return {
-        executeWithFailover: (run: (p: unknown) => Promise<unknown>) =>
-          run(primary),
-        getProvider: () => primary,
-        getFallbackProvider: () => fallback,
+        silent: switchedOff && silent,
+        manager: {
+          executeWithFailover: (run: (p: unknown) => Promise<unknown>) =>
+            run(primary),
+          getProvider: () => primary,
+          getFallbackProvider: () => fallback,
+        },
       };
     });
   });
@@ -252,6 +258,19 @@ describe("payments on their way", () => {
     await sql`DELETE FROM pending_transactions WHERE chain_id = ${SWITCHED_OFF}`;
     await hold("pending", { chainId: SWITCHED_OFF });
     expect(await readOpenPayments(ORG)).toEqual(unread);
+  });
+
+  it("takes no payment for dropped while a connection is silent", async () => {
+    silent = true;
+    const old = { chainId: SWITCHED_OFF, hoursAgo: 25 };
+    await send("0xa", { nonce: 5, ...old });
+    expect((await readOpenPayments(ORG)).unreadable).toEqual([SWITCHED_OFF]);
+    // Known to the others, or its nonce is used: no doubt.
+    knownTo.primary = ["0xa"];
+    await send("0xb", { nonce: 4, ...old });
+    const { open: found, unreadable } = await readOpenPayments(ORG);
+    expect(found).toMatchObject([{ hash: "0xa" }]);
+    expect(unreadable).toEqual([]);
   });
 
   it("passes over what was dropped long ago on a switched-off network", async () => {

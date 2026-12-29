@@ -146,45 +146,50 @@ describe("reading what is left in an organization", () => {
         getFeeData: () => feeData(),
       };
       return Promise.resolve({
-        executeWithFailover: (run: (p: unknown) => Promise<unknown>) =>
-          run(provider),
-        getProvider: () => provider,
+        manager: {
+          executeWithFailover: (run: (p: unknown) => Promise<unknown>) =>
+            run(provider),
+          getProvider: () => provider,
+        },
       });
     });
     solana.mockImplementation(({ chainId }: { chainId: number }) =>
       Promise.resolve({
-        executeWithFailover: (run: (c: unknown) => Promise<unknown>) =>
-          run({
-            getBalance: async (owner: { toBase58(): string }) =>
-              Number(answer(`${chainId}:${owner.toBase58()}`)),
-            getParsedTokenAccountsByOwner: async (
-              owner: { toBase58(): string },
-              { programId }: { programId: { toBase58(): string } }
-            ) => ({
-              value: [
-                {
-                  account: {
-                    data: {
-                      parsed: {
-                        info: {
-                          mint:
-                            mint ?? `mint-${programId.toBase58().slice(0, 7)}`,
-                          tokenAmount: {
-                            amount: String(
-                              answer(
-                                `${chainId}:${owner.toBase58()}:${programId.toBase58().slice(0, 7)}`
-                              )
-                            ),
-                            decimals,
+        manager: {
+          executeWithFailover: (run: (c: unknown) => Promise<unknown>) =>
+            run({
+              getBalance: async (owner: { toBase58(): string }) =>
+                Number(answer(`${chainId}:${owner.toBase58()}`)),
+              getParsedTokenAccountsByOwner: async (
+                owner: { toBase58(): string },
+                { programId }: { programId: { toBase58(): string } }
+              ) => ({
+                value: [
+                  {
+                    account: {
+                      data: {
+                        parsed: {
+                          info: {
+                            mint:
+                              mint ??
+                              `mint-${programId.toBase58().slice(0, 7)}`,
+                            tokenAmount: {
+                              amount: String(
+                                answer(
+                                  `${chainId}:${owner.toBase58()}:${programId.toBase58().slice(0, 7)}`
+                                )
+                              ),
+                              decimals,
+                            },
                           },
                         },
                       },
                     },
                   },
-                },
-              ],
+                ],
+              }),
             }),
-          }),
+        },
       })
     );
   });
@@ -483,9 +488,11 @@ describe("reading what is left in an organization", () => {
     };
     vi.spyOn(provider, "getBalance").mockResolvedValue(BigInt(0));
     evm.mockResolvedValue({
-      executeWithFailover: (run: (p: unknown) => Promise<unknown>) =>
-        run(provider),
-      getProvider: () => provider,
+      manager: {
+        executeWithFailover: (run: (p: unknown) => Promise<unknown>) =>
+          run(provider),
+        getProvider: () => provider,
+      },
     });
     const { unreadable, holdings } = await found();
     expect(unreadable.includes("Main")).toBe(!readable);
@@ -496,8 +503,10 @@ describe("reading what is left in an organization", () => {
 
   it("does not take an answer that is no number for zero", async () => {
     evm.mockResolvedValue({
-      executeWithFailover: (run: (p: unknown) => Promise<unknown>) =>
-        run({ getBalance: async () => BigInt(0), call: async () => "0xzz" }),
+      manager: {
+        executeWithFailover: (run: (p: unknown) => Promise<unknown>) =>
+          run({ getBalance: async () => BigInt(0), call: async () => "0xzz" }),
+      },
     });
     expect((await found()).unreadable).toContain("Main");
   });
