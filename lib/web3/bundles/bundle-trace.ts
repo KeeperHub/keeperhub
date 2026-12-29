@@ -29,7 +29,7 @@ const BUNDLE_STATUSES = new Set([
 ]);
 
 // Titan has the trace about 5 minutes after the send.
-export const TRACE_READY_MS = 5 * 60 * 1000;
+const TRACE_READY_MS = 5 * 60 * 1000;
 export const MAX_TRACE_READS = 6;
 const TRACE_RETENTION_MS = 14 * 24 * 60 * 60 * 1000;
 const TRACES_PER_SWEEP = 50;
@@ -223,8 +223,8 @@ export async function sweepBundleTraces(
     const attempts = trace.attempts + 1;
     const settled = stats.kind === "status" || attempts >= MAX_TRACE_READS;
     const status = stats.kind === "status" ? stats.status : null;
-    const error = stats.error ?? (status ? null : NO_STATUS);
-    await db
+    const error = stats.error ?? (settled && !status ? NO_STATUS : null);
+    const updated = await db
       .update(builderBundleTraces)
       .set({
         attempts,
@@ -234,10 +234,13 @@ export async function sweepBundleTraces(
       .where(
         and(
           eq(builderBundleTraces.builder, trace.builder),
-          eq(builderBundleTraces.bundleHash, trace.bundleHash)
+          eq(builderBundleTraces.bundleHash, trace.bundleHash),
+          // An overlapping run that read it first wins; this read is dropped.
+          eq(builderBundleTraces.attempts, trace.attempts)
         )
-      );
-    if (settled) {
+      )
+      .returning({ attempts: builderBundleTraces.attempts });
+    if (settled && updated.length > 0) {
       sweep.settled += 1;
       logInfo("[BundleTrace] Builder bundle status", {
         builder: trace.builder,

@@ -11,6 +11,7 @@ const { mockSafeFetch, mockSendBundle, mockLoadChainBuilders, fakeDb } =
       inserted: [] as Record<string, unknown>[],
       updates: [] as Record<string, unknown>[],
       deletes: 0,
+      lostRace: false,
     };
     const fakeDb = {
       state,
@@ -37,10 +38,12 @@ const { mockSafeFetch, mockSendBundle, mockLoadChainBuilders, fakeDb } =
       }),
       update: () => ({
         set: (values: Record<string, unknown>) => ({
-          where: () => {
-            state.updates.push(values);
-            return Promise.resolve();
-          },
+          where: () => ({
+            returning: () => {
+              state.updates.push(values);
+              return Promise.resolve(state.lostRace ? [] : [{ attempts: 1 }]);
+            },
+          }),
         }),
       }),
     };
@@ -87,6 +90,7 @@ beforeEach(() => {
   fakeDb.state.inserted = [];
   fakeDb.state.updates = [];
   fakeDb.state.deletes = 0;
+  fakeDb.state.lostRace = false;
 });
 
 describe("which builders get a tracked bundle", () => {
@@ -245,10 +249,7 @@ describe("sweepBundleTraces", () => {
     fakeDb.state.due = [trace(MAX_TRACE_READS - 1)];
     const last = await sweepBundleTraces(now, Date.now() + 60_000, read);
 
-    expect(fakeDb.state.updates[0]).toEqual({
-      attempts: 1,
-      error: "no status after the last read",
-    });
+    expect(fakeDb.state.updates[0]).toEqual({ attempts: 1, error: null });
     expect(fakeDb.state.updates[1]).toEqual({
       attempts: MAX_TRACE_READS,
       error: "no status after the last read",
@@ -256,6 +257,18 @@ describe("sweepBundleTraces", () => {
       status: null,
     });
     expect(last.settled).toBe(1);
+  });
+
+  it("does not count a bundle an overlapping run already read", async () => {
+    fakeDb.state.due = [trace(0)];
+    fakeDb.state.lostRace = true;
+    const read = vi
+      .fn()
+      .mockResolvedValue({ kind: "status", status: "Submitted" });
+
+    const sweep = await sweepBundleTraces(now, Date.now() + 60_000, read);
+
+    expect(sweep).toEqual({ read: 1, settled: 0 });
   });
 
   it("reads nothing past its deadline", async () => {
