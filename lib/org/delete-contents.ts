@@ -175,6 +175,7 @@ export async function readContents(
         ...payments.unreadable.map(nameOf),
       ]),
     ],
+    switchedOffNetworks: holdings.switchedOff,
     tooManyTokens: holdings.tooManyTokens,
     feesNeeded: holdings.networks.flatMap((network) =>
       missingFee(network, money)

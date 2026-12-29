@@ -82,8 +82,10 @@ export type NetworkHoldings = {
 
 type Holdings = {
   networks: NetworkHoldings[];
-  /** Networks where a balance could not be read, or that are switched off. */
+  /** Networks where a balance could not be read. */
   unreadable: { chainId: number; name: string }[];
+  /** Names of networks that are switched off, so nothing can be asked there. */
+  switchedOff: string[];
   /** Networks with more added tokens than are read. */
   tooManyTokens: string[];
 };
@@ -457,10 +459,10 @@ export async function readHoldings(
   const results = await Promise.allSettled(readable.map(({ read }) => read()));
   const found: Holdings = {
     networks: [],
-    // Switched off, so nothing can be asked, but money may still be there.
-    unreadable: reads
+    unreadable: [],
+    switchedOff: reads
       .filter(({ chain }) => !chain.isEnabled)
-      .map(({ chain }) => ({ chainId: chain.chainId, name: chain.name })),
+      .map(({ chain }) => chain.name),
     tooManyTokens: reads.flatMap(({ chain }) =>
       overLimit.has(chain.chainId) ? [chain.name] : []
     ),

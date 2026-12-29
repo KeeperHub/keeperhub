@@ -29,6 +29,10 @@ type OpenPayments = {
   unreadable: number[];
 };
 
+const isOld = ({ submittedAt }: PendingTransaction): boolean =>
+  submittedAt !== null &&
+  Date.now() - submittedAt.getTime() >= DROPPED_AFTER_MS;
+
 /** Every hash signed at the row's nonce: each of them could still land. */
 function hashesOf(row: PendingTransaction): string[] {
   return [
@@ -117,12 +121,9 @@ async function stillOpen(
   const unused = rows.filter(
     (row) => row.nonce >= (used.get(row.walletAddress) ?? 0)
   );
-  const now = Date.now();
   const verdicts = await Promise.all(
     unused.map(
-      async (row) =>
-        now - (row.submittedAt?.getTime() ?? now) < DROPPED_AFTER_MS ||
-        (await isKnown(manager, hashesOf(row)))
+      async (row) => !isOld(row) || (await isKnown(manager, hashesOf(row)))
     )
   );
   return unused
@@ -137,7 +138,7 @@ async function stillOpen(
 
 async function openTransactions(
   organizationId: string,
-  counts: (row: { chainId: number }) => boolean
+  counts: (row: PendingTransaction) => boolean
 ): Promise<OpenPayments> {
   const wallets = await db
     .select({ address: organizationWallets.walletAddress })
@@ -242,11 +243,11 @@ export async function readOpenPayments(
   const networks = await db
     .select({
       chainId: chains.chainId,
+      isEnabled: chains.isEnabled,
       isTestnet: chains.isTestnet,
     })
     .from(chains);
-  // The same networks as for balances. One we have no row for still counts,
-  // and one that is switched off cannot be asked, so it is unreadable.
+  // The same networks as for balances. One we have no row for still counts.
   const skipped = new Set(
     networks
       .filter((chain) => chain.isTestnet && !options.testNetworks)
@@ -254,8 +255,15 @@ export async function readOpenPayments(
   );
   const counts = (row: { chainId: number }): boolean =>
     !skipped.has(row.chainId);
+  // A network that is switched off cannot say what became of a transaction,
+  // so there only the time can tell that it was dropped.
+  const off = new Set(
+    networks.filter((chain) => !chain.isEnabled).map(({ chainId }) => chainId)
+  );
+  const mayBeOpen = (row: PendingTransaction): boolean =>
+    counts(row) && !(off.has(row.chainId) && isOld(row));
   const [transactions, held, runs] = await Promise.all([
-    openTransactions(organizationId, counts),
+    openTransactions(organizationId, mayBeOpen),
     heldPayments(organizationId, counts),
     unsettledRuns(organizationId),
   ]);

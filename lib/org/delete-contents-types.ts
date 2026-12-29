@@ -21,6 +21,8 @@ export type DeleteContents = {
   money: MoneyItem[];
   /** Networks where something could not be read. */
   unreadableNetworks: string[];
+  /** Networks that are switched off. Shown only: waiting would not help. */
+  switchedOffNetworks: string[];
   /** Networks where the organization added more tokens than are read. */
   tooManyTokens: string[];
   /**
