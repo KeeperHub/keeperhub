@@ -3,6 +3,7 @@
 import { ArrowRightLeft, LogOut, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
+import { DeleteOrganizationDialog } from "@/components/organization/delete-organization-dialog";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -33,17 +34,12 @@ export function LeaveOrgCard({
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   // The organization drops out of the list the moment it is gone, taking its
-  // name with it, so the dialogs fall back rather than reading "Delete ?".
+  // name with it, so the dialogs fall back rather than reading "Leave ?".
   const label = organizationName || "this organization";
 
   const doLeave = async (): Promise<void> => {
     await state.leave();
     setConfirmLeave(false);
-  };
-
-  const doDelete = async (): Promise<void> => {
-    await state.remove();
-    setConfirmDelete(false);
   };
 
   return (
@@ -87,13 +83,13 @@ export function LeaveOrgCard({
                 Delete this organization
               </span>
               <span className="text-muted-foreground text-xs">
-                Its workflows, members and wallet go with it. This cannot be
-                undone.
+                Only an organization that was never used can be deleted for now.
+                This cannot be undone.
               </span>
             </div>
             <Button
               className="shrink-0"
-              disabled={state.working}
+              disabled={!organizationId || state.working}
               onClick={() => setConfirmDelete(true)}
               variant="destructive"
             >
@@ -103,6 +99,19 @@ export function LeaveOrgCard({
           </div>
         )}
       </div>
+
+      {isOwner && (
+        <DeleteOrganizationDialog
+          onDeleted={state.deleted}
+          onOpenChange={setConfirmDelete}
+          open={confirmDelete}
+          organization={
+            organizationId
+              ? { id: organizationId, name: organizationName }
+              : null
+          }
+        />
+      )}
 
       <AlertDialog onOpenChange={setConfirmLeave} open={confirmLeave}>
         <AlertDialogContent>
@@ -116,28 +125,6 @@ export function LeaveOrgCard({
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction disabled={state.working} onClick={doLeave}>
               Leave
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      <AlertDialog onOpenChange={setConfirmDelete} open={confirmDelete}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete {label}?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Every workflow, member and wallet in this organization is removed
-              permanently. This cannot be undone.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-              disabled={state.working}
-              onClick={doDelete}
-            >
-              Delete
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

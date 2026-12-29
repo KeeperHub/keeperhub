@@ -37,11 +37,25 @@ export const STEP_UP_ACTIONS = {
   sessionRevoke: "session_revoke",
   orgOwnershipTransfer: "org_ownership_transfer",
   orgOwnershipAccept: "org_ownership_accept",
+  orgDelete: "org_delete",
   // Internal — step-up gated but not user-facing.
   stepUpEmailEnroll: "step_up_email_enroll",
   stepUpEmailRemove: "step_up_email_remove",
   totpDisable: "totp_disable",
 } as const;
+
+/**
+ * Actions confirmed for one organization only: a code or signature for one
+ * does not work for another. The text is shown before the organization's name.
+ */
+export const ORGANIZATION_BOUND_ACTIONS: ReadonlyMap<string, string> = new Map([
+  [
+    STEP_UP_ACTIONS.orgOwnershipTransfer,
+    "Transfer ownership of the organization",
+  ],
+  [STEP_UP_ACTIONS.orgOwnershipAccept, "Become the Owner of the organization"],
+  [STEP_UP_ACTIONS.orgDelete, "Delete the organization"],
+]);
 
 export type EnrolledFactors = {
   /** Wallet address linked (SIWE). */

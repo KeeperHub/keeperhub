@@ -23,6 +23,7 @@ import { toast } from "sonner";
 import { isAddress } from "viem";
 import { acceptInvitationHere } from "@/components/organization/accept-invitation-here";
 import { createOrganization } from "@/components/organization/create-organization";
+import { DeleteOrganizationDialog } from "@/components/organization/delete-organization-dialog";
 import { ExecutionDigestSection } from "@/components/organization/execution-digest-section";
 import { MemberSessionsDialog } from "@/components/organization/member-sessions-dialog";
 import { MfaEnforcementSection } from "@/components/organization/mfa-enforcement-section";
@@ -1239,39 +1240,22 @@ export function ManageOrgsModal({
     reloadRoles,
   ]);
 
-  const handleDeleteOrg = async () => {
+  // After the delete window deleted it.
+  const handleDeletedOrg = async () => {
     if (!managedOrg) {
       return;
     }
-
-    try {
-      const { error } = await authClient.organization.delete({
-        organizationId: managedOrg.id,
-      });
-
-      if (error) {
-        toast.error(error.message || "Failed to delete organization");
-        return;
-      }
-
-      setShowDeleteDialog(false);
-      setManagedOrgId(null);
-
-      // If we deleted the active org, switch to another org if available
-      await switchAwayFrom({
-        removed: managedOrg,
-        wasActive: isManagedOrgActive,
-        organizations,
-        done: "Deleted",
-        switchOrganization,
-        goHome,
-      });
-
-      refetchOrganizations();
-      router.refresh();
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "An error occurred");
-    }
+    setManagedOrgId(null);
+    await switchAwayFrom({
+      removed: managedOrg,
+      wasActive: isManagedOrgActive,
+      organizations,
+      done: "Deleted",
+      switchOrganization,
+      goHome,
+    });
+    refetchOrganizations();
+    router.refresh();
   };
 
   const handleUpdateOrgName = async () => {
@@ -1798,6 +1782,14 @@ export function ManageOrgsModal({
         </DialogContent>
       </Dialog>
 
+      <DeleteOrganizationDialog
+        onDeleted={handleDeletedOrg}
+        onNavigate={() => handleDialogOpenChange(false)}
+        onOpenChange={setShowDeleteDialog}
+        open={showDeleteDialog}
+        organization={managedOrg ?? null}
+      />
+
       {/* Leave Organization Dialog */}
       <AlertDialog onOpenChange={setShowLeaveDialog} open={showLeaveDialog}>
         <AlertDialogContent>
@@ -1815,29 +1807,6 @@ export function ManageOrgsModal({
               onClick={handleLeaveOrg}
             >
               Leave Organization
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      {/* Delete Organization Dialog */}
-      <AlertDialog onOpenChange={setShowDeleteDialog} open={showDeleteDialog}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete Organization</AlertDialogTitle>
-            <AlertDialogDescription>
-              Are you sure you want to delete {managedOrg?.name}? This action
-              cannot be undone. All workflows, credentials, and data will be
-              permanently deleted.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-              onClick={handleDeleteOrg}
-            >
-              Delete Organization
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

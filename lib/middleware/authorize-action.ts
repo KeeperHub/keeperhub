@@ -1,9 +1,15 @@
 import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { type AccountKind, classifyAccountKind } from "@/lib/auth/account-kind";
+import { isWalletEmail } from "@/lib/auth/wallet-constants";
 import { db } from "@/lib/db";
-import { users } from "@/lib/db/schema";
+import { organization, users } from "@/lib/db/schema";
 import { checkWalletOrgMfaCompliance } from "@/lib/mfa/org-mfa-enforcement";
+import { ORGANIZATION_BOUND_ACTIONS } from "@/lib/mfa/step-up-policy";
+import {
+  organizationSubject,
+  type StepUpSubject,
+} from "@/lib/mfa/step-up-subject";
 import { requireStepUp, stepUpErrorResponse } from "@/lib/mfa/wallet-step-up";
 import { getOrgRole } from "@/lib/security/org-role";
 
@@ -69,6 +75,26 @@ async function hasTwoFactor(userId: string): Promise<boolean> {
   return row?.twoFactorEnabled === true;
 }
 
+/** Undefined for an action not bound to an organization; null if it is gone. */
+async function subjectOf(
+  action: string,
+  organizationId: string | null | undefined
+): Promise<StepUpSubject | null | undefined> {
+  const purpose = ORGANIZATION_BOUND_ACTIONS.get(action);
+  if (!purpose) {
+    return;
+  }
+  if (!organizationId) {
+    return null;
+  }
+  const [row] = await db
+    .select({ id: organization.id, name: organization.name })
+    .from(organization)
+    .where(eq(organization.id, organizationId))
+    .limit(1);
+  return row ? organizationSubject(purpose, row) : null;
+}
+
 function roleFloorDenial(roleFloor: RoleFloor): {
   ok: false;
   response: NextResponse;
@@ -94,15 +120,57 @@ function roleFloorDenial(roleFloor: RoleFloor): {
   );
 }
 
-export async function authorizeAction(
-  args: AuthorizeArgs
-): Promise<AuthorizeResult> {
-  const { session, action, roleFloor, body, headers } = args;
+/**
+ * Stages 3 and 4: refuses a session still waiting for its second factor, or a
+ * person who has not set up what the action will ask for. Sends no code.
+ */
+export async function factorDenial(
+  session: AuthorizeSession,
+  organizationId?: string | null
+): Promise<NextResponse | null> {
   const { user } = session;
   const sess = session.session as {
     requiresMfa?: boolean | null;
     activeOrganizationId?: string | null;
   };
+  // Stage 4: wallet org-MFA enforcement compliance. Wallet accounts skip
+  // stage 3: their signature is the factor, enforced in stage 5.
+  if (isWalletEmail(user.email)) {
+    const compliance = await checkWalletOrgMfaCompliance({
+      userId: user.id,
+      activeOrganizationId: organizationId ?? sess.activeOrganizationId,
+    });
+    return compliance.compliant
+      ? null
+      : deny(
+          403,
+          "org_mfa_enrollment_required",
+          "Your organization requires two-factor authentication. Add a second factor to continue."
+        ).response;
+  }
+  // Stage 3: non-wallet session step-up, then enrollment.
+  if (sess.requiresMfa === true) {
+    return deny(
+      403,
+      "mfa_pending",
+      "Complete step-up verification before this action"
+    ).response;
+  }
+  if (!(await hasTwoFactor(user.id))) {
+    return deny(
+      403,
+      "mfa_not_enrolled",
+      "Enable two-factor authentication on your account before this action"
+    ).response;
+  }
+  return null;
+}
+
+export async function authorizeAction(
+  args: AuthorizeArgs
+): Promise<AuthorizeResult> {
+  const { session, action, roleFloor, body, headers } = args;
+  const { user } = session;
 
   // Stage 0: account kind.
   const accountKind = classifyAccountKind({
@@ -132,41 +200,18 @@ export async function authorizeAction(
     }
   }
 
-  // Stage 3: non-wallet enrollment + session step-up. Wallet accounts are
-  // exempt -- their signature is the factor, enforced in stage 5.
-  if (accountKind !== "wallet") {
-    if (sess.requiresMfa === true) {
-      return deny(
-        403,
-        "mfa_pending",
-        "Complete step-up verification before this action"
-      );
-    }
-    if (!(await hasTwoFactor(user.id))) {
-      return deny(
-        403,
-        "mfa_not_enrolled",
-        "Enable two-factor authentication on your account before this action"
-      );
-    }
+  // Stages 3 and 4: the factors this person must have set up.
+  const missing = await factorDenial(session, args.organizationId);
+  if (missing) {
+    return { ok: false, response: missing };
   }
 
-  // Stage 4: wallet org-MFA enforcement compliance.
-  if (accountKind === "wallet") {
-    const compliance = await checkWalletOrgMfaCompliance({
-      userId: user.id,
-      activeOrganizationId: args.organizationId ?? sess.activeOrganizationId,
-    });
-    if (!compliance.compliant) {
-      return deny(
-        403,
-        "org_mfa_enrollment_required",
-        "Your organization requires two-factor authentication. Add a second factor to continue."
-      );
-    }
+  // Stage 5: the action step-up challenge, surfaced unchanged. Never asked
+  // without its organization when the action is bound to one.
+  const subject = await subjectOf(action, args.organizationId);
+  if (subject === null) {
+    return deny(400, "no_active_organization", "No active organization");
   }
-
-  // Stage 5: the action step-up challenge, surfaced unchanged.
   const stepUp = await requireStepUp({
     userId: user.id,
     email: user.email ?? "",
@@ -175,6 +220,7 @@ export async function authorizeAction(
     emailOtp: body.emailOtp,
     signature: body.signature,
     headers,
+    subject,
   });
   if (!stepUp.ok) {
     return { ok: false, response: stepUpErrorResponse(stepUp) };

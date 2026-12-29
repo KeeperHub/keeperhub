@@ -56,6 +56,7 @@ vi.mock("@/lib/logging", () => ({
   logSystemError: vi.fn(),
 }));
 
+import { logSystemError } from "@/lib/logging";
 import { provisionOrganizationWallet } from "@/lib/turnkey/provision-org-wallet";
 
 const INPUT = {
@@ -152,6 +153,13 @@ describe("provisionOrganizationWallet", () => {
 
     await expect(provisionOrganizationWallet(INPUT)).rejects.toThrow(
       "connection reset"
+    );
+    // The wallet exists at Turnkey: its ID must be findable.
+    expect(logSystemError).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.stringContaining("Could not save"),
+      expect.any(Error),
+      expect.objectContaining({ orphanedSubOrgId: TURNKEY_RESULT.subOrgId })
     );
   });
 });

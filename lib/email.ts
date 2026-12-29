@@ -303,6 +303,8 @@ type VerificationOTPData = {
     | "forget-password"
     | "change-email"
     | "confirm-action";
+  /** What a "confirm-action" code confirms, shown in the email. */
+  confirms?: string;
 };
 
 /**
@@ -311,7 +313,7 @@ type VerificationOTPData = {
 export async function sendVerificationOTP(
   data: VerificationOTPData
 ): Promise<boolean> {
-  const { email, otp, type } = data;
+  const { email, otp, type, confirms } = data;
 
   const logoUrl = EMAIL_LOGO_URL;
 
@@ -343,16 +345,21 @@ export async function sendVerificationOTP(
   const actionText = actionTextMap[type];
   const actionPrompt = actionPromptMap[type];
 
+  // A code that names its action was asked for by somebody signed in.
+  const unasked = confirms
+    ? "If this was not you, do not share the code: somebody may be signed in to your account. Sign out your other sessions under Account security and write to human@keeperhub.com."
+    : "If you didn't request this code, you can safely ignore this email.";
+
   const text = `
 Hi there,
 
 Your verification code is: ${otp}
 
 Enter this code to ${actionText}.
-
+${confirms ? `\nIt confirms: ${confirms}\n` : ""}
 This code will expire in 5 minutes.
 
-If you didn't request this code, you can safely ignore this email.
+${unasked}
 
 ---
 KeeperHub - Blockchain Workflow Automation
@@ -374,6 +381,7 @@ KeeperHub - Blockchain Workflow Automation
     <h2 style="color: #1a1a2e; margin-top: 0;">Your Verification Code</h2>
 
     <p>${actionPrompt}</p>
+    ${confirms ? `<p><strong>${escapeHtml(confirms)}</strong></p>` : ""}
 
     <div style="text-align: center; margin: 30px 0;">
       <div style="display: inline-block; background: #f5f5f5; padding: 20px 40px; border-radius: 8px; font-size: 32px; font-weight: bold; letter-spacing: 8px; font-family: monospace; color: #1a1a2e;">${otp}</div>
@@ -382,7 +390,7 @@ KeeperHub - Blockchain Workflow Automation
     <hr style="border: none; border-top: 1px solid #e5e5e5; margin: 30px 0;">
 
     <p style="color: #999; font-size: 12px; margin-bottom: 0;">
-      This code will expire in 5 minutes. If you didn't request this code, you can safely ignore this email.
+      This code will expire in 5 minutes. ${unasked}
     </p>
   </div>
 
@@ -685,7 +693,7 @@ function movedEmailsText(moved: MovedEmails, who: string): string {
 }
 const SETTINGS_LABEL = "Open organization settings";
 const OWNER_POWERS =
-  "withdraw funds from the organization wallet, export its private key, release held payments, manage billing and plans, require two-factor for all members, export the audit trail, delete the organization, and make another Admin the Owner";
+  "withdraw funds from the organization wallet, export its private key, release held payments, manage billing and plans, require two-factor for all members, export the audit trail, and make another Admin the Owner";
 
 /** Ask an admin to accept ownership; nothing changes until they do. */
 export function sendOwnershipRequestEmail(data: {
@@ -771,7 +779,7 @@ export function sendOwnershipHandedOverEmail(
     subject: `You are now an Admin of ${org} on KeeperHub`,
     title: `You are now an Admin of ${org}`,
     paragraphs: [
-      `${to} accepted your request and is now the Owner of ${org}. You are now an Admin: you can still manage workflows and members, and API keys you created now act as an Admin. Withdrawing funds, exporting the wallet key, held payments, billing and plans, requiring two-factor for all members, exporting the audit trail, and deleting the organization are now up to ${to}. Only ${to} can make you the Owner again.`,
+      `${to} accepted your request and is now the Owner of ${org}. You are now an Admin: you can still manage workflows and members, and API keys you created now act as an Admin. Withdrawing funds, exporting the wallet key, held payments, billing and plans, requiring two-factor for all members, and exporting the audit trail are now up to ${to}. Only ${to} can make you the Owner again.`,
       `Failure alerts now go to ${to} unless people are picked under Settings > Organization > Alerts > Who gets alerts. ${movedEmailsText(data.moved, to)}`,
     ],
     footer: data.walletAccount

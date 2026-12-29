@@ -5,7 +5,6 @@ import { useCallback, useState } from "react";
 import { toast } from "sonner";
 import { switchAwayFrom } from "@/components/organization/switch-away";
 import { ApiError, api } from "@/lib/api-client";
-import { authClient } from "@/lib/auth-client";
 import {
   currentActiveOrgId,
   useOrganization,
@@ -15,12 +14,13 @@ import {
 export type LeaveOrgState = {
   working: boolean;
   leave: () => Promise<void>;
-  remove: () => Promise<void>;
+  /** After the delete window deleted it. */
+  deleted: () => Promise<void>;
 };
 
 /**
- * Leaving and deleting an organization. The owner cannot leave (the server
- * refuses): they transfer ownership first, or delete the organization.
+ * Leaving an organization, and what follows once it is left or deleted. The
+ * owner cannot leave (the server refuses): they transfer ownership or delete.
  */
 export function useLeaveOrg(
   organizationId: string | null,
@@ -88,33 +88,11 @@ export function useLeaveOrg(
     }
   }, [organizationId, afterGone]);
 
-  const remove = useCallback(async (): Promise<void> => {
-    if (!organizationId) {
-      return;
-    }
-    setWorking(true);
-    // As it is before deleting, which clears the active org and has the
-    // auth client load it again, maybe before this reads it.
-    const wasActive = currentActiveOrgId() === organizationId;
-    try {
-      const { error } = await authClient.organization.delete({
-        organizationId,
-      });
-      if (error) {
-        toast.error(error.message || "Could not delete the organization");
-        return;
-      }
-      await afterGone("Deleted", wasActive);
-    } catch (error) {
-      toast.error(
-        error instanceof Error
-          ? error.message
-          : "Could not delete the organization"
-      );
-    } finally {
-      setWorking(false);
-    }
-  }, [organizationId, afterGone]);
+  // Our own route deleted it, so the auth client still holds it as active.
+  const deleted = useCallback(
+    () => afterGone("Deleted", currentActiveOrgId() === organizationId),
+    [organizationId, afterGone]
+  );
 
-  return { leave, remove, working };
+  return { leave, deleted, working };
 }

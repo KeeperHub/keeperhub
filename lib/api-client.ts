@@ -787,6 +787,44 @@ export function postTransferOwnership(
   });
 }
 
+const deletionPath = (organizationId: string): string =>
+  `/api/organizations/${encodeURIComponent(organizationId)}/deletion`;
+
+/** What refuses deleting the organization now; sends no code. */
+export function getOrganizationDeletion(
+  organizationId: string
+): Promise<Response> {
+  return fetch(deletionPath(organizationId), { cache: "no-store" });
+}
+
+/** Whether the user is still in the organization; undefined when unknown. */
+export async function isStillMember(
+  organizationId: string
+): Promise<boolean | undefined> {
+  try {
+    const response = await fetch("/api/organizations", { cache: "no-store" });
+    if (!response.ok) {
+      return;
+    }
+    const rows = (await response.json()) as { id: string }[];
+    return rows.some((row) => row.id === organizationId);
+  } catch {
+    return;
+  }
+}
+
+/** Deletes the organization; the raw Response for the step-up branching. */
+export function postOrganizationDeletion(
+  organizationId: string,
+  factors: StepUpExtra
+): Promise<Response> {
+  return fetch(deletionPath(organizationId), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(factors),
+  });
+}
+
 export type PendingOwnershipTransfer = {
   memberId: string;
   name: string;

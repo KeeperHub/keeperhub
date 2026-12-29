@@ -1,0 +1,8 @@
+import { createSlidingWindowLimiter } from "@/lib/rate-limit/sliding-window";
+import { MINUTE_MS } from "@/lib/utils/duration";
+
+/** Checks and deletes per person: both may ask the payment provider. */
+export const deleteLimiter = createSlidingWindowLimiter({
+  limit: 30,
+  windowMs: 15 * MINUTE_MS,
+});

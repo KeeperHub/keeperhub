@@ -9,7 +9,6 @@ const mocks = vi.hoisted(() => ({
   refresh: vi.fn(),
   refetch: vi.fn(),
   switchOrganization: vi.fn(),
-  deleteOrg: vi.fn(),
   success: vi.fn(),
   error: vi.fn(),
   refetchOrganizations: vi.fn(),
@@ -43,7 +42,6 @@ vi.mock("@/lib/api-client", () => ({
 }));
 vi.mock("@/lib/auth-client", () => ({
   authClient: {
-    organization: { delete: mocks.deleteOrg },
     $store: {
       atoms: {
         activeOrganization: { get: () => ({ data: mocks.active }) },
@@ -137,14 +135,14 @@ describe("useLeaveOrg", () => {
     mocks.leave.mockRejectedValue(
       new ApiError(
         409,
-        "You are the Owner, so you cannot leave. If there is no Admin yet, make someone an Admin or invite one. Transfer ownership to an Admin (they accept by email), then leave. Or delete the organization (withdraw its funds first)."
+        "You are the Owner, so you cannot leave. If there is no Admin yet, make someone an Admin or invite one. Transfer ownership to an Admin (they accept by email), then leave."
       )
     );
     await act(async () => {
       await state?.leave();
     });
     expect(mocks.error).toHaveBeenCalledWith(
-      "You are the Owner, so you cannot leave. If there is no Admin yet, make someone an Admin or invite one. Transfer ownership to an Admin (they accept by email), then leave. Or delete the organization (withdraw its funds first)."
+      "You are the Owner, so you cannot leave. If there is no Admin yet, make someone an Admin or invite one. Transfer ownership to an Admin (they accept by email), then leave."
     );
     expect(mocks.replace).not.toHaveBeenCalled();
     expect(state?.working).toBe(false);
@@ -176,28 +174,28 @@ describe("useLeaveOrg", () => {
     expect(mocks.success).toHaveBeenCalledWith("Left Acme");
   });
 
-  it("switches away after a delete that has already cleared the active org", async () => {
-    // The auth client reloads the active org on the delete, maybe before the
-    // hook gets to read it: it reads it before deleting.
-    mocks.deleteOrg.mockImplementation(async () => {
+  it("switches away after a leave that has already cleared the active org", async () => {
+    // The auth client reloads the active org on the leave, maybe before the
+    // hook gets to read it: it reads it before leaving.
+    mocks.leave.mockImplementation(async () => {
       mocks.active = null;
-      return { error: null };
     });
     mocks.switchOrganization.mockResolvedValue(true);
     await act(async () => {
-      await state?.remove();
+      await state?.leave();
     });
     expect(mocks.switchOrganization).toHaveBeenCalledWith("org-2", "/settings");
-    expect(mocks.success).toHaveBeenCalledWith("Deleted Acme. Now in Beta.");
+    expect(mocks.success).toHaveBeenCalledWith("Left Acme. Now in Beta.");
   });
 
-  it("deletes, then says which organization is open", async () => {
-    mocks.deleteOrg.mockResolvedValue({ error: null });
+  it("goes to another organization after a delete, calling nothing itself", async () => {
     mocks.switchOrganization.mockResolvedValue(true);
     await act(async () => {
-      await state?.remove();
+      await state?.deleted();
     });
-    expect(mocks.deleteOrg).toHaveBeenCalledWith({ organizationId: "org-1" });
+    expect(mocks.leave).not.toHaveBeenCalled();
+    expect(mocks.replace).toHaveBeenCalledWith("/settings");
+    expect(mocks.switchOrganization).toHaveBeenCalledWith("org-2", "/settings");
     expect(mocks.success).toHaveBeenCalledWith("Deleted Acme. Now in Beta.");
   });
 });

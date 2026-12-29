@@ -33,6 +33,16 @@ function constantTimeEquals(a: string, b: string): boolean {
   return timingSafeEqual(Buffer.from(a), Buffer.from(b));
 }
 
+// The address before a change goes into the audit log, so it is not lost.
+async function storedStepUpEmail(userId: string): Promise<string | null> {
+  const [row] = await db
+    .select({ stepUpEmail: users.stepUpEmail })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+  return row?.stepUpEmail ?? null;
+}
+
 /**
  * Adds a verified step-up email for a wallet account. Adding a factor is a
  * "free" strengthening action, so it needs no step-up -- but the email itself
@@ -185,6 +195,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     }
 
     await db.delete(verifications).where(eq(verifications.id, row.id));
+    const before = await storedStepUpEmail(session.user.id);
     await db
       .update(users)
       .set({ stepUpEmail: email, updatedAt: new Date() })
@@ -198,6 +209,8 @@ export async function POST(request: Request): Promise<NextResponse> {
       action: AUDIT_ACTIONS.stepUpEmailAdded,
       resourceType: AUDIT_RESOURCE_TYPES.user,
       resourceId: session.user.id,
+      before: { stepUpEmail: before },
+      after: { stepUpEmail: email },
       metadata: buildAuditMetadata(request),
     });
     return NextResponse.json({ ok: true, email });
@@ -250,6 +263,7 @@ export async function DELETE(request: Request): Promise<NextResponse> {
       return stepUpErrorResponse(stepUp);
     }
 
+    const before = await storedStepUpEmail(session.user.id);
     await db
       .update(users)
       .set({ stepUpEmail: null, updatedAt: new Date() })
@@ -263,6 +277,8 @@ export async function DELETE(request: Request): Promise<NextResponse> {
       action: AUDIT_ACTIONS.stepUpEmailRemoved,
       resourceType: AUDIT_RESOURCE_TYPES.user,
       resourceId: session.user.id,
+      before: { stepUpEmail: before },
+      after: { stepUpEmail: null },
       metadata: buildAuditMetadata(request),
     });
     return NextResponse.json({ ok: true });
