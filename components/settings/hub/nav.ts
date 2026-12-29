@@ -177,13 +177,8 @@ export const SETTINGS_NAV: readonly SettingsNavGroup[] = [
             ],
           },
           {
-            title: "Leave or delete",
-            tags: [
-              "leave organization",
-              "delete organization",
-              "remove organization",
-              "quit organization",
-            ],
+            title: "Leave",
+            tags: ["leave organization", "quit organization"],
           },
         ],
         tags: ["team", "org", "workspace", "company"],

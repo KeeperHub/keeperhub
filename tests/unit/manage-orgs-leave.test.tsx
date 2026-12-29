@@ -222,7 +222,8 @@ describe("ManageOrgsModal leave", () => {
       "/settings/org-1/users?highlight=members"
     );
     expect(buttonNamed("Leave Organization")).toBeUndefined();
-    expect(buttonNamed("Delete Organization")).toBeDefined();
+    // Deleting is switched off.
+    expect(buttonNamed("Delete Organization")).toBeUndefined();
     expect(document.body.textContent).not.toContain("Assign new owner");
 
     // Going there closes the dialog.
