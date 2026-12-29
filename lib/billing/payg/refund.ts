@@ -75,11 +75,15 @@ function logOwed(rows: RefundedCharge[]): void {
   }
 }
 
+/** A transaction that is still open, and what to do once it is committed. */
+export type OpenUnit = { tx: Tx; afterCommit: (() => Promise<void>)[] };
+
 /**
  * Write a run's end. When the write frees the run (KeeperHub's pause, or a busy run the skip_if_running switch
  * let through), its PAYG charge turns refund_due in the same transaction, inside a savepoint: a crash never
  * leaves a free run with a settled charge, and a failed flip is rolled back alone and logged, so the run still
- * ends (the reconciler's sweep usually repairs it). With `tx` it is part of the caller's transaction.
+ * ends (the reconciler's sweep usually repairs it). With `within` it is part of the
+ * caller's transaction, and what it has to log waits for that commit.
  */
 export async function writeRunEnd<T>(params: {
   executionId: string;
@@ -87,9 +91,9 @@ export async function writeRunEnd<T>(params: {
   write: (q: typeof db | Tx) => Promise<T>;
   // Whether the write changed the run (its compare-and-set matched).
   wrote: (result: T) => boolean;
-  tx?: Tx;
+  within?: OpenUnit;
 }): Promise<T> {
-  const executor = params.tx ?? db;
+  const executor = params.within?.tx ?? db;
   if (!params.free) {
     return await params.write(executor);
   }
@@ -112,10 +116,17 @@ export async function writeRunEnd<T>(params: {
       }
     }
   );
-  if (failedFlip) {
-    await logFlipFailed(params.executionId, failedFlip.error);
+  const report = async (): Promise<void> => {
+    if (failedFlip) {
+      await logFlipFailed(params.executionId, failedFlip.error);
+    }
+    logOwed(owed);
+  };
+  if (params.within) {
+    params.within.afterCommit.push(report);
+  } else {
+    await report();
   }
-  logOwed(owed);
   return result;
 }
 
