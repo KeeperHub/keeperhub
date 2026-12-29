@@ -8,6 +8,7 @@ import type {
 const EMPTY: DeleteContents = {
   money: [],
   unreadableNetworks: [],
+  switchedOffNetworks: [],
   tooManyTokens: [],
   feesNeeded: [],
   payments: [],
@@ -41,6 +42,7 @@ describe("what stops a delete", () => {
     ["not a token without a known price", { money: [money("confirm")] }, []],
     ["an unread balance", { money: [money("unreadable")] }, ["unreadable"]],
     ["an unread network", { unreadableNetworks: ["Base"] }, ["unreadable"]],
+    ["not a switched-off network", { switchedOffNetworks: ["Base"] }, []],
     ["an unread plan", plan({ unreadable: true }), ["unreadable"]],
     ["too many tokens", { tooManyTokens: ["Base"] }, ["too-many-tokens"]],
     ["a plan", plan({ state: "live" }), ["plan"]],

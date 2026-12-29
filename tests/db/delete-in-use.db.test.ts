@@ -59,6 +59,7 @@ const mine = `${PREFIX}%`;
 const EMPTY: DeleteContents = {
   money: [],
   unreadableNetworks: [],
+  switchedOffNetworks: [],
   tooManyTokens: [],
   feesNeeded: [],
   payments: [],

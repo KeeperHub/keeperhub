@@ -227,7 +227,7 @@ GET /api/organizations/{organizationId}/deletion/contents
 | `plan` | `state` is `none`, `live`, `unpaid` (a subscription nobody paid for is open) or `ending`, with `periodEnd`. `unreadable` is true when the payment provider did not answer |
 | `invoices` | Open invoices, with `amountDue` in the smallest unit of `currency` and the `url` to pay at |
 | `debtForSupport` | True when extra usage is unpaid and its invoice cannot be paid any more |
-| `owedUsdc` | What KeeperHub owes the organization, or null |
+| `owedUsdc` | What KeeperHub owes the organization for runs that were not billed, or null. It only pays for later runs and is lost when the data is erased |
 
 Answers 401 `session_required`, 403 `not_owner`, 403 for a missing second factor, 429 `rate_limited` after 10 calls in 15 minutes, and 500 when the check failed.
 
