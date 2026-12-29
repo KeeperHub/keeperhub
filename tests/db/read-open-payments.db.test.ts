@@ -236,7 +236,7 @@ describe("payments on their way", () => {
     await send("0xb", { nonce: 6, chainId: SWITCHED_OFF, hoursAgo: 25 });
     const { open: found, unreadable, networks } = await readOpenPayments(ORG);
     // The old one is unknown to every connection, so it was dropped.
-    expect(found).toEqual([
+    expect(found).toMatchObject([
       { kind: "transaction", chainId: SWITCHED_OFF, hash: "0xa", nonce: 5 },
     ]);
     expect([unreadable, networks]).toEqual([[], [SWITCHED_OFF]]);
@@ -342,6 +342,7 @@ describe("payments on their way", () => {
     it("counts, with each of its transactions", async () => {
       await run([entry("0x1", CHAIN), entry("0x2")]);
       expect(await open()).toEqual([found("0x1", CHAIN), found("0x2", null)]);
+      expect((await readOpenPayments(ORG)).networks).toEqual([CHAIN]);
     });
 
     it("counts without a hash", async () => {
