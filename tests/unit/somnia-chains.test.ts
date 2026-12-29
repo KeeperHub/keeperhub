@@ -3,7 +3,6 @@ import { BLOCKSCOUT_INSTANCES } from "@/plugins/blockscout/chains";
 
 const SHANNON_CHAIN_ID = 50_312;
 const PRIMARY_RPC = "https://dream-rpc.somnia.network";
-const FALLBACK_RPC = "https://rpc.ankr.com/somnia_testnet";
 const PRIMARY_WSS = "wss://dream-rpc.somnia.network/ws";
 const MAINNET_CHAIN_ID = 5031;
 const MAINNET_PRIMARY_RPC = "https://api.infra.mainnet.somnia.network";
@@ -24,7 +23,7 @@ afterEach(() => {
 });
 
 describe("Somnia Shannon chain onboarding", () => {
-  it("resolves independent public RPCs and the official event WebSocket", async () => {
+  it("resolves the public RPC and the official event WebSocket", async () => {
     const { CHAIN_CONFIG, getRpcUrlByChainId, getWssUrl } = await import(
       "@/lib/rpc/rpc-config"
     );
@@ -32,11 +31,11 @@ describe("Somnia Shannon chain onboarding", () => {
     expect(CHAIN_CONFIG[SHANNON_CHAIN_ID]).toMatchObject({
       jsonKey: "somnia-shannon",
       publicDefault: PRIMARY_RPC,
-      publicFallback: FALLBACK_RPC,
       publicWssDefault: PRIMARY_WSS,
     });
+    expect(CHAIN_CONFIG[SHANNON_CHAIN_ID].publicFallback).toBeUndefined();
     expect(getRpcUrlByChainId(SHANNON_CHAIN_ID)).toBe(PRIMARY_RPC);
-    expect(getRpcUrlByChainId(SHANNON_CHAIN_ID, "fallback")).toBe(FALLBACK_RPC);
+    expect(getRpcUrlByChainId(SHANNON_CHAIN_ID, "fallback")).toBe(PRIMARY_RPC);
     expect(
       getWssUrl({ rpcConfig: {}, jsonKey: "somnia-shannon", type: "primary" })
     ).toBe(PRIMARY_WSS);
@@ -68,14 +67,13 @@ describe("Somnia Shannon chain onboarding", () => {
       symbol: "STT",
       chainType: "evm",
       defaultPrimaryRpc: PRIMARY_RPC,
-      defaultFallbackRpc: FALLBACK_RPC,
+      defaultFallbackRpc: PRIMARY_RPC,
       defaultPrimaryWss: PRIMARY_WSS,
       isTestnet: true,
       isEnabled: true,
       status: "experimental",
       aliases: [],
     });
-    expect(shannon?.defaultPrimaryRpc).not.toBe(shannon?.defaultFallbackRpc);
     // The explorer row the seed would write, built by the same function the
     // seed calls, so no database connection is needed.
     expect(
