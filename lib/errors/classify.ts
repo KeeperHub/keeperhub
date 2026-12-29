@@ -87,6 +87,16 @@ export const INSUFFICIENT_BALANCE_PATTERN = /^Insufficient \S+ balance\b/i;
 export const WALLET_BUSY_PATTERN =
   /^Wallet is busy: .* on chain \d+ while a bundle step holds it/i;
 
+/** Step wrappers that put the author's on-chain failures in the user bucket. */
+const ONCHAIN_STEP_WRAPPER =
+  "(?:Contract call failed|Token approval failed|Token transfer failed|Transaction failed)";
+
+/**
+ * Keeps a wrapper's user rule off an endpoint that never answered (failover
+ * exhaustion or per-attempt timeout), so the RPC rules below decide its owner.
+ */
+const NOT_RPC_UNREACHABLE = `(?!:\\s*(?:(?:${ORG_RPC_FAILURE_PREFIX} )?(?:Solana )?RPC failed on (?:both endpoints|primary endpoint)|Timeout after \\d+ms))`;
+
 /**
  * Ordered list of rules. First match wins. Order matters when patterns
  * overlap; more specific patterns should come before broader ones.
@@ -156,14 +166,16 @@ const RULES: readonly Rule[] = [
 
   // User-config: contract / web3 inputs the author wired up
   {
-    pattern: /^Contract call failed/i,
+    pattern: new RegExp(`^Contract call failed${NOT_RPC_UNREACHABLE}`, "i"),
     errorCategory: ErrorCategory.TRANSACTION,
     errorType: ExecutionErrorType.USER,
     code: null,
   },
   {
-    pattern:
-      /^(Token approval failed|Token transfer failed|Transaction failed):/i,
+    pattern: new RegExp(
+      `^(Token approval failed|Token transfer failed|Transaction failed)${NOT_RPC_UNREACHABLE}:`,
+      "i"
+    ),
     errorCategory: ErrorCategory.TRANSACTION,
     errorType: ExecutionErrorType.USER,
     code: null,
@@ -409,11 +421,14 @@ const RULES: readonly Rule[] = [
   },
   // The RPC managers' per-attempt timeout wrapper produces this shape, so a
   // timeout that surfaces without the `RPC failed on` prefix is still a
-  // KeeperHub-managed endpoint that did not answer. Start-anchored: a
-  // third-party body quoted after `HTTP NNN:` can carry the same words and
-  // must keep its own rules below.
+  // KeeperHub-managed endpoint that did not answer. Start-anchored, or right
+  // after an on-chain step wrapper: a third-party body quoted after
+  // `HTTP NNN:` can carry the same words and must keep its own rules below.
   {
-    pattern: /^Timeout after \d+ms/i,
+    pattern: new RegExp(
+      `^(?:${ONCHAIN_STEP_WRAPPER}:\\s*)?Timeout after \\d+ms`,
+      "i"
+    ),
     errorCategory: ErrorCategory.NETWORK_RPC,
     errorType: ExecutionErrorType.PROVIDER,
     code: "N-0001",

@@ -113,8 +113,10 @@ vi.mock("@/lib/web3/next-block-simulation", async (importOriginal) => ({
     mockSimulateAtNextBlock(...args),
 }));
 
+import { classifyExecutionError } from "@/lib/errors/classify";
 import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import { RpcRouteError, RpcRouteErrorCode } from "@/lib/rpc/engine";
+import { OrgRpcError } from "@/lib/rpc/engine/org-rpc-error";
 import { NextBlockSimulationUnsupportedError } from "@/lib/web3/next-block-simulation";
 import type { ReadContractCoreInput } from "@/plugins/web3/steps/read-contract-core";
 import { readContractCore } from "@/plugins/web3/steps/read-contract-core";
@@ -504,7 +506,40 @@ describe("read-contract-core - failOnError", () => {
     if (result.success) {
       return;
     }
-    expect(result.errorClass).toBe("user");
+    expect(result.errorClass).toBeUndefined();
+    expect(classifyExecutionError(result.error).errorType).toBe("user");
+  });
+
+  it("leaves an unreachable KeeperHub RPC to the classifier as provider", async () => {
+    setupRpcMocks();
+    mockContractFunction.mockRejectedValueOnce(
+      new Error(
+        "RPC failed on both endpoints. Primary: request timeout. Fallback: request timeout"
+      )
+    );
+
+    const result = await readContractCore(makeInput());
+
+    expect(result.success).toBe(false);
+    if (result.success) {
+      return;
+    }
+    expect(result.errorClass).toBeUndefined();
+    expect(classifyExecutionError(result.error).errorType).toBe("provider");
+  });
+
+  it("declares an organization endpoint failure external", async () => {
+    setupRpcMocks();
+    mockContractFunction.mockRejectedValueOnce(
+      new OrgRpcError("RPC failed on both endpoints. Primary: request timeout")
+    );
+
+    const result = await readContractCore(makeInput());
+
+    expect(result).toMatchObject({
+      success: false,
+      errorClass: ExecutionErrorType.EXTERNAL,
+    });
   });
 
   it("softens a read failure into a success when failOnError is false", async () => {
