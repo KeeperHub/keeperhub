@@ -10,9 +10,14 @@ vi.mock("@/lib/logging", () => ({
   logWarn: vi.fn(),
 }));
 
-const { mockBroadcastToBuilders, mockSafeFetch } = vi.hoisted(() => ({
-  mockBroadcastToBuilders: vi.fn(),
-  mockSafeFetch: vi.fn(),
+const { mockBroadcastToBuilders, mockSafeFetch, mockSendTrackedBundles } =
+  vi.hoisted(() => ({
+    mockBroadcastToBuilders: vi.fn(),
+    mockSafeFetch: vi.fn(),
+    mockSendTrackedBundles: vi.fn(),
+  }));
+vi.mock("@/lib/web3/bundles/bundle-trace", () => ({
+  sendTrackedBundles: (...args: unknown[]) => mockSendTrackedBundles(...args),
 }));
 vi.mock("@/lib/safe-fetch", () => ({ safeFetch: mockSafeFetch }));
 vi.mock("@/lib/web3/builder-broadcast", () => ({
@@ -100,6 +105,7 @@ function makeManager(
 describe("submitSignedTransactionWithFailover broadcast info and builders", () => {
   beforeEach(() => {
     mockBroadcastToBuilders.mockReset();
+    mockSendTrackedBundles.mockReset();
   });
 
   it("reports the primary RPC and broadcast time, without builders by default", async () => {
@@ -159,6 +165,71 @@ describe("submitSignedTransactionWithFailover broadcast info and builders", () =
       { name: "titan", accepted: false, error: "busy" },
     ]);
     expect(report).toEqual({ route: "public" });
+  });
+
+  it("also sends a tracked bundle for the target block, and keeps the raw builder results", async () => {
+    const fake = { sendRaw: vi.fn().mockResolvedValue(HASH) };
+    mockBroadcastToBuilders.mockResolvedValue([
+      { name: "titan", accepted: null, error: "no hash returned" },
+    ]);
+    mockSendTrackedBundles.mockResolvedValue(undefined);
+    const searcher = ethers.Wallet.createRandom();
+    const tracked = [{ name: "titan", url: "https://titan.example" }];
+
+    const result = await submitSignedTransactionWithFailover(
+      makeSigner(),
+      TX_REQUEST,
+      makeManager(asProvider(fake)),
+      {},
+      {
+        builderRpcUrls: BUILDERS,
+        builderSearcher: searcher,
+        trackedBundle: { targetBlock: 100, builders: tracked },
+      }
+    );
+
+    expect(mockSendTrackedBundles).toHaveBeenCalledWith({
+      builders: tracked,
+      signedHex: SIGNED_HEX,
+      txHash: HASH,
+      chainId: 1,
+      targetBlock: 100,
+      searcher,
+    });
+    expect(result.broadcast?.builders).toEqual([
+      { name: "titan", accepted: null, error: "no hash returned" },
+    ]);
+  });
+
+  it("sends no tracked bundle without a searcher or beside a private relay send", async () => {
+    mockBroadcastToBuilders.mockResolvedValue([]);
+    const tracked = {
+      targetBlock: 100,
+      builders: [{ name: "titan", url: "https://titan.example" }],
+    };
+
+    await submitSignedTransactionWithFailover(
+      makeSigner(),
+      TX_REQUEST,
+      makeManager(asProvider({ sendRaw: vi.fn().mockResolvedValue(HASH) })),
+      {},
+      { builderRpcUrls: BUILDERS, trackedBundle: tracked }
+    );
+    await submitSignedTransactionWithFailover(
+      makeSigner(),
+      TX_REQUEST,
+      makeManager(asProvider({ sendRaw: vi.fn().mockResolvedValue(HASH) }), {
+        relay: true,
+      }),
+      {},
+      {
+        builderRpcUrls: BUILDERS,
+        builderSearcher: ethers.Wallet.createRandom(),
+        trackedBundle: tracked,
+      }
+    );
+
+    expect(mockSendTrackedBundles).not.toHaveBeenCalled();
   });
 
   it("never sends to builders beside a private relay send", async () => {
