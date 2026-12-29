@@ -30,6 +30,8 @@ export type RouteGroup = {
 export type BlockWorkflowGroups = {
   platform: GroupedWorkflows;
   routed: Map<string, RouteGroup>;
+  // Every enabled EVM network, with or without workflows.
+  networks: ChainConfig[];
 };
 
 type ResponseWorkflow = FetchBlockWorkflowsResponse["workflows"][number];
@@ -99,6 +101,19 @@ export async function fetchBlockWorkflows(): Promise<BlockWorkflowGroups> {
   return groupBlockWorkflows(data);
 }
 
+function evmNetworks(
+  networks: FetchBlockWorkflowsResponse["networks"],
+): ChainConfig[] {
+  return Object.values(networks)
+    .filter((network) => (network.chainType ?? "evm") === "evm")
+    .map((network) => ({
+      chainId: network.chainId,
+      name: network.name,
+      defaultPrimaryWss: network.defaultPrimaryWss,
+      defaultFallbackWss: network.defaultFallbackWss,
+    }));
+}
+
 export function groupBlockWorkflows(
   data: FetchBlockWorkflowsResponse,
 ): BlockWorkflowGroups {
@@ -163,5 +178,5 @@ export function groupBlockWorkflows(
     }
   }
 
-  return { platform: grouped, routed };
+  return { platform: grouped, routed, networks: evmNetworks(data.networks) };
 }

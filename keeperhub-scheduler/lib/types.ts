@@ -115,6 +115,7 @@ export type FetchBlockWorkflowsResponse = {
     {
       chainId: number;
       name: string;
+      chainType?: string;
       defaultPrimaryWss: string | null;
       defaultFallbackWss: string | null;
     }
