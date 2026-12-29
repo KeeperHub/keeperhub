@@ -136,6 +136,35 @@ export const chainsMonitored = new Gauge({
   registers: [registry],
 });
 
+export const WsProbeProvider = {
+  PRIMARY: "primary",
+  FALLBACK: "fallback",
+} as const;
+export type WsProbeProvider =
+  (typeof WsProbeProvider)[keyof typeof WsProbeProvider];
+
+export const WsProbeFailure = {
+  CONNECT_ERROR: "connect_error",
+  SUBSCRIBE_ERROR: "subscribe_error",
+  TIMEOUT: "timeout",
+} as const;
+export type WsProbeFailure =
+  (typeof WsProbeFailure)[keyof typeof WsProbeFailure];
+
+export const wsProbeUp = new Gauge({
+  name: `${PREFIX}_ws_probe_up`,
+  help: "1 when the last short-lived newHeads probe on an unmonitored chain received the required blocks from this provider, 0 otherwise. provider: primary or fallback. Series are removed once the chain has an active monitor.",
+  labelNames: ["chain", "provider"] as const,
+  registers: [registry],
+});
+
+export const wsProbeLastSuccessTimestampSeconds = new Gauge({
+  name: `${PREFIX}_ws_probe_last_success_timestamp_seconds`,
+  help: "Unix time in seconds of the last successful newHeads probe on an unmonitored chain, per provider.",
+  labelNames: ["chain", "provider"] as const,
+  registers: [registry],
+});
+
 // ---------------------------------------------------------------------------
 // Counters — monotonic, only ever increase
 // ---------------------------------------------------------------------------
@@ -193,6 +222,13 @@ const skipCheckFailedTotal = new Counter({
   name: `${PREFIX}_skip_check_failed_total`,
   help: "Blocks of skip-if-running workflows not dispatched because the platform's skip check failed (fails closed), per chain: transport errors, 5xx and unexpected 4xx (such as an auth failure), not a workflow that is deleted or deactivated, or whose organization or owner is deactivated. Sustained growth means such keepers are not running.",
   labelNames: ["chain"] as const,
+  registers: [registry],
+});
+
+export const wsProbeFailuresTotal = new Counter({
+  name: `${PREFIX}_ws_probe_failures_total`,
+  help: "Failed newHeads probes on unmonitored chains. reason: connect_error, subscribe_error or timeout.",
+  labelNames: ["chain", "provider", "reason"] as const,
   registers: [registry],
 });
 
@@ -256,6 +292,32 @@ export const metrics = {
     silentReconnectsCurrent.remove({ chain });
     lastProcessedBlock.remove({ chain });
     workflowsTracked.remove({ chain });
+  },
+
+  recordWsProbeSuccess(chain: string, provider: WsProbeProvider): void {
+    wsProbeUp.set({ chain, provider }, 1);
+    wsProbeLastSuccessTimestampSeconds.set(
+      { chain, provider },
+      Math.floor(Date.now() / 1000),
+    );
+  },
+  recordWsProbeFailure(
+    chain: string,
+    provider: WsProbeProvider,
+    reason: WsProbeFailure,
+  ): void {
+    wsProbeUp.set({ chain, provider }, 0);
+    wsProbeFailuresTotal.inc({ chain, provider, reason });
+  },
+  // Drops every probe series for a chain so a stale zero cannot alert.
+  forgetWsProbe(chain: string): void {
+    for (const provider of Object.values(WsProbeProvider)) {
+      wsProbeUp.remove({ chain, provider });
+      wsProbeLastSuccessTimestampSeconds.remove({ chain, provider });
+      for (const reason of Object.values(WsProbeFailure)) {
+        wsProbeFailuresTotal.remove({ chain, provider, reason });
+      }
+    }
   },
 
   // Discrete gauges (called when ChainMonitor flips a boolean / counter).
@@ -333,7 +395,12 @@ export const metrics = {
 /** The per-chain series a ChainMonitor writes. */
 export type ChainMetrics = Omit<
   typeof metrics,
-  "setChainsMonitored" | "recordUnhandledRejection" | "resetForTests"
+  | "setChainsMonitored"
+  | "recordUnhandledRejection"
+  | "recordWsProbeSuccess"
+  | "recordWsProbeFailure"
+  | "forgetWsProbe"
+  | "resetForTests"
 >;
 
 function noop(): void {

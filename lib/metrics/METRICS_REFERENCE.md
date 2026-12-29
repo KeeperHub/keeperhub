@@ -312,6 +312,8 @@ The dashboard and alert rules for these metrics are defined in `techops-infrastr
 | `keeperhub_block_dispatcher_last_processed_block` | Highest block number this monitor has processed on the chain. | `chain` | no (debug) |
 | `keeperhub_block_dispatcher_workflows_tracked` | Number of block-trigger workflows the monitor is tracking on this chain. | `chain` | no (debug) |
 | `keeperhub_block_dispatcher_chains_monitored` | Total chains the pod is monitoring. | - | warn if 0 |
+| `keeperhub_block_dispatcher_ws_probe_up` | 1 when the last short-lived `newHeads` probe on a chain with no active monitor received the required blocks from this provider, 0 otherwise. Series are removed when the chain gets a monitor or leaves the chain list. | `chain`, `provider` (`primary`, `fallback`) | YES - page if 0 for >20 min |
+| `keeperhub_block_dispatcher_ws_probe_last_success_timestamp_seconds` | Unix time in seconds of the last successful probe. | `chain`, `provider` | no (debug) |
 
 ### Counters
 
@@ -324,7 +326,12 @@ The dashboard and alert rules for these metrics are defined in `techops-infrastr
 | `keeperhub_block_dispatcher_url_flips_total` | Auto-failover URL flips (KEEP-557). | `chain`, `direction` (`to_fallback`, `to_primary`) |
 | `keeperhub_block_dispatcher_sqs_enqueue_total` | Workflow trigger enqueue attempts. Error rate climbing indicates an SQS/IAM/network issue downstream. | `chain`, `outcome` (`success`, `error`) |
 | `keeperhub_block_dispatcher_skip_check_failed_total` | Block dispatches of a "Skip if the previous run is still running" workflow that were not run because the platform's skip check failed (fails closed). Any sustained rate means blocks are being dropped. | `chain` |
+| `keeperhub_block_dispatcher_ws_probe_failures_total` | Failed `newHeads` probes on chains with no active monitor. | `chain`, `provider`, `reason` (`connect_error`, `subscribe_error`, `timeout`) |
 | `keeperhub_block_dispatcher_unhandled_rejections_total` | Process-level unhandled promise rejections absorbed by the safety-net handler. Most common source: ethers v6 destroyProvider eth_unsubscribe cancellation. | - |
+
+### New-Block Subscription Probe
+
+`seconds_since_last_block` only exists for chains with an active monitor. For every EVM chain without one, the leader runs a short-lived probe every `WS_PROBE_INTERVAL_MS` (default 600000): for each configured provider URL (primary WSS, fallback WSS) it opens a WebSocket, sends `eth_subscribe` `["newHeads"]`, waits for `WS_PROBE_BLOCKS` notifications (default 2) or `WS_PROBE_TIMEOUT_MS` (default 60000), then unsubscribes and closes. Probes run one socket at a time. Set `WS_PROBE_ENABLED=false` to turn it off.
 
 ### Histograms
 
@@ -332,6 +339,19 @@ The dashboard and alert rules for these metrics are defined in `techops-infrastr
 |-------------|-------------|--------|--------------|
 | `keeperhub_block_dispatcher_reconnect_duration_ms` | Time from `handleDisconnect()` to next `Block subscription active`. | `chain` | 100, 500, 1000, 2000, 5000, 10000, 30000, 60000, 120000 |
 | `keeperhub_block_dispatcher_block_lag_seconds` | `wall_clock - block.timestamp` when the block was received. p95 > 30s on a fast chain indicates upstream lag. | `chain` | 1, 2, 5, 10, 30, 60, 120, 300 |
+
+### RPC Health Probe
+
+Active per-endpoint probe run by the main app, independent of workflow traffic. Every `RPC_PROBE_INTERVAL_MS` (default 30s) each app pod sends a lightweight call (`eth_blockNumber` over HTTP for EVM, `getSlot` for Solana) to the primary and fallback RPC URL of every enabled chain, with a per-call timeout of `RPC_PROBE_TIMEOUT_MS` (default 5s). The probe starts on the first scrape of `/api/metrics/api`, and the metrics live in each pod's own registry, so scrape every pod. Source code: `lib/metrics/rpc-health-probe.ts`, collectors in `lib/metrics/collectors/prometheus.ts`.
+
+| Metric Name | Type | Description | Labels |
+|-------------|------|-------------|--------|
+| `keeperhub_rpc_probe_up` | Gauge | 1 when the endpoint answered the probe, 0 when it failed. | `chain`, `provider` (`primary`, `fallback`), `endpoint` (hostname) |
+| `keeperhub_rpc_probe_errors_total` | Counter | Failed probes by error class. | `chain`, `provider`, `error_type` (`timeout`, `rate_limit`, `connection`, `rpc_error`) |
+| `keeperhub_rpc_probe_latency_ms` | Histogram | Probe round-trip time in milliseconds, recorded for successes and failures. | `chain`, `provider` |
+| `keeperhub_rpc_probe_last_success_timestamp` | Gauge | Timestamp of the last successful probe, set from `Date.now()` (milliseconds). | `chain`, `provider` |
+
+Histogram buckets (ms): 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 15000.
 
 ---
 

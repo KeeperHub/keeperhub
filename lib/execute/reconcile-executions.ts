@@ -10,11 +10,16 @@ import {
   type TransactionHashEntry,
   workflowExecutions,
 } from "@/lib/db/schema";
-import type { ExecutionErrorType } from "@/lib/errors/execution-error-type";
+import {
+  classifyExecutionError,
+  type ExecutionErrorClassification,
+} from "@/lib/errors/classify";
+import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import {
   type ErrorStatus,
   statusForErrorType,
 } from "@/lib/errors/execution-status";
+import { isFundingShortfall } from "@/lib/errors/funding-shortfall";
 import { ErrorCategory, logInfo, logSystemWarn, logWarn } from "@/lib/logging";
 import {
   recordWorkflowExecutionError,
@@ -33,6 +38,7 @@ import {
   minedBundleHashFor,
   noneConfirmedSql,
 } from "@/lib/web3/bundles/bundle-history";
+import { sweepBundleTraces } from "@/lib/web3/bundles/bundle-trace";
 import {
   type LateBundleSweep,
   sweepLateBundles,
@@ -148,6 +154,8 @@ type UnconfirmedWorkflowExecution = {
   error: string | null;
   // As finalize wrote it; a settle that frees a run (paused, or let through by the skip_if_running switch) needs it unpaid.
   gasUsedWei: string | null;
+  // Set when the stored classification is replaced at settle; the settle writes it.
+  reclassified?: ExecutionErrorClassification;
 };
 
 function emptySummary(): ReconcileSummary {
@@ -379,6 +387,11 @@ async function settleWorkflow(
           completedAt: new Date(),
           ...(transactionHashes && { transactionHashes }),
           ...(code !== undefined && { errorCode: code }),
+          ...(execution.reclassified && {
+            errorType: execution.reclassified.errorType,
+            errorCategory: execution.reclassified.errorCategory,
+            errorCode: execution.reclassified.code,
+          }),
           ...billing,
         })
         .where(
@@ -425,6 +438,28 @@ async function settleByOutcome(
   );
 }
 
+/** A system failure that quotes a funding shortfall settles as a user error; any other row settles as stored. */
+function withFundingShortfallAsUser(
+  execution: UnconfirmedWorkflowExecution
+): UnconfirmedWorkflowExecution {
+  if (
+    execution.errorType !== ExecutionErrorType.SYSTEM ||
+    !isFundingShortfall(execution.error)
+  ) {
+    return execution;
+  }
+  const classification = classifyExecutionError(execution.error);
+  if (classification.errorType !== ExecutionErrorType.USER) {
+    return execution;
+  }
+  return {
+    ...execution,
+    errorType: classification.errorType,
+    errorCategory: classification.errorCategory,
+    reclassified: classification,
+  };
+}
+
 /**
  * Settle one unconfirmed workflow run.
  *
@@ -433,9 +468,10 @@ async function settleByOutcome(
  * hash is merely unreadable the run stays open.
  */
 async function reconcileWorkflow(
-  execution: UnconfirmedWorkflowExecution,
+  stored: UnconfirmedWorkflowExecution,
   now: Date
 ): Promise<SettleOutcome> {
+  const execution = withFundingShortfallAsUser(stored);
   // KEEP-1281: a run held open because one of its own failed steps left a
   // transaction in flight has ALREADY failed. Re-reading the chain can tell us
   // what became of that transaction; it can never tell us the run succeeded,
@@ -857,6 +893,17 @@ export async function reconcileUnconfirmedExecutions(
     );
     return { examined: 0, landed: 0, replaced: 0, runsChecked: 0 };
   });
+
+  // Builder status of tracked bundles, read back once the builder has it.
+  await sweepBundleTraces(now, startedAt + timeBudgetMs).catch(
+    (error: unknown) => {
+      logSystemWarn(
+        ErrorCategory.DATABASE,
+        "[Reconciler] Bundle trace sweep failed; retried next run",
+        error instanceof Error ? error : new Error(String(error))
+      );
+    }
+  );
 
   if (direct.deferred > 0 || workflows.deferred > 0) {
     logWarn(

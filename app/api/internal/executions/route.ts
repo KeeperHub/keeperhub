@@ -17,6 +17,7 @@ import { withBackstopCapture } from "@/lib/security/backstop-capture";
 import {
   buildAttribution,
   type TriggerSource,
+  withoutScheduledAlias,
 } from "@/lib/security/request-attribution";
 import { hashWorkflowDefinition } from "@/lib/workflow/content-hash";
 import { getWorkflowExecutability } from "@/lib/workflow/executable";
@@ -44,7 +45,7 @@ function resolveTriggerSource(value: unknown): TriggerSource {
   if (typeof value === "string") {
     const match = VALID_TRIGGER_SOURCES.find((source) => source === value);
     if (match) {
-      return match;
+      return withoutScheduledAlias(match);
     }
   }
   return "internal";

@@ -73,6 +73,11 @@ vi.mock("@/lib/rpc/network-utils", () => ({
 
 const mockRpcEvm = vi.fn();
 const mockGetChainBuilderRpcUrls = vi.fn();
+const mockTrackedBundleBuildersFor = vi.fn();
+vi.mock("@/lib/web3/bundles/bundle-trace", () => ({
+  trackedBundleBuildersFor: (...args: unknown[]) =>
+    mockTrackedBundleBuildersFor(...args),
+}));
 vi.mock("@/lib/rpc/engine", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/rpc/engine")>()),
   builderRpcUrlsFor: (...args: unknown[]) =>
@@ -1518,6 +1523,31 @@ describe("batch-write-contract - simulateAt next-block", () => {
     expect(adapterOptions.builderSearcher?.address).toBe(
       getOrgSearcherWallet("org-1", key).address
     );
+  });
+
+  it("passes the tracked bundle builders when the searcher key is set", async () => {
+    const key = `0x${"11".repeat(32)}`;
+    vi.stubEnv("BUNDLE_SEARCHER_PRIVATE_KEY", key);
+    const raw = { titan: "https://titan.example" };
+    const tracked = [{ name: "titan", url: "https://titan.example" }];
+    mockGetChainBuilderRpcUrls.mockResolvedValueOnce(raw);
+    mockTrackedBundleBuildersFor.mockResolvedValueOnce(tracked);
+    mockSimulateAtNextBlock.mockResolvedValueOnce({
+      returnData: aggregate3Return([SUCCESS_RETURN, SUCCESS_RETURN]),
+      simulation: SIMULATION,
+    });
+
+    try {
+      await batchWriteContractCore(baseInput({ simulateAt: "next-block" }));
+    } finally {
+      vi.unstubAllEnvs();
+    }
+
+    expect(mockTrackedBundleBuildersFor).toHaveBeenCalledWith(1, raw);
+    const adapterOptions = mockExecuteContractCall.mock.calls[0]?.[3] as {
+      trackedBundleBuilders?: unknown;
+    };
+    expect(adapterOptions.trackedBundleBuilders).toBe(tracked);
   });
 
   it("sends to the builders unsigned while the searcher key is missing", async () => {

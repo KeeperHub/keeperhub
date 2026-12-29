@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   leave: vi.fn(),
-  remove: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => ({
@@ -29,7 +28,6 @@ vi.mock("@/components/settings/hub/hooks/use-leave-org", () => ({
   useLeaveOrg: () => ({
     working: false,
     leave: mocks.leave,
-    remove: mocks.remove,
   }),
 }));
 
@@ -83,7 +81,7 @@ describe("LeaveOrgCard", () => {
   it("tells the owner why they cannot leave and points to the Users page", () => {
     render(true);
     expect(container.textContent).toContain(
-      "You are the Owner, so you cannot leave. If there is no Admin yet, make someone an Admin or invite one. Transfer ownership to an Admin (they accept by email), then leave. Or delete the organization (withdraw its funds first)."
+      "You are the Owner, so you cannot leave. If there is no Admin yet, make someone an Admin or invite one. Transfer ownership to an Admin (they accept by email), then leave."
     );
     const link = transferLink();
     expect(link?.getAttribute("href")).toBe(
@@ -94,8 +92,8 @@ describe("LeaveOrgCard", () => {
     expect(buttonNamed("Leave")).toBeUndefined();
     expect(container.querySelector('[role="combobox"]')).toBeNull();
     expect(container.textContent).not.toContain("new owner");
-    // Deleting stays the owner's.
-    expect(buttonNamed("Delete")).toBeDefined();
+    // Deleting is switched off.
+    expect(container.textContent).not.toMatch(/delete/i);
   });
 
   it("holds the owner's transfer button until the organization is known", () => {

@@ -433,6 +433,14 @@ export class EvmChainAdapter implements ChainAdapter {
             ? {
                 builderRpcUrls: options.builderRpcUrls,
                 builderSearcher: options.builderSearcher,
+                ...(options.trackedBundleBuilders
+                  ? {
+                      trackedBundle: {
+                        targetBlock: simulation.assumedBlockNumber,
+                        builders: options.trackedBundleBuilders,
+                      },
+                    }
+                  : {}),
               }
             : {}
         );
