@@ -227,12 +227,12 @@ describe("payments on their way", () => {
   it("cannot read a new payment of a network that is switched off", async () => {
     evm.mockRejectedValue(new Error("Chain is not supported or is disabled"));
     expect(await readOpenPayments(ORG)).toEqual({ open: [], unreadable: [] });
+    const unread = { open: [], unreadable: [SWITCHED_OFF] };
     await send("0xa", { nonce: 5, chainId: SWITCHED_OFF });
+    expect(await readOpenPayments(ORG)).toEqual(unread);
+    await sql`DELETE FROM pending_transactions WHERE chain_id = ${SWITCHED_OFF}`;
     await hold("pending", { chainId: SWITCHED_OFF });
-    expect(await readOpenPayments(ORG)).toEqual({
-      open: [],
-      unreadable: [SWITCHED_OFF],
-    });
+    expect(await readOpenPayments(ORG)).toEqual(unread);
   });
 
   it("passes over payments of another organization", async () => {
