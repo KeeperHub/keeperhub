@@ -35,6 +35,7 @@ import {
   silentLogger,
 } from "./chain-monitor.js";
 import { type HealthStatus, buildHealthStatus } from "./health.js";
+import { SubscriptionProbe } from "./subscription-probe.js";
 
 type RouteMonitor = {
   monitor: ChainMonitor;
@@ -88,6 +89,7 @@ export class BlockMonitorService {
   // Last block a dropped route monitor processed, so its replacement backfills.
   private readonly routeResumeBlocks: Map<string, number> = new Map();
   private readonly usageReporter = new RpcUsageReporter();
+  private readonly subscriptionProbe = new SubscriptionProbe();
   private reconcileTimer: ReturnType<typeof setInterval> | null = null;
   private isShuttingDown = false;
 
@@ -132,6 +134,7 @@ export class BlockMonitorService {
     );
 
     this.usageReporter.start();
+    this.subscriptionProbe.start();
     await this.reconcile();
 
     this.reconcileTimer = setInterval(() => {
@@ -172,6 +175,7 @@ export class BlockMonitorService {
     await this.usageReporter.stop().catch(() => {
       // the reporter logs its own failure
     });
+    await this.subscriptionProbe.stop();
     console.log("[BlockMonitorService] Stopped");
   }
 
@@ -202,7 +206,11 @@ export class BlockMonitorService {
     }
 
     try {
-      const { platform: grouped, routed } = await fetchBlockWorkflows();
+      const {
+        platform: grouped,
+        routed,
+        networks,
+      } = await fetchBlockWorkflows();
       const activeChainIds = new Set(grouped.keys());
 
       await this.removeStaleMonitors(activeChainIds);
@@ -215,6 +223,9 @@ export class BlockMonitorService {
       }
       await this.syncActiveMonitors(grouped);
       await this.syncRouteMonitors(routed);
+      if (!this.isShuttingDown) {
+        this.subscriptionProbe.update(networks, new Set(this.monitors.keys()));
+      }
 
       const chainNames = [...grouped.entries()]
         .map(
