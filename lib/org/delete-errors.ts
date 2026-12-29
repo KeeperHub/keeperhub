@@ -2,8 +2,7 @@ import "server-only";
 
 import { NextResponse } from "next/server";
 import type { DeleteRefusal } from "@/lib/org/delete-organization";
-
-const CONTACT = "human@keeperhub.com";
+import { SUPPORT_EMAIL } from "@/lib/social-links";
 
 // Every refusal leaves the organization as it was.
 const ERRORS: Record<
@@ -16,17 +15,17 @@ const ERRORS: Record<
     code: "not_owner",
   },
   HAS_RECORDS: {
-    message: `This organization has records that must be kept, so it cannot be deleted yet. Nothing was changed. To stop using it, turn off its workflows, withdraw its funds and cancel its plan. Questions: ${CONTACT}.`,
+    message: `This organization has records that must be kept, so it cannot be deleted yet. Nothing was changed. To stop using it, turn off its workflows, withdraw its funds and cancel its plan. Questions: ${SUPPORT_EMAIL}.`,
     status: 409,
     code: "organization_has_records",
   },
   HAS_WALLET: {
-    message: `This organization has a wallet, so it cannot be deleted yet. Nothing was changed. Questions: ${CONTACT}.`,
+    message: `This organization has a wallet, so it cannot be deleted yet. Nothing was changed. Questions: ${SUPPORT_EMAIL}.`,
     status: 409,
     code: "organization_has_wallet",
   },
   HAS_PLAN: {
-    message: `This organization has a paid plan. Cancel it under Billing first. It can be deleted after the paid period ends. Nothing was changed. If you cannot, write to ${CONTACT}.`,
+    message: `This organization has a paid plan. Cancel it under Billing first. It can be deleted after the paid period ends. Nothing was changed. If you cannot, write to ${SUPPORT_EMAIL}.`,
     status: 409,
     code: "organization_has_plan",
   },
