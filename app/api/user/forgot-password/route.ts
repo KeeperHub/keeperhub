@@ -15,6 +15,7 @@ import {
 } from "@/lib/db/schema";
 import { sendOAuthPasswordResetEmail, sendVerificationOTP } from "@/lib/email";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
+import { consumeEmailCode } from "@/lib/mfa/consume-email-code";
 import { hashPassword } from "@/lib/password";
 import {
   AUDIT_ACTIONS,
@@ -327,13 +328,15 @@ async function handleReset(
   // is handled by account deactivation, whose cascade (drizzle/0085) revokes
   // org keys; an exfiltrated key is revoked per-key via /api/keys/[keyId].
   const hashedPassword = await hashPassword(newPassword);
-  await db.transaction(async (tx) => {
+  const codeUsed = await db.transaction(async (tx) => {
+    if (!(await consumeEmailCode(verification.id, tx))) {
+      return false;
+    }
+
     await tx
       .update(accounts)
       .set({ password: hashedPassword, updatedAt: new Date() })
       .where(eq(accounts.id, credentialAccount.id));
-
-    await tx.delete(verifications).where(eq(verifications.id, verification.id));
 
     await tx.delete(sessions).where(eq(sessions.userId, user.id));
     await tx.delete(apiKeys).where(eq(apiKeys.userId, user.id));
@@ -344,7 +347,14 @@ async function handleReset(
       .delete(mcpOauthAuthCodes)
       .where(eq(mcpOauthAuthCodes.userId, user.id));
     await tx.delete(deviceCode).where(eq(deviceCode.userId, user.id));
+    return true;
   });
+  if (!codeUsed) {
+    return NextResponse.json(
+      { error: "Invalid or expired verification code" },
+      { status: 400 }
+    );
+  }
 
   await recordAuditEvent({
     actor: { userId: user.id, organizationId: null, authMethod: "unknown" },

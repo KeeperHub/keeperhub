@@ -13,6 +13,7 @@ import {
 } from "@/lib/db/schema";
 import { sendVerificationOTP } from "@/lib/email";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
+import { consumeEmailCode } from "@/lib/mfa/consume-email-code";
 import { requireDualFactor } from "@/lib/mfa/dual-factor";
 import {
   checkDualFactorRateLimit,
@@ -311,8 +312,7 @@ async function verifyEmailOtp(
   if (!constantTimeEquals(decrypted, emailOtp)) {
     return false;
   }
-  await db.delete(verifications).where(eq(verifications.id, row.id));
-  return true;
+  return await consumeEmailCode(row.id);
 }
 
 async function requireWalletStepUp(args: {
