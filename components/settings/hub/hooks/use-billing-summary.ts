@@ -18,6 +18,7 @@ export type BillingSummaryState = {
   loading: boolean;
   openingPortal: boolean;
   openPortal: () => Promise<void>;
+  refetch: () => Promise<void>;
 };
 
 export function useBillingSummary(): BillingSummaryState {
@@ -56,5 +57,11 @@ export function useBillingSummary(): BillingSummaryState {
     }
   }, []);
 
-  return { loading, openPortal, openingPortal, summary };
+  return {
+    loading,
+    openPortal,
+    openingPortal,
+    refetch: section.refetch,
+    summary,
+  };
 }

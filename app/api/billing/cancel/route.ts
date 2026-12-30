@@ -1,5 +1,9 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
+import {
+  hasLiveSubscription,
+  SUBSCRIPTION_STATUS,
+} from "@/lib/billing/constants";
 import { isBillingEnabled } from "@/lib/billing/feature-flag";
 import { getOrgSubscription } from "@/lib/billing/plans-server";
 import { getBillingProvider } from "@/lib/billing/providers";
@@ -27,7 +31,7 @@ export async function POST(request: Request): Promise<NextResponse> {
 
     const sub = await getOrgSubscription(activeOrgId);
 
-    if (!sub?.providerSubscriptionId || sub.plan === "free") {
+    if (!(sub && hasLiveSubscription(sub))) {
       return NextResponse.json(
         { error: "No active subscription to cancel" },
         { status: 400 }
@@ -35,17 +39,35 @@ export async function POST(request: Request): Promise<NextResponse> {
     }
 
     const provider = getBillingProvider();
-    const { periodEnd } = await provider.cancelSubscription(
-      sub.providerSubscriptionId
-    );
+    // A trial nobody paid for: there is no paid time to wait for.
+    const endNow =
+      sub.plan === "free" &&
+      !(await provider.hasPaidInvoice(sub.providerSubscriptionId));
+    let periodEnd: Date | null = null;
+    if (endNow) {
+      await provider.cancelSubscriptionNow(sub.providerSubscriptionId);
+    } else {
+      ({ periodEnd } = await provider.cancelSubscription(
+        sub.providerSubscriptionId
+      ));
+    }
 
+    const after = endNow
+      ? { status: SUBSCRIPTION_STATUS.CANCELED, cancelAtPeriodEnd: false }
+      : { cancelAtPeriodEnd: true };
     await db
       .update(organizationSubscriptions)
-      .set({
-        cancelAtPeriodEnd: true,
-        updatedAt: new Date(),
-      })
-      .where(eq(organizationSubscriptions.organizationId, activeOrgId));
+      .set({ ...after, updatedAt: new Date() })
+      .where(
+        and(
+          eq(organizationSubscriptions.organizationId, activeOrgId),
+          // Not a new subscription bought in the meantime.
+          eq(
+            organizationSubscriptions.providerSubscriptionId,
+            sub.providerSubscriptionId
+          )
+        )
+      );
 
     // Intent record: which user requested cancellation. The authoritative
     // subscription.canceled event is emitted by the Stripe webhook handler
@@ -55,8 +77,12 @@ export async function POST(request: Request): Promise<NextResponse> {
       action: AUDIT_ACTIONS.subscriptionCancelRequested,
       resourceType: AUDIT_RESOURCE_TYPES.subscription,
       resourceId: activeOrgId,
-      before: { plan: sub.plan, cancelAtPeriodEnd: sub.cancelAtPeriodEnd },
-      after: { cancelAtPeriodEnd: true },
+      before: {
+        plan: sub.plan,
+        status: sub.status,
+        cancelAtPeriodEnd: sub.cancelAtPeriodEnd,
+      },
+      after,
       metadata: buildAuditMetadata(request),
     });
 

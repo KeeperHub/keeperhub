@@ -1,7 +1,7 @@
 import "server-only";
 
 import { and, eq, isNotNull, isNull } from "drizzle-orm";
-import { SUBSCRIPTION_STATUS } from "@/lib/billing/constants";
+import { ENDED_SUBSCRIPTION_STATUSES } from "@/lib/billing/constants";
 import { isBillingEnabled } from "@/lib/billing/feature-flag";
 import { getBillingProvider } from "@/lib/billing/providers";
 import { db } from "@/lib/db";
@@ -66,11 +66,6 @@ const RECORD_TABLES = [
 
 // Deleting the organization would delete the wallet's addresses with it.
 const WALLET_TABLES = [organizationWallets, safeWallets] as const;
-
-const ENDED: ReadonlySet<string> = new Set([
-  SUBSCRIPTION_STATUS.CANCELED,
-  SUBSCRIPTION_STATUS.INCOMPLETE_EXPIRED,
-]);
 
 type Tables = readonly (
   | (typeof RECORD_TABLES)[number]
@@ -169,14 +164,14 @@ async function checkPlan(organizationId: string): Promise<PlanCheck> {
   if (!stored?.id) {
     return { refusal: null, subscriptionId: null };
   }
-  if (!ENDED.has(stored.status)) {
+  if (!ENDED_SUBSCRIPTION_STATUSES.has(stored.status)) {
     return { refusal: "HAS_PLAN" };
   }
   try {
     const { status } = await getBillingProvider().getSubscriptionDetails(
       stored.id
     );
-    return ENDED.has(status)
+    return ENDED_SUBSCRIPTION_STATUSES.has(status)
       ? { refusal: null, subscriptionId: stored.id }
       : { refusal: "HAS_PLAN" };
   } catch (error) {
@@ -266,7 +261,8 @@ async function deleteLocked(
   // The provider was asked before the lock: a plan bought since refuses.
   const changed =
     (stored?.id ?? null) !== subscriptionId ||
-    (subscriptionId !== null && !ENDED.has(stored?.status ?? ""));
+    (subscriptionId !== null &&
+      !ENDED_SUBSCRIPTION_STATUSES.has(stored?.status ?? ""));
   if (isBillingEnabled() && changed) {
     return "PLAN_CHANGED";
   }

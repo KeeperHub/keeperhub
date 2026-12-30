@@ -29,18 +29,21 @@ vi.mock("@/lib/billing/providers", () => ({
 }));
 vi.mock("@/lib/auth", () => ({ auth: { api: { getSession } } }));
 vi.mock("@/lib/security/audit-alerts", () => ({ alertHighRiskAudit }));
+const { readContents } = vi.hoisted(() => ({ readContents: vi.fn() }));
+vi.mock("@/lib/org/delete-contents", () => ({ readContents }));
 vi.mock("@/lib/email", () => ({ sendVerificationOTP }));
 vi.mock("@/lib/security/totp-verify", () => ({
   verifyUserTotp: async (_secret: string, code: string) => code === "111111",
 }));
 
+import { GET as CONTENTS } from "@/app/api/organizations/[organizationId]/deletion/contents/route";
 import {
   GET,
   POST,
 } from "@/app/api/organizations/[organizationId]/deletion/route";
 import { db } from "@/lib/db";
 import { resetDualFactorRateLimitState } from "@/lib/mfa/dual-factor-rate-limit";
-import { deleteLimiter } from "@/lib/org/delete-limit";
+import { contentsLimiter, deleteLimiter } from "@/lib/org/delete-limit";
 import { purgeExpiredAuditEvents } from "@/lib/security/audit-retention";
 
 const DATABASE_URL = process.env.DATABASE_URL ?? "";
@@ -101,6 +104,8 @@ describe("deleting an organization", () => {
     vi.clearAllMocks();
     resetDualFactorRateLimitState();
     deleteLimiter.__reset();
+    contentsLimiter.__reset();
+    readContents.mockResolvedValue({ money: [] });
     vi.stubEnv("NEXT_PUBLIC_BILLING_ENABLED", "true");
     sendVerificationOTP.mockResolvedValue(true);
     as(OWNER);
@@ -135,14 +140,14 @@ describe("deleting an organization", () => {
   }
 
   async function call(
-    method: "GET" | "POST",
+    method: "GET" | "POST" | "CONTENTS",
     body: object = {},
     organizationId = ORG
   ): Promise<Answer> {
-    const handler = method === "GET" ? GET : POST;
+    const handler = { GET, POST, CONTENTS }[method];
     const response = await handler(
       new Request("http://localhost/api", {
-        method,
+        method: method === "POST" ? "POST" : "GET",
         ...(method === "POST" ? { body: JSON.stringify(body) } : {}),
       }),
       { params: Promise.resolve({ organizationId }) }
@@ -178,6 +183,36 @@ describe("deleting an organization", () => {
     expect(sendVerificationOTP).not.toHaveBeenCalled();
     expect(await content()).toEqual(before);
   }
+
+  it("shows what is still in it to the Owner only", async () => {
+    const refusals: [string | null, object, object][] = [
+      [null, {}, { status: 401 }],
+      [ADMIN, {}, { status: 403, code: "not_owner" }],
+      [STRANGER, {}, { status: 403, code: "not_owner" }],
+      [OWNER, { requiresMfa: true }, { status: 403 }],
+    ];
+    for (const [user, session, expected] of refusals) {
+      as(user, session);
+      expect(await call("CONTENTS")).toMatchObject(expected);
+    }
+    expect(readContents).not.toHaveBeenCalled();
+    as(OWNER);
+    expect(await call("CONTENTS")).toEqual({ status: 200, money: [] });
+    expect(readContents).toHaveBeenCalledExactlyOnceWith(ORG);
+    readContents.mockRejectedValue(new Error("secret"));
+    expect(await call("CONTENTS")).toEqual({
+      status: 500,
+      error: "We could not check what is still in it. Try again later.",
+    });
+  });
+
+  it("limits how often it is listed, apart from the delete itself", async () => {
+    for (let count = 0; count < 10; count += 1) {
+      expect((await call("CONTENTS")).status).toBe(200);
+    }
+    expect(await call("CONTENTS")).toMatchObject({ code: "rate_limited" });
+    expect((await call("GET")).status).toBe(200);
+  });
 
   it("deletes all of it, nothing else, and keeps one entry about it", async () => {
     const other = await content(OTHER);

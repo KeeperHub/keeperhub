@@ -109,7 +109,7 @@ To delete an organization that was never used, you must be its Owner and have tw
 To delete it:
 
 1. Go to Settings > Organization > General
-2. Under Leave or delete, click **Delete**. If something stands in the way, you see it here
+2. Under Leave or delete, click **Delete**. If something stands in the way, you see it here, with the money, open payments and invoices that are still in it
 3. Confirm it is you with the emailed code and your authenticator code. Wallet accounts sign with their wallet, plus any codes they turned on. Backup codes do not work here
 
 The organization is removed for everyone, with its workflows, connections,

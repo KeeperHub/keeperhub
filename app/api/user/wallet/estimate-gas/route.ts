@@ -9,6 +9,7 @@ import { chains } from "@/lib/db/schema";
 import { ErrorCategory, logSystemError, logUserError } from "@/lib/logging";
 import { getActiveOrgId } from "@/lib/middleware/org-context";
 import { RpcRouteError, rpc, rpcScopeForOrganization } from "@/lib/rpc/engine";
+import { extraNetworkFee, paysFeeInToken } from "@/lib/web3/drain-amount";
 import { getGasStrategy } from "@/lib/web3/gas-strategy";
 import {
   convertAmountForWrite,
@@ -19,6 +20,7 @@ import { getOrganizationWalletAddress } from "@/lib/web3/wallet-helpers";
 const ERC20_TRANSFER_ABI = [
   "function transfer(address to, uint256 amount) returns (bool)",
   "function decimals() view returns (uint8)",
+  "function balanceOf(address owner) view returns (uint256)",
 ];
 
 async function validateUserAndOrganization(request: Request) {
@@ -69,7 +71,10 @@ export async function POST(request: Request) {
     const { organizationId } = validation;
 
     const body = await request.json();
-    const { chainId: rawChainId, tokenAddress, amount, recipient } = body;
+    const { chainId: rawChainId, tokenAddress, recipient } = body;
+    // After "Max" the server works out the amount, as the withdrawal does.
+    const fromMax = body.fromMax === true && Boolean(tokenAddress);
+    const amount = fromMax ? "1" : body.amount;
 
     if (!(rawChainId && amount && recipient)) {
       return NextResponse.json(
@@ -123,6 +128,16 @@ export async function POST(request: Request) {
             ERC20_TRANSFER_ABI,
             provider
           );
+          if (fromMax) {
+            // Where the fee comes out of the token, the whole balance can
+            // never be sent.
+            const probe: bigint = paysFeeInToken(chainId, tokenAddress)
+              ? BigInt(1)
+              : await contract.balanceOf(walletAddress);
+            return await contract.transfer.estimateGas(recipient, probe, {
+              from: walletAddress,
+            });
+          }
           const decimalsBig: bigint = await contract.decimals();
           const decimals = Number(decimalsBig);
           // Must match what the withdraw route will actually send. Estimating
@@ -180,7 +195,11 @@ export async function POST(request: Request) {
     // Max button must reserve that full amount, not just estimatedGas *
     // maxFeePerGas. Any unused gas is refunded after the tx mines, but the
     // node won't accept it otherwise.
-    const gasCostWei = gasConfig.gasLimit * gasConfig.maxFeePerGas;
+    const gasCostWei =
+      gasConfig.gasLimit * gasConfig.maxFeePerGas +
+      (await rpcManager.executeWithFailover((provider) =>
+        extraNetworkFee(provider, chainId, gasConfig.gasLimit)
+      ));
 
     return NextResponse.json({
       gasCostWei: gasCostWei.toString(),

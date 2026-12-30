@@ -1,79 +1,25 @@
 import { NextResponse } from "next/server";
-import { auth } from "@/lib/auth";
-import { isWalletEmail } from "@/lib/auth/wallet-constants";
 import { isDeadlock } from "@/lib/db/errors";
 import { HttpStatus } from "@/lib/http-status";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { STEP_UP_ACTIONS } from "@/lib/mfa/step-up-policy";
 import {
-  type AuthorizeSession,
   authorizeAction,
   factorDenial,
 } from "@/lib/middleware/authorize-action";
+import { checkOwner, type DeletionContext } from "@/lib/org/delete-check";
 import { deleteRefusal } from "@/lib/org/delete-errors";
-import { deleteLimiter } from "@/lib/org/delete-limit";
 import {
   deleteOrganization,
   findDeleteRefusal,
 } from "@/lib/org/delete-organization";
 import { readFields } from "@/lib/org/transfer-body";
-import { unauthorized } from "@/lib/org/transfer-errors";
 import { OrgRoles } from "@/lib/organization/role-label";
 import {
   AUDIT_ACTIONS,
   AUDIT_RESOURCE_TYPES,
 } from "@/lib/security/audit-actions";
 import { alertHighRiskAudit } from "@/lib/security/audit-alerts";
-import { getOrgRole } from "@/lib/security/org-role";
-
-type Context = { params: Promise<{ organizationId: string }> };
-
-type Checked =
-  | { ok: false; response: NextResponse }
-  | { ok: true; organizationId: string; session: AuthorizeSession };
-
-/**
- * The Owner, from a session that passed every sign-in step, of an organization
- * nothing refuses to delete. Anybody else learns nothing about it.
- */
-async function check(request: Request, context: Context): Promise<Checked> {
-  const { organizationId } = await context.params;
-  const session = await auth.api.getSession({ headers: request.headers });
-  if (!session?.user?.id) {
-    return { ok: false, response: unauthorized() };
-  }
-  if ((await getOrgRole(session.user.id, organizationId)) !== OrgRoles.OWNER) {
-    return { ok: false, response: deleteRefusal("NOT_OWNER") };
-  }
-  const { requiresMfa } = session.session as { requiresMfa?: boolean | null };
-  if (requiresMfa === true && !isWalletEmail(session.user.email)) {
-    const denial = await factorDenial(session, organizationId);
-    if (denial) {
-      return { ok: false, response: denial };
-    }
-  }
-  const rate = deleteLimiter.check(session.user.id);
-  if (!rate.allowed) {
-    return {
-      ok: false,
-      response: NextResponse.json(
-        {
-          error: "Too many attempts. Wait and try again.",
-          code: "rate_limited",
-        },
-        {
-          status: HttpStatus.TOO_MANY_REQUESTS,
-          headers: { "Retry-After": String(rate.retryAfter) },
-        }
-      ),
-    };
-  }
-  const refusal = await findDeleteRefusal(organizationId);
-  if (refusal) {
-    return { ok: false, response: deleteRefusal(refusal) };
-  }
-  return { ok: true, organizationId, session };
-}
 
 function failed(error: unknown, operation: string): NextResponse {
   logSystemError(
@@ -100,12 +46,16 @@ function failed(error: unknown, operation: string): NextResponse {
  */
 export async function GET(
   request: Request,
-  context: Context
+  context: DeletionContext
 ): Promise<NextResponse> {
   try {
-    const checked = await check(request, context);
+    const checked = await checkOwner(request, context);
     if (!checked.ok) {
       return checked.response;
+    }
+    const found = await findDeleteRefusal(checked.organizationId);
+    if (found) {
+      return deleteRefusal(found);
     }
     const denial = await factorDenial(checked.session, checked.organizationId);
     return denial ?? NextResponse.json({ deletable: true });
@@ -123,12 +73,16 @@ export async function GET(
  */
 export async function POST(
   request: Request,
-  context: Context
+  context: DeletionContext
 ): Promise<NextResponse> {
   try {
-    const checked = await check(request, context);
+    const checked = await checkOwner(request, context);
     if (!checked.ok) {
       return checked.response;
+    }
+    const found = await findDeleteRefusal(checked.organizationId);
+    if (found) {
+      return deleteRefusal(found);
     }
     const { organizationId, session } = checked;
     const { factors } = await readFields(request);

@@ -1,3 +1,4 @@
+import { and, eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/security/org-role", () => ({
@@ -23,7 +24,8 @@ vi.mock("@/lib/auth", () => ({
 }));
 
 const mockSelectLimit = vi.fn().mockResolvedValue([]);
-const mockUpdateSet = vi.fn().mockReturnValue({ where: vi.fn() });
+const mockUpdateWhere = vi.fn();
+const mockUpdateSet = vi.fn().mockReturnValue({ where: mockUpdateWhere });
 
 vi.mock("@/lib/db", () => ({
   db: {
@@ -41,14 +43,21 @@ vi.mock("@/lib/db", () => ({
 }));
 
 vi.mock("@/lib/db/schema", () => ({
-  organizationSubscriptions: { organizationId: "organizationId" },
+  organizationSubscriptions: {
+    organizationId: "organizationId",
+    providerSubscriptionId: "providerSubscriptionId",
+  },
 }));
 
 const mockCancelSubscription = vi.fn();
+const mockCancelNow = vi.fn();
+const mockHasPaidInvoice = vi.fn();
 
 vi.mock("@/lib/billing/providers", () => ({
   getBillingProvider: () => ({
     cancelSubscription: mockCancelSubscription,
+    cancelSubscriptionNow: mockCancelNow,
+    hasPaidInvoice: mockHasPaidInvoice,
   }),
 }));
 
@@ -92,6 +101,61 @@ describe("POST /api/billing/cancel", () => {
     expect(json.canceled).toBe(true);
     expect(json.periodEnd).toBe(periodEnd.toISOString());
     expect(mockCancelSubscription).toHaveBeenCalledWith("sub_1");
+    // Only the row of this subscription, not of one bought meanwhile.
+    expect(mockUpdateWhere).toHaveBeenCalledWith(
+      and(
+        eq("organizationId" as never, "org_1"),
+        eq("providerSubscriptionId" as never, "sub_1")
+      )
+    );
+  });
+
+  it("ends a subscription nobody paid for at once, though it shows Free", async () => {
+    mockSession();
+    mockSelectLimit.mockResolvedValue([
+      { plan: "free", providerSubscriptionId: "sub_1", status: "past_due" },
+    ]);
+    mockHasPaidInvoice.mockResolvedValue(false);
+
+    const response = await POST(
+      new Request("http://localhost/api/billing/cancel", { method: "POST" })
+    );
+
+    expect(await response.json()).toEqual({ canceled: true, periodEnd: null });
+    expect(mockCancelNow).toHaveBeenCalledWith("sub_1");
+    expect(mockCancelSubscription).not.toHaveBeenCalled();
+    expect(mockUpdateSet).toHaveBeenCalledWith(
+      expect.objectContaining({ status: "canceled", cancelAtPeriodEnd: false })
+    );
+  });
+
+  it("keeps the paid time when it was paid after all", async () => {
+    mockSession();
+    mockSelectLimit.mockResolvedValue([
+      { plan: "free", providerSubscriptionId: "sub_1", status: "past_due" },
+    ]);
+    mockHasPaidInvoice.mockResolvedValue(true);
+    mockCancelSubscription.mockResolvedValue({ periodEnd: null });
+
+    await POST(
+      new Request("http://localhost/api/billing/cancel", { method: "POST" })
+    );
+
+    expect(mockCancelNow).not.toHaveBeenCalled();
+    expect(mockCancelSubscription).toHaveBeenCalledWith("sub_1");
+  });
+
+  it("has nothing to cancel once the subscription ended", async () => {
+    mockSession();
+    mockSelectLimit.mockResolvedValue([
+      { plan: "free", providerSubscriptionId: "sub_1", status: "canceled" },
+    ]);
+
+    const response = await POST(
+      new Request("http://localhost/api/billing/cancel", { method: "POST" })
+    );
+
+    expect(response.status).toBe(400);
   });
 
   it("returns 401 without auth", async () => {

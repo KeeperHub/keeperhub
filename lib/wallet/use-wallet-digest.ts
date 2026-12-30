@@ -12,7 +12,6 @@ import {
   buildWithdrawableAssets,
   hasFundedMirrorRow,
   isTempoChain,
-  NATIVE_MIRROR_TOKEN_ADDRESS,
   type WithdrawableAsset,
 } from "@/lib/wallet/build-withdrawable-assets";
 import {
@@ -173,17 +172,15 @@ function fundedAssets(
     // both invisible and unwithdrawable. Shares the same "funded mirror"
     // predicate as the withdraw path so the two can't drift. Rows here are
     // already scoped to this chain, so there is no chainId to filter on --
-    // that is why this reads the mapping directly rather than going through
+    // that is why this asks about the rows directly rather than going through
     // `hidesNativeRow`/`nativeMirrorsSupportedToken`, which expect
     // chainId-tagged rows.
-    const mirrorTokenAddress = NATIVE_MIRROR_TOKEN_ADDRESS.get(chain.chainId);
     const hidesNativeBalanceRow =
       isTempoChain(chain.chainId) ||
-      (mirrorTokenAddress !== undefined &&
-        hasFundedMirrorRow(
-          (chain.supportedTokens ?? []).filter(hasTokenAddress),
-          mirrorTokenAddress
-        ));
+      hasFundedMirrorRow(
+        chain.chainId,
+        (chain.supportedTokens ?? []).filter(hasTokenAddress)
+      );
     if (!hidesNativeBalanceRow && positive(chain.nativeBalance)) {
       assets.push({
         balance: chain.nativeBalance,

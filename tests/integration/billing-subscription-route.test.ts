@@ -159,6 +159,24 @@ describe("GET /api/billing/subscription", () => {
     expect(json.trial.tier).toBe("25k");
   });
 
+  it.each([
+    ["free", "past_due", "sub_1", false, true],
+    ["free", "past_due", "sub_1", true, false],
+    ["free", "canceled", "sub_1", false, false],
+    ["free", "active", null, false, false],
+    ["pro", "active", "sub_1", false, false],
+  ])(
+    "says whether an unpaid subscription is open: %s %s %s, ending %s",
+    async (plan, status, providerSubscriptionId, cancelAtPeriodEnd, expected) => {
+      mockSession();
+      mockSelectLimit.mockResolvedValue([
+        { plan, status, providerSubscriptionId, cancelAtPeriodEnd },
+      ]);
+      const json = await (await GET(buildRequest())).json();
+      expect(json.subscription.hasUnpaidSubscription).toBe(expected);
+    }
+  );
+
   it("marks a paid org as not trial-eligible", async () => {
     mockSession();
     mockSelectLimit.mockResolvedValue([

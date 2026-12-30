@@ -18,8 +18,8 @@ const chainId = z.union([
  * Body schema for POST /api/user/wallet/withdraw. `.strict()` rejects unknown
  * fields so a malformed or mass-assignment payload never reaches the
  * fund-moving path. The cross-field rules mirror the route's invariants:
- * fromMax is native-only, and an explicit amount is required unless fromMax
- * lets the server compute the drain value.
+ * an explicit amount is required unless fromMax lets the server compute the
+ * drain value.
  */
 export const withdrawSchema = z
   .object({
@@ -35,14 +35,6 @@ export const withdrawSchema = z
   })
   .strict()
   .superRefine((data, ctx) => {
-    if (data.fromMax && data.tokenAddress) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["fromMax"],
-        message: "fromMax is only valid for native transfers",
-      });
-    }
-
     if (data.fromMax) {
       return;
     }

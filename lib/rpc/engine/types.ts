@@ -76,6 +76,8 @@ export const PlatformRpcPurpose = {
    * copy landed, checked on its endpoints rather than the organization's.
    */
   SEND_CHECK: "send-check",
+  /** What is left in an organization its Owner wants to delete. */
+  ORGANIZATION_DELETE: "organization-delete",
 } as const;
 export type PlatformRpcPurpose =
   (typeof PlatformRpcPurpose)[keyof typeof PlatformRpcPurpose];
