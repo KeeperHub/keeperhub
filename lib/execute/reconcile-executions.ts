@@ -38,6 +38,7 @@ import {
   minedBundleHashFor,
   noneConfirmedSql,
 } from "@/lib/web3/bundles/bundle-history";
+import { sweepBundleTraces } from "@/lib/web3/bundles/bundle-trace";
 import {
   type LateBundleSweep,
   sweepLateBundles,
@@ -892,6 +893,17 @@ export async function reconcileUnconfirmedExecutions(
     );
     return { examined: 0, landed: 0, replaced: 0, runsChecked: 0 };
   });
+
+  // Builder status of tracked bundles, read back once the builder has it.
+  await sweepBundleTraces(now, startedAt + timeBudgetMs).catch(
+    (error: unknown) => {
+      logSystemWarn(
+        ErrorCategory.DATABASE,
+        "[Reconciler] Bundle trace sweep failed; retried next run",
+        error instanceof Error ? error : new Error(String(error))
+      );
+    }
+  );
 
   if (direct.deferred > 0 || workflows.deferred > 0) {
     logWarn(

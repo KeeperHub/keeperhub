@@ -166,6 +166,9 @@ vi.mock("@/lib/rpc/engine", async (importOriginal) => ({
   },
 }));
 
+vi.mock("@/lib/web3/bundles/bundle-trace", () => ({
+  trackedBundleBuildersFor: vi.fn().mockResolvedValue([]),
+}));
 vi.mock("@/lib/web3/bundles/searcher-key", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/web3/bundles/searcher-key")>()),
   findOrgSearcherWallet: vi.fn().mockReturnValue(undefined),
@@ -412,6 +415,7 @@ import {
   SenderNotChosenError,
 } from "@/lib/safe/sender-not-chosen";
 import { resolveSignerForNode } from "@/lib/safe/signer-resolver";
+import { trackedBundleBuildersFor } from "@/lib/web3/bundles/bundle-trace";
 import { findOrgSearcherWallet } from "@/lib/web3/bundles/searcher-key";
 import { GasLimitTooLowError } from "@/lib/web3/gas-limit-error";
 import {
@@ -1266,6 +1270,39 @@ describe("writeContractCore simulateAt next-block", () => {
       builderSearcher?: unknown;
     };
     expect(optionsArg.builderSearcher).toBe(searcher);
+  });
+
+  it("passes the tracked bundle builders for the step's raw builders", async () => {
+    const searcher = { address: "0xsearcher" };
+    const tracked = [{ name: "titan", url: "https://titan.example" }];
+    const raw = { titan: "https://titan.example" };
+    vi.mocked(findOrgSearcherWallet).mockReturnValueOnce(searcher as never);
+    mockGetChainBuilderRpcUrls.mockResolvedValueOnce(raw);
+    vi.mocked(trackedBundleBuildersFor).mockResolvedValueOnce(tracked);
+    mockExecuteContractCall.mockResolvedValueOnce({
+      hash: "0xhash",
+      gasUsed: BigInt(21_000),
+      effectiveGasPrice: BigInt(1_000_000_000),
+      simulation: SIMULATION,
+    });
+
+    await writeContractCore({ ...baseInput, simulateAt: "next-block" });
+
+    expect(trackedBundleBuildersFor).toHaveBeenCalledWith(1, raw);
+    const optionsArg = mockExecuteContractCall.mock.calls[0]?.[3] as {
+      trackedBundleBuilders?: unknown;
+    };
+    expect(optionsArg.trackedBundleBuilders).toBe(tracked);
+  });
+
+  it("looks up no tracked bundle builders without a searcher key", async () => {
+    mockGetChainBuilderRpcUrls.mockResolvedValueOnce({
+      titan: "https://titan.example",
+    });
+
+    await writeContractCore({ ...baseInput, simulateAt: "next-block" });
+
+    expect(trackedBundleBuildersFor).not.toHaveBeenCalled();
   });
 
   it("does not look up block builders without next-block simulation", async () => {

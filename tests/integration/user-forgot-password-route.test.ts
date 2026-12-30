@@ -60,7 +60,12 @@ const txStub = {
   })),
   delete: vi.fn((table: unknown) => {
     txDeleteCalls.push({ table });
-    return { where: vi.fn().mockResolvedValue(undefined) };
+    const returning = vi.fn().mockResolvedValue([{ id: VERIFICATION_ID }]);
+    return {
+      where: vi.fn(() =>
+        Object.assign(Promise.resolve(undefined), { returning })
+      ),
+    };
   }),
 };
 
@@ -150,9 +155,7 @@ beforeEach(() => {
   mockHashPassword.mockResolvedValue("new-stored-hash");
   mockSymmetricDecrypt.mockResolvedValue(VALID_OTP);
   mockTransaction.mockImplementation(
-    async (cb: (tx: typeof txStub) => Promise<unknown>) => {
-      await cb(txStub);
-    }
+    (cb: (tx: typeof txStub) => Promise<unknown>) => cb(txStub)
   );
 });
 
