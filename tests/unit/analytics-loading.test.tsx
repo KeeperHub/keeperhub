@@ -278,6 +278,8 @@ const states = (): (string | undefined)[] => [
 ];
 const text = (): string => container.textContent ?? "";
 const beside = (): string => element("analytics-updated")?.textContent ?? "";
+const isRed = (): boolean =>
+  element("analytics-updated")?.className.includes("text-red") ?? false;
 const spoken = (): string => element("analytics-status")?.textContent ?? "";
 const refreshButton = (): HTMLElement =>
   container.querySelector('[aria-label="Refresh data"]') as HTMLElement;
@@ -328,9 +330,11 @@ describe("a new period", () => {
     expect(text()).toContain("Loading chart...");
     expect(text()).toContain("Loading runs...");
     expect(beside()).toBe("Loading...");
+    expect(isRed()).toBe(false);
     await wait(4000);
     expect(text()).toContain("Still loading chart...");
     expect(beside()).toBe("Still loading...");
+    expect(isRed()).toBe(true);
     // In the chart and for screen readers, and shorter in the first card.
     expect(text().split("A lot of data can take longer to load.")).toHaveLength(
       2 + 1
@@ -343,6 +347,7 @@ describe("a new period", () => {
     expect(text()).toContain("130");
     expect(text()).toContain("run-30d");
     expect(beside()).toBe("Updated just now");
+    expect(isRed()).toBe(false);
   });
 
   it("does not explain the wait in cards that failed", async () => {
@@ -409,6 +414,7 @@ describe("a part that fails", () => {
       "The chart could not be loaded. Click the refresh button at the top to try again."
     );
     expect(beside()).toBe("Not all loaded");
+    expect(isRed()).toBe(true);
     expect(toastError).not.toHaveBeenCalled();
 
     answers = {};
@@ -442,6 +448,7 @@ describe("a part that fails", () => {
       await open();
       expect(states()).toEqual(["failed", "failed", "failed"]);
       expect(beside()).toBe("Not loaded");
+      expect(isRed()).toBe(true);
       expect(
         text().match(/Not loadedClick refresh at the top\./g)
       ).toHaveLength(4);

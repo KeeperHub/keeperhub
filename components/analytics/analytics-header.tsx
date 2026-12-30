@@ -270,7 +270,13 @@ export function AnalyticsHeader({
           {/* As wide as its longest wording, so ticking from "just now" to
             "59m ago" never moves refresh to another row and back. */}
           <span
-            className="min-w-24 whitespace-nowrap text-foreground/70 text-xs tabular-nums"
+            className={cn(
+              "min-w-24 whitespace-nowrap text-xs tabular-nums",
+              // The red of a worse number in the cards. A short wait stays grey.
+              note === null || note === LOADING_NOTES[1]
+                ? "text-foreground/70"
+                : "text-red-600 dark:text-red-400"
+            )}
             data-testid="analytics-updated"
           >
             {note ??
