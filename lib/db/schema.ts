@@ -2,6 +2,7 @@ import { isNotNull, relations, sql } from "drizzle-orm";
 import {
   bigint,
   boolean,
+  check,
   index,
   integer,
   jsonb,
@@ -329,42 +330,60 @@ export const verifications = pgTable("verifications", {
 });
 
 // Organization tables
-export const organization = pgTable("organization", {
-  id: text("id").primaryKey(),
-  name: text("name").notNull(),
-  slug: text("slug").notNull().unique(),
-  logo: text("logo"),
-  createdAt: timestamp("created_at").notNull(),
-  metadata: text("metadata"),
-  // Set when the org is deactivated. Cascaded from owner deactivation by the
-  // cascade_org_deactivation_on_owner trigger (only when no active owner
-  // remains) and honored as a hard access/execution gate. Reactivation clears
-  // it manually, mirroring users.deactivatedAt.
-  deactivatedAt: timestamp("deactivated_at"),
-  // Owner-set switch requiring every member to carry a second factor while this
-  // org is their active context. Email/TOTP members already enforce dual-factor
-  // globally; this is what makes the gate bite for wallet (SIWE) members, who
-  // are otherwise MFA-exempt. enforcedMfaFactors lists which factors satisfy it
-  // (e.g. ["totp"], ["email"], or both); null/empty means no extra requirement.
-  enforceMfa: boolean("enforce_mfa").notNull().default(false),
-  enforcedMfaFactors: jsonb("enforced_mfa_factors"),
-  // Ceiling on what any MCP connection in this org may hold. Null means no
-  // ceiling, which is what every org predating the setting gets, so nothing
-  // an agent already does stops working on deploy.
-  mcpMaxScope: text("mcp_max_scope"),
-  // Org-level incident circuit breaker (self-serve kill switch). When set,
-  // every value-moving workflow/protocol step fails closed at the value-ledger
-  // reservation gate (per write, mid run) and no new runs dispatch. Read-only
-  // steps are unaffected. Distinct from deactivatedAt, which is a permanent
-  // admin/ops off-state cleared only by ops; this is reversible and cleared by
-  // an org admin/owner (or an admin-owned Reset action) to resume.
-  haltedAt: timestamp("halted_at"),
-  // Free-text incident note recorded when the breaker is tripped.
-  haltedReason: text("halted_reason"),
-  // Audit trail for who/what tripped the breaker: the workflow id when tripped
-  // by a Trip action, or a user id when tripped by an operator.
-  haltedBy: text("halted_by"),
-});
+export const organization = pgTable(
+  "organization",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    slug: text("slug").notNull().unique(),
+    logo: text("logo"),
+    createdAt: timestamp("created_at").notNull(),
+    metadata: text("metadata"),
+    // Set when the org is deactivated. Cascaded from owner deactivation by the
+    // cascade_org_deactivation_on_owner trigger (only when no active owner
+    // remains) and honored as a hard access/execution gate. Reactivation clears
+    // it manually, mirroring users.deactivatedAt.
+    deactivatedAt: timestamp("deactivated_at"),
+    // Set when the Owner deletes the organization. A deleted organization is
+    // always deactivated too, so every gate above holds for it as well.
+    deletedAt: timestamp("deleted_at"),
+    // Set when the data of a deleted organization was erased.
+    erasedAt: timestamp("erased_at"),
+    // Owner-set switch requiring every member to carry a second factor while this
+    // org is their active context. Email/TOTP members already enforce dual-factor
+    // globally; this is what makes the gate bite for wallet (SIWE) members, who
+    // are otherwise MFA-exempt. enforcedMfaFactors lists which factors satisfy it
+    // (e.g. ["totp"], ["email"], or both); null/empty means no extra requirement.
+    enforceMfa: boolean("enforce_mfa").notNull().default(false),
+    enforcedMfaFactors: jsonb("enforced_mfa_factors"),
+    // Ceiling on what any MCP connection in this org may hold. Null means no
+    // ceiling, which is what every org predating the setting gets, so nothing
+    // an agent already does stops working on deploy.
+    mcpMaxScope: text("mcp_max_scope"),
+    // Org-level incident circuit breaker (self-serve kill switch). When set,
+    // every value-moving workflow/protocol step fails closed at the value-ledger
+    // reservation gate (per write, mid run) and no new runs dispatch. Read-only
+    // steps are unaffected. Distinct from deactivatedAt, which is a permanent
+    // admin/ops off-state cleared only by ops; this is reversible and cleared by
+    // an org admin/owner (or an admin-owned Reset action) to resume.
+    haltedAt: timestamp("halted_at"),
+    // Free-text incident note recorded when the breaker is tripped.
+    haltedReason: text("halted_reason"),
+    // Audit trail for who/what tripped the breaker: the workflow id when tripped
+    // by a Trip action, or a user id when tripped by an operator.
+    haltedBy: text("halted_by"),
+  },
+  (table) => [
+    check(
+      "organization_deleted_is_deactivated",
+      sql`${table.deletedAt} IS NULL OR ${table.deactivatedAt} IS NOT NULL`
+    ),
+    check(
+      "organization_erased_is_deleted",
+      sql`${table.erasedAt} IS NULL OR ${table.deletedAt} IS NOT NULL`
+    ),
+  ]
+);
 
 export const member = pgTable(
   "member",

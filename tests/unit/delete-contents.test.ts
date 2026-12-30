@@ -205,6 +205,7 @@ describe("what stands in the way of a delete", () => {
       open: [
         { kind: "transaction", chainId: 1, hash: "0xa", nonce: 1 },
         { kind: "held", chainId: 77, id: "h" },
+        { kind: "run", chainId: null, hash: null },
       ],
       unreadable: [10],
       networks: [1, 77, 10],
@@ -228,6 +229,7 @@ describe("what stands in the way of a delete", () => {
       payments: [
         { kind: "transaction", network: "Ethereum", hash: "0xa" },
         { kind: "held", network: "Network 77" },
+        { kind: "transaction", network: "an unknown network" },
       ],
       plan: {
         state: "ending",

@@ -15,6 +15,7 @@ import {
   judgeToken,
   tokenPrice,
 } from "@/lib/org/delete-money-rules";
+import { countsTestNetworks } from "@/lib/org/delete-settings";
 import {
   type FoundHolding,
   type NetworkHoldings,
@@ -141,8 +142,7 @@ async function networkNames(ids: number[]): Promise<Map<number, string>> {
 export async function readContents(
   organizationId: string
 ): Promise<DeleteContents> {
-  // Only the PR environment sets this: its wallets hold test money.
-  const testNetworks = process.env.ORG_DELETE_TEST_NETWORKS === "true";
+  const testNetworks = countsTestNetworks();
   const [[payments, holdings], unpaid] = await Promise.all([
     // In this order: a payment on a switched-off network shows it was used.
     readOpenPayments(organizationId, { testNetworks }).then(
@@ -172,12 +172,14 @@ export async function readContents(
     .sort((a, b) => step(a) - step(b));
   const names = await networkNames([
     ...new Set([
-      ...payments.open.map(({ chainId }) => chainId),
+      ...payments.open.flatMap(({ chainId }) => chainId ?? []),
       ...payments.unreadable,
     ]),
   ]);
-  const nameOf = (chainId: number): string =>
-    names.get(chainId) ?? `Network ${chainId}`;
+  const nameOf = (chainId: number | null): string =>
+    chainId === null
+      ? "an unknown network"
+      : (names.get(chainId) ?? `Network ${chainId}`);
 
   return {
     money,
@@ -193,9 +195,12 @@ export async function readContents(
       missingFee(network, money)
     ),
     payments: payments.open.map((payment) => ({
-      kind: payment.kind,
+      kind: payment.kind === "run" ? ("transaction" as const) : payment.kind,
       network: nameOf(payment.chainId),
-      ...(payment.kind === "transaction" ? { hash: payment.hash } : {}),
+      ...("hash" in payment && payment.hash ? { hash: payment.hash } : {}),
+      ...("sentAt" in payment && payment.sentAt
+        ? { sentAt: payment.sentAt.toISOString() }
+        : {}),
     })),
     plan: {
       state: unpaid.plan,

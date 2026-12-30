@@ -629,8 +629,8 @@ type NoticeEmail = {
   title: string;
   paragraphs: string[];
   footer: string;
-  link: string;
-  linkLabel: string;
+  link?: string;
+  linkLabel?: string;
   failure: string;
 };
 
@@ -640,13 +640,15 @@ async function sendNoticeEmail(mail: NoticeEmail): Promise<boolean> {
   const text = [
     "Hi,",
     ...mail.paragraphs,
-    `${mail.linkLabel}: ${mail.link}`,
+    ...(mail.link ? [`${mail.linkLabel}: ${mail.link}`] : []),
     mail.footer,
     "---\nKeeperHub - Blockchain Workflow Automation",
   ].join("\n\n");
   const body = [
     ...mail.paragraphs.map((line) => `<p>${escapeHtml(line)}</p>`),
-    `<p>${emailButton(mail.link, mail.linkLabel)}</p>`,
+    ...(mail.link && mail.linkLabel
+      ? [`<p>${emailButton(mail.link, mail.linkLabel)}</p>`]
+      : []),
   ].join("\n");
   const html = emailLayout(
     escapeHtml(mail.title),
@@ -810,6 +812,27 @@ export function sendDigestOffEmail(data: {
     link: data.settingsUrl,
     linkLabel: "Open notification settings",
     failure: "execution digest off notice",
+  });
+}
+
+/** Tell a former member that their organization was deleted. */
+export function sendOrganizationDeletedEmail(data: {
+  email: string;
+  organizationName: string;
+  deletedAt: Date;
+  restorableUntil: Date;
+}): Promise<boolean> {
+  const { organizationName: org } = data;
+  return sendNoticeEmail({
+    email: data.email,
+    subject: `${org} was deleted on KeeperHub`,
+    title: `${org} was deleted`,
+    paragraphs: [
+      `${org} was deleted on ${requestExpiry(data.deletedAt)}. Its workflows have stopped and its API keys no longer work.`,
+      `If this is a mistake, write to ${SUPPORT_EMAIL} before ${requestExpiry(data.restorableUntil)}. After that it cannot be restored. Its data is erased then, or once the last bill is settled if that is later.`,
+    ],
+    footer: `You get this because you were a member of ${org}.`,
+    failure: "organization deleted notice",
   });
 }
 

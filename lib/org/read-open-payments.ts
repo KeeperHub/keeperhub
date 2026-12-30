@@ -1,26 +1,38 @@
 import "server-only";
 
-import { and, eq, gt, inArray } from "drizzle-orm";
+import { and, eq, gt, inArray, or } from "drizzle-orm";
 import { PAYG_PAYMENT_STATUS } from "@/lib/billing/payg/constants";
 import { db } from "@/lib/db";
 import {
   chains,
+  directExecutions,
   organizationWallets,
   type PendingTransaction,
   paygPayments,
   pendingTransactions,
   tempoHeldPayments,
+  workflowExecutions,
+  workflows,
 } from "@/lib/db/schema";
 import { ErrorCategory, logSystemWarn } from "@/lib/logging";
 import { type EvmManager, type Opened, openEvm } from "@/lib/org/open-network";
+import { getChainIdFromNetwork } from "@/lib/rpc/network-utils";
 
 // Unused this long after sending, and unknown to every connection: dropped.
 const DROPPED_AFTER_MS = 24 * 60 * 60 * 1000;
 
 type OpenPayment =
-  | { kind: "transaction"; chainId: number; hash: string; nonce: number }
+  | {
+      kind: "transaction";
+      chainId: number;
+      hash: string;
+      nonce: number;
+      sentAt?: Date;
+    }
+  // Sent by a run, and its receipt is still missing.
+  | { kind: "run"; chainId: number | null; hash: string | null; sentAt: Date }
   | { kind: "held"; chainId: number; id: string }
-  | { kind: "payg"; chainId: number; executionId: string };
+  | { kind: "payg"; chainId: number; executionId: string; sentAt: Date };
 
 type OpenPayments = {
   open: OpenPayment[];
@@ -135,11 +147,12 @@ async function stillOpen(
   );
   return unused
     .filter((_, index) => verdicts[index])
-    .map(({ chainId, txHash, nonce }) => ({
+    .map(({ chainId, txHash, nonce, submittedAt }) => ({
       kind: "transaction",
       chainId,
       hash: txHash,
       nonce,
+      ...(submittedAt ? { sentAt: submittedAt } : {}),
     }));
 }
 
@@ -228,11 +241,14 @@ async function heldPayments(
   return await askNetworks({ rows: rows.filter(counts), off }, heldStillOpen);
 }
 
-async function unsettledRuns(organizationId: string): Promise<OpenPayment[]> {
+async function unsettledRuns(
+  organizationId: string
+): Promise<Extract<OpenPayment, { kind: "payg" }>[]> {
   const rows = await db
     .select({
       chainId: paygPayments.chainId,
       executionId: paygPayments.executionId,
+      sentAt: paygPayments.createdAt,
     })
     .from(paygPayments)
     .where(
@@ -241,7 +257,82 @@ async function unsettledRuns(organizationId: string): Promise<OpenPayment[]> {
         eq(paygPayments.status, PAYG_PAYMENT_STATUS.pending)
       )
     );
-  return rows.map((row) => ({ kind: "payg", ...row }));
+  return rows.map((row) => ({ kind: "payg" as const, ...row }));
+}
+
+type Sent = { chainId?: number; network?: string | null; hash?: string | null };
+
+function chainOf({ chainId, network }: Sent): number | null {
+  if (chainId !== undefined) {
+    return chainId;
+  }
+  try {
+    return network ? getChainIdFromNetwork(network) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Runs and API calls whose transaction has no receipt yet. For a sponsored
+ * send, and some networks, this is its only record. Older ones were dropped.
+ */
+async function unconfirmedRuns(
+  organizationId: string,
+  counts: (row: { chainId: number }) => boolean
+): Promise<Extract<OpenPayment, { kind: "run" }>[]> {
+  const since = new Date(Date.now() - DROPPED_AFTER_MS);
+  const [runs, calls] = await Promise.all([
+    db
+      .select({
+        hashes: workflowExecutions.transactionHashes,
+        startedAt: workflowExecutions.startedAt,
+        completedAt: workflowExecutions.completedAt,
+      })
+      .from(workflowExecutions)
+      .innerJoin(workflows, eq(workflows.id, workflowExecutions.workflowId))
+      .where(
+        and(
+          eq(workflows.organizationId, organizationId),
+          eq(workflowExecutions.status, "unconfirmed"),
+          or(
+            gt(workflowExecutions.startedAt, since),
+            gt(workflowExecutions.completedAt, since)
+          )
+        )
+      ),
+    db
+      .select({
+        hash: directExecutions.transactionHash,
+        network: directExecutions.network,
+        sentAt: directExecutions.createdAt,
+      })
+      .from(directExecutions)
+      .where(
+        and(
+          eq(directExecutions.organizationId, organizationId),
+          eq(directExecutions.status, "unconfirmed"),
+          gt(directExecutions.createdAt, since)
+        )
+      ),
+  ]);
+  const sends: (Sent & { sentAt: Date })[] = [
+    ...calls,
+    ...runs.flatMap(({ hashes, startedAt, completedAt }) => {
+      const sentAt = completedAt ?? startedAt;
+      return hashes.length > 0
+        ? hashes.map((entry) => ({ ...entry, sentAt }))
+        : [{ sentAt }];
+    }),
+  ];
+  return sends
+    .map((send) => ({
+      kind: "run" as const,
+      chainId: chainOf(send),
+      hash: send.hash ?? null,
+      sentAt: send.sentAt,
+    }))
+    .filter(({ chainId }) => chainId === null || counts({ chainId }));
 }
 
 /** Money of the organization that is on its way and may still move. */
@@ -270,20 +361,30 @@ export async function readOpenPayments(
   // Dropped long ago on a switched-off network: no sign of use.
   const isGone = (row: PendingTransaction): boolean =>
     off.has(row.chainId) && row.status === "dropped" && isOld(row);
-  const [transactions, held, allRuns] = await Promise.all([
+  const [transactions, held, allRuns, unconfirmed] = await Promise.all([
     openTransactions(organizationId, (row) => counts(row) && !isGone(row), off),
     heldPayments(organizationId, counts, off),
     unsettledRuns(organizationId),
+    unconfirmedRuns(organizationId, counts),
   ]);
+  const named = new Set(
+    transactions.open.map((one) => (one.kind === "transaction" ? one.hash : ""))
+  );
   const runs = allRuns.filter(counts);
   return {
-    open: [...held.open, ...transactions.open, ...runs],
+    open: [
+      ...held.open,
+      ...transactions.open,
+      ...unconfirmed.filter(({ hash }) => !named.has(hash ?? "")),
+      ...runs,
+    ],
     unreadable: [...new Set([...held.unreadable, ...transactions.unreadable])],
     networks: [
       ...new Set([
         ...held.networks,
         ...transactions.networks,
         ...runs.map(({ chainId }) => chainId),
+        ...unconfirmed.flatMap(({ chainId }) => chainId ?? []),
       ]),
     ],
   };

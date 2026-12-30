@@ -1380,6 +1380,13 @@
       "when": 1798558511032,
       "tag": "0196_builder_bundle_traces",
       "breakpoints": true
+    },
+    {
+      "idx": 197,
+      "version": "7",
+      "when": 1798642648934,
+      "tag": "0197_organization_deleted",
+      "breakpoints": true
     }
   ]
 }

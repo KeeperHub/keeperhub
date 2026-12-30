@@ -36,6 +36,7 @@ export type DeleteContents = {
     kind: "transaction" | "held" | "payg";
     network: string;
     hash?: string;
+    sentAt?: string;
   }[];
   plan: {
     state: "none" | "live" | "unpaid" | "ending";

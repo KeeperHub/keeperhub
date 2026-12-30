@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   sendDigestOffEmail,
+  sendOrganizationDeletedEmail,
   sendOwnershipDeclinedEmail,
   sendOwnershipHandedOverEmail,
   sendOwnershipRequestEmail,
@@ -270,5 +271,25 @@ describe("ownership emails", () => {
     expect(sent.text).toContain(
       "You get this because you are an owner or admin of Acme <Ops>."
     );
+  });
+
+  it("tells former members it was deleted and until when it can come back", async () => {
+    await sendOrganizationDeletedEmail({
+      email: BASE.email,
+      organizationName: "Acme <Ops>",
+      deletedAt: new Date("2026-12-28T10:00:00Z"),
+      restorableUntil: new Date("2027-01-27T10:00:00Z"),
+    });
+    const { subject, text, html } = lastSent();
+    expect(subject).toBe("Acme <Ops> was deleted on KeeperHub");
+    expect(text).toContain(
+      "Acme <Ops> was deleted on 28 Dec 2026, 10:00 UTC. Its workflows have stopped and its API keys no longer work."
+    );
+    expect(text).toContain(
+      `write to ${SUPPORT_EMAIL} before 27 Jan 2027, 10:00 UTC. After that it cannot be restored. Its data is erased then, or once the last bill is settled if that is later.`
+    );
+    expect(text).not.toContain("undefined");
+    expect(html).toContain("Acme &lt;Ops&gt;");
+    expect(html).not.toContain("undefined");
   });
 });

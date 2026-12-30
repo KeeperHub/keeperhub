@@ -86,6 +86,9 @@ export async function register() {
       );
     }
 
+    const { assertNoTestSettings } = await import("@/lib/org/delete-settings");
+    assertNoTestSettings();
+
     // Register AsyncLocalStorage for the workflow error context. The context
     // module avoids any static `node:async_hooks` import so it can be safely
     // pulled into the workflow runtime bundle; the storage is only available
