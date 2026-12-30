@@ -40,7 +40,6 @@ type RefusedRun = {
     Attribution,
     "userApiKeyId" | "orgApiKeyId" | "credentialType" | "credentialLabel"
   >;
-  input?: Record<string, unknown>;
 };
 
 /** workflow_executions or an alias of it. */
@@ -186,7 +185,8 @@ export async function insertRefusedRun<TSchema extends Record<string, unknown>>(
           userId: run.userId,
           status: "skipped",
           billable: false,
-          input: run.input ?? {},
+          // The row stands for many refusals, so it keeps no one attempt's input.
+          input: {},
           output: { refusals: 1 },
           dispatchKey: refusedDispatchKey(
             run.workflowId,
@@ -275,6 +275,13 @@ export async function markRunRefused<TSchema extends Record<string, unknown>>(
       billable: false,
       output: { refusals: 1 },
       completedAt: params.at,
+      // It never started, so it has no run times, like a row inserted as refused.
+      sourceAt: null,
+      pickedUpAt: null,
+      executionStartedAt: null,
+      startType: null,
+      startFallbackReason: null,
+      lowLatencySetting: null,
       ...(params.input ? { input: params.input } : {}),
     })
     .where(

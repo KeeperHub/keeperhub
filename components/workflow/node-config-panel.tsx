@@ -461,6 +461,7 @@ export const PanelInner = () => {
       await api.workflow.deleteExecutions(currentWorkflowId);
       clearNodeStatuses();
       setShowDeleteRunsAlert(false);
+      await refreshRunsRef.current?.();
     } catch (error) {
       console.error("Failed to delete runs:", error);
       const errorMessage =

@@ -64,6 +64,10 @@ vi.mock("@/lib/logging", () => ({
 // the rows this file feeds back is what is under test, not the guard.
 vi.mock("@/lib/workflow/bounded-jsonb", () => ({
   boundedJsonb: () => ({ as: () => ({}) }),
+  boundedStepOutput: () => ({ as: () => ({}) }),
+}));
+vi.mock("@/lib/workflow/run-times", () => ({
+  blockRunInputSql: () => ({ as: () => ({}) }),
 }));
 
 import { GET } from "@/app/api/workflows/executions/[executionId]/logs/route";
@@ -121,6 +125,9 @@ const FIXTURE_LOGS = [
 
 const FIXTURE_EXECUTION = {
   id: "exec-fixture",
+  status: "success",
+  startedAt: new Date(0),
+  duration: "900",
   workflow: { id: "wf-fixture", userId: "user-fixture", organizationId: null },
 };
 
@@ -154,8 +161,11 @@ describe("get_execution_logs backward compat (TEST-03)", () => {
       const { status, body } = await callRoute();
 
       expect(status).toBe(200);
-      expect(body.execution).toEqual({
+      expect(body.execution).toMatchObject({
         id: "exec-fixture",
+        status: "success",
+        startedAt: new Date(0).toISOString(),
+        duration: "900",
         workflow: {
           id: "wf-fixture",
           userId: "user-fixture",

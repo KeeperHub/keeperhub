@@ -91,7 +91,7 @@ export function getPreviousPeriodStart(
   // against rows that are not there.
   const clamp = (value: number) => (value < floorMs ? floorMs : value);
 
-  if (range === "custom" && customStart && customEnd) {
+  if (range === "custom" && customStart) {
     // The same two ends the window itself resolves to, so an unparseable value
     // falls back the same way instead of making the comparison Invalid Dates.
     const startMs = getTimeRangeStart(range, customStart).getTime();

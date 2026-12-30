@@ -70,7 +70,7 @@ import {
   parsePreloadPrefixes,
   preloadStepModules,
 } from "./lib/warm-preload";
-import { WARM_POOL_ENV } from "./warm-pool-protocol";
+import { runStartFromEnv, WARM_POOL_ENV } from "./warm-pool-protocol";
 // Register the async-local workflow error context: this process has no Next
 // instrumentation.ts (the Dockerfile does not copy it), so without this the
 // engine's enterWorkflowErrorContext() is a no-op and markBroadcast() cannot
@@ -269,7 +269,13 @@ async function main(): Promise<void> {
       return;
     }
 
-    await updateExecutionStatus(db, executionId, "running");
+    await updateExecutionStatus(
+      db,
+      executionId,
+      "running",
+      undefined,
+      runStartFromEnv(process.env)
+    );
 
     // Defensive re-check: the dispatcher already gated lifecycle state, but the
     // workflow could have been disabled, soft-deleted, deactivated, or its

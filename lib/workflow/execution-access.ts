@@ -14,7 +14,9 @@ import {
 import { getWorkflowAccess } from "@/lib/workflow/access";
 import { boundedJsonb } from "@/lib/workflow/bounded-jsonb";
 import type { NodeOutcome } from "@/lib/workflow/executor/run-outcome-keys";
+import { blockRunInputSql } from "@/lib/workflow/run-times";
 import { canShareExecutionStatus } from "@/lib/workflow/share-execution-status";
+import type { RunTimes } from "@/lib/workflow/startup-times";
 
 type AuthenticatedContext = Exclude<DualAuthContext, { error: string }>;
 
@@ -28,6 +30,7 @@ function loadExecutionWithWorkflow(executionId: string) {
     extras: {
       input: boundedJsonb(workflowExecutions.input).as("input"),
       output: boundedJsonb(workflowExecutions.output).as("output"),
+      blockRunInput: blockRunInputSql().as("block_run_input"),
     },
     with: { workflow: true },
   });
@@ -55,7 +58,8 @@ type NodeStatus = {
   outcome?: NodeOutcome;
 };
 
-export type ExecutionStatusPayload = {
+/** What anyone may see of a shared run. */
+export type PublicExecutionStatusPayload = {
   status: string;
   nodeStatuses: NodeStatus[];
   progress: {
@@ -76,6 +80,8 @@ export type ExecutionStatusPayload = {
   transactionHashes: TransactionHashEntry[];
   pollIntervalHint: number;
 };
+
+export type ExecutionStatusPayload = PublicExecutionStatusPayload & RunTimes;
 
 function isPubliclyShareableWorkflow(
   workflow: AuthorizedExecution["workflow"]
@@ -129,11 +135,12 @@ async function resolveInvalidBearerAuth(
 
 /**
  * Strip verbose internals from status payloads served to unauthenticated
- * viewers of opted-in public/unlisted workflow executions.
+ * viewers of opted-in public/unlisted workflow executions. Every field is
+ * named here, so a new one stays private until it is added on purpose.
  */
 export function redactExecutionStatusForPublicView(
-  payload: ExecutionStatusPayload
-): ExecutionStatusPayload {
+  payload: PublicExecutionStatusPayload
+): PublicExecutionStatusPayload {
   const redactedNodeStatuses = payload.nodeStatuses.map((node) => ({
     status: node.status,
     nodeId: "",
@@ -141,10 +148,14 @@ export function redactExecutionStatusForPublicView(
   }));
 
   return {
-    ...payload,
+    status: payload.status,
+    pollIntervalHint: payload.pollIntervalHint,
     nodeStatuses: redactedNodeStatuses,
     progress: {
-      ...payload.progress,
+      totalSteps: payload.progress.totalSteps,
+      completedSteps: payload.progress.completedSteps,
+      runningSteps: payload.progress.runningSteps,
+      percentage: payload.progress.percentage,
       currentNodeId: null,
       currentNodeName: null,
     },
@@ -155,13 +166,9 @@ export function redactExecutionStatusForPublicView(
           lastSuccessfulNodeName: null,
         }
       : null,
-    // Explicit allowlist rather than a spread + override: hash and chainId
-    // are the only fields the public share view renders (the tx link and
-    // its explorer). nodeId/nodeName identify internal workflow steps;
-    // network/iterationIndex/verified/receiptStatus are internal execution
-    // detail with no current public consumer. Blanking by name (as this
-    // used to do for nodeName only) leaks a new TransactionHashEntry field
-    // by default; allowlisting requires an explicit decision to expose one.
+    // hash and chainId are the only fields the public share view renders (the
+    // tx link and its explorer). The others name internal steps or are
+    // execution detail no public view reads.
     transactionHashes: payload.transactionHashes.map((entry) => ({
       hash: entry.hash,
       chainId: entry.chainId,

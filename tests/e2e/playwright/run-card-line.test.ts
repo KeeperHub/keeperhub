@@ -15,9 +15,9 @@ const SCROLLBARS =
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 type Line = { durationMs: number; stepCount: number; ranVersion?: number };
-// "11mo ago · 59m 59s · 12 steps" and longer; enough runs to scroll.
+// "11mo ago · 12 steps", and one too long for the line; enough runs to scroll.
 const LONG: Line = { durationMs: 3_599_000, stepCount: 12 };
-const LONGER: Line = { durationMs: 100 * 60 * 60 * 1000, stepCount: 120 };
+const LONGER: Line = { durationMs: 3_599_000, stepCount: 123_456_789_012_345 };
 
 function longestRuns(workflowId: string, line: Line): unknown {
   const startedAt = new Date(Date.now() - 330 * DAY_MS);
@@ -116,7 +116,7 @@ test.describe("Run card info line", () => {
     const runs = await page.getByTestId("workflow-runs").boundingBox();
     expect(runs?.width ?? 0).toBeLessThan(320);
 
-    // "11mo", the duration and the step count are whole and inside the line.
+    // "11mo" and the step count are whole and inside the line.
     const ago = line.getByTestId("run-time-ago");
     const amount = ago.locator("span").first();
     await expect(amount).toHaveText("11mo");
@@ -127,18 +127,16 @@ test.describe("Run card info line", () => {
     expect(amountBox?.y).toBe(agoBox?.y);
     expect(await right(amount)).toBeLessThanOrEqual((await right(ago)) + 0.5);
     const lineRight = await right(line);
-    for (const text of ["59m 59s", "12 steps"]) {
-      const part = line.getByText(text, { exact: true });
-      await expect(part).toBeVisible();
-      expect(await right(part)).toBeLessThanOrEqual(lineRight + 0.5);
-      expect(
-        await part.evaluate((el) => el.scrollWidth <= el.clientWidth)
-      ).toBe(true);
-    }
+    const steps = line.getByText("12 steps", { exact: true });
+    await expect(steps).toBeVisible();
+    expect(await right(steps)).toBeLessThanOrEqual(lineRight + 0.5);
+    expect(await steps.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+      true
+    );
   });
 
-  // "100h 00m" and "120 steps": the step count gives way, "11mo" never does.
-  test("with a 100h run of 120 steps, only the step count shortens", async ({
+  // The step count gives way, "11mo" never does.
+  test("with a step count too long for the line, only that shortens", async ({
     page,
   }) => {
     await openRuns(page, workflowId, LONGER);
@@ -150,9 +148,6 @@ test.describe("Run card info line", () => {
       await amount.evaluate((el) => el.scrollWidth <= el.clientWidth)
     ).toBe(true);
     const lineRight = await right(line);
-    const duration = line.getByText("100h 00m", { exact: true });
-    await expect(duration).toBeVisible();
-    expect(await right(duration)).toBeLessThanOrEqual(lineRight + 0.5);
     const steps = line.getByTestId("run-step-count");
     expect(await right(steps)).toBeLessThanOrEqual(lineRight + 0.5);
     // Truncated with an ellipsis when it does not fit.
@@ -183,7 +178,7 @@ test.describe("Run card version pill on a touch screen", () => {
   test("a tap on the info line's right end selects the run, not History", async ({
     page,
   }) => {
-    await openRuns(page, workflowId, { ...LONG, ranVersion: 3 });
+    await openRuns(page, workflowId, { ...LONGER, ranVersion: 3 });
     expect(
       await page.evaluate(() => matchMedia("(pointer: coarse)").matches)
     ).toBe(true);

@@ -1,6 +1,6 @@
 "use client";
 
-import { Gem } from "lucide-react";
+import { ExternalLink, Gem } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -16,6 +16,10 @@ type FeatureUpgradeDialogProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   feature: FeatureDefinition | null;
+  /** Texts that replace the ones made from the feature and its plan. */
+  title?: string;
+  description?: string;
+  actionLabel?: string;
 };
 
 const PLAN_LABELS: Record<string, string> = {
@@ -30,24 +34,28 @@ export function FeatureUpgradeDialog({
   open,
   onOpenChange,
   feature,
+  title,
+  description,
+  actionLabel,
 }: FeatureUpgradeDialogProps): React.ReactElement | null {
   if (!feature) {
     return null;
   }
 
   const planLabel = PLAN_LABELS[feature.requiredPlan] ?? feature.requiredPlan;
-  const headline = `${feature.name} requires ${planLabel}`;
-  const description = feature.upgradeCta ?? feature.description;
+  const headline = title ?? `${feature.name} requires ${planLabel}`;
 
   return (
     <Dialog onOpenChange={onOpenChange} open={open}>
       <DialogContent>
         <DialogHeader>
-          <div className="flex items-center gap-2">
-            <Gem className="size-5 text-[var(--color-text-accent)]" />
+          <div className="flex items-center gap-2 px-6 sm:px-0">
+            <Gem className="size-5 shrink-0 text-[var(--color-text-accent)]" />
             <DialogTitle>{headline}</DialogTitle>
           </div>
-          <DialogDescription>{description}</DialogDescription>
+          <DialogDescription className="text-foreground/70">
+            {description ?? feature.upgradeCta ?? feature.description}
+          </DialogDescription>
         </DialogHeader>
         <DialogFooter>
           <Button onClick={() => onOpenChange(false)} variant="ghost">
@@ -60,7 +68,8 @@ export function FeatureUpgradeDialog({
               rel="noopener noreferrer"
               target="_blank"
             >
-              Upgrade to {planLabel}
+              {actionLabel ?? `Upgrade to ${planLabel}`}
+              <ExternalLink aria-hidden="true" className="size-3.5" />
             </a>
           </Button>
         </DialogFooter>

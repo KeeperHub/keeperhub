@@ -1,14 +1,14 @@
 "use client";
 
-import { useAtom, useAtomValue } from "jotai";
+import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { Search } from "lucide-react";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
-  DURATION_PRESETS,
-  type DurationPresetId,
+  EXECUTION_PRESETS,
+  type ExecutionPresetId,
 } from "@/lib/analytics/duration-presets";
 import {
   KEEPERHUB_ENDPOINT_LABEL,
@@ -21,9 +21,12 @@ import type {
   RunSource,
 } from "@/lib/analytics/types";
 import {
-  analyticsDurationFilterAtom,
+  analyticsClearRunFiltersAtom,
+  analyticsExecutionFilterAtom,
+  analyticsFacetStateAtom,
   analyticsFacetsAtom,
   analyticsGasFiltersAtom,
+  analyticsHasRunFiltersAtom,
   analyticsNetworkFiltersAtom,
   analyticsRpcEndpointFiltersAtom,
   analyticsSearchAtom,
@@ -37,56 +40,46 @@ import {
 } from "@/lib/hooks/use-chain-display";
 import { RpcOrigin } from "@/lib/rpc/engine/types";
 import { FilterCheckbox, FilterPopover, FilterRadio } from "./filter-popover";
+import { StartupFilter } from "./startup-filter";
 import { useLazyFacet } from "./use-lazy-facet";
 
 type StatusGroup = {
   key: string;
+  /** The name of a group of several; one status goes by its own word. */
   label: string;
   members: Array<{
     value: NormalizedStatus;
-    label: string;
     hint?: string;
     description?: string;
   }>;
 };
 
+function singleStatus(value: NormalizedStatus): StatusGroup {
+  return {
+    key: value,
+    label: STATUS_DISPLAY[value].label,
+    members: [{ value }],
+  };
+}
+
 // Ordered by how often a reader reaches for them: the healthy case, then what
 // is still in flight, then the failures with their kinds nested under
 // one parent so all of them can be selected in a single click.
 const STATUS_GROUPS: StatusGroup[] = [
-  {
-    key: "success",
-    label: "Success",
-    members: [{ value: "success", label: "Success" }],
-  },
+  singleStatus("success"),
   {
     key: "in-flight",
     label: "In flight",
-    members: [
-      { value: "pending", label: "Pending" },
-      { value: "running", label: "Running" },
-    ],
+    members: [{ value: "pending" }, { value: "running" }],
   },
   {
     key: "errors",
     label: "Errors",
     members: [...ERROR_KINDS],
   },
-  {
-    key: "cancelled",
-    label: "Cancelled",
-    members: [{ value: "cancelled", label: "Cancelled" }],
-  },
-  {
-    key: "skipped",
-    label: "Skipped",
-    members: [{ value: "skipped", label: "Skipped" }],
-  },
-  {
-    key: "not_landed",
-    label: "Not landed",
-    members: [{ value: "not_landed", label: "Not landed" }],
-  },
+  singleStatus("cancelled"),
+  singleStatus("skipped"),
+  singleStatus("not_landed"),
 ];
 
 const SOURCE_OPTIONS: Array<{ value: RunSource; label: string }> = [
@@ -105,6 +98,8 @@ function toggle<T>(values: T[], value: T): T[] {
 function StatusFilter(): ReactNode {
   const [statuses, setStatuses] = useAtom(analyticsStatusFiltersAtom);
   const facets = useAtomValue(analyticsFacetsAtom).statusCounts;
+  const { status: facetState } = useAtomValue(analyticsFacetStateAtom);
+  const retry = useLazyFacet("status");
 
   const toggleMember = useCallback(
     (value: NormalizedStatus): void => {
@@ -139,8 +134,10 @@ function StatusFilter(): ReactNode {
 
   return (
     <FilterPopover
+      error={facetState?.error}
       label="Status"
       onClear={clear}
+      onRetry={retry}
       onSelectAll={selectAll}
       selectedCount={statuses.length}
     >
@@ -177,7 +174,7 @@ function StatusFilter(): ReactNode {
                   hint={member.hint}
                   indented
                   key={member.value}
-                  label={member.label}
+                  label={STATUS_DISPLAY[member.value].label}
                   onToggle={() => toggleMember(member.value)}
                 />
               ))}
@@ -221,6 +218,7 @@ function NetworkFilter(): ReactNode {
   const [networks, setNetworks] = useAtom(analyticsNetworkFiltersAtom);
   const counts = useAtomValue(analyticsFacetsAtom).networkCounts;
   const loadCounts = useLazyFacet("network");
+  const facetError = useAtomValue(analyticsFacetStateAtom).network?.error;
   const chains = useChainDisplay();
   const clear = useCallback((): void => setNetworks([]), [setNetworks]);
 
@@ -248,6 +246,7 @@ function NetworkFilter(): ReactNode {
 
   return (
     <FilterPopover
+      error={facetError}
       label="Network"
       onClear={clear}
       onOpen={loadCounts}
@@ -255,7 +254,7 @@ function NetworkFilter(): ReactNode {
       selectedCount={networks.length}
     >
       {options.length === 0 ? (
-        <p className="px-2 py-3 text-center text-muted-foreground text-xs">
+        <p className="px-2 py-3 text-center text-foreground/70 text-xs">
           No networks in this period
         </p>
       ) : (
@@ -286,6 +285,7 @@ function RpcEndpointFilter(): ReactNode {
   const { rpcEndpointCounts: counts, rpcConfigNames: names } =
     useAtomValue(analyticsFacetsAtom);
   const loadCounts = useLazyFacet("rpc");
+  const facetError = useAtomValue(analyticsFacetStateAtom).rpc?.error;
   const clear = useCallback((): void => setEndpoints([]), [setEndpoints]);
   const selectAll = useCallback(
     (): void => setEndpoints([RpcOrigin.ORG, RpcOrigin.PLATFORM]),
@@ -310,6 +310,7 @@ function RpcEndpointFilter(): ReactNode {
 
   return (
     <FilterPopover
+      error={facetError}
       label="RPC endpoint"
       onClear={clear}
       onOpen={loadCounts}
@@ -373,6 +374,7 @@ function GasFilter(): ReactNode {
   const [gas, setGas] = useAtom(analyticsGasFiltersAtom);
   const counts = useAtomValue(analyticsFacetsAtom).gasCounts;
   const loadCounts = useLazyFacet("gas");
+  const facetError = useAtomValue(analyticsFacetStateAtom).gas?.error;
   const clear = useCallback((): void => setGas([]), [setGas]);
   const selectAll = useCallback((): void => setGas(ALL_GAS), [setGas]);
 
@@ -391,6 +393,7 @@ function GasFilter(): ReactNode {
 
   return (
     <FilterPopover
+      error={facetError}
       label="Gas"
       onClear={clear}
       onOpen={loadCounts}
@@ -434,27 +437,27 @@ function GasFilter(): ReactNode {
   );
 }
 
-function DurationFilter(): ReactNode {
-  const [duration, setDuration] = useAtom(analyticsDurationFilterAtom);
-  const clear = useCallback((): void => setDuration(null), [setDuration]);
+function ExecutionFilter(): ReactNode {
+  const [execution, setExecution] = useAtom(analyticsExecutionFilterAtom);
+  const clear = useCallback((): void => setExecution(null), [setExecution]);
 
   const select = useCallback(
-    (id: DurationPresetId): void => {
-      setDuration((current) => (current === id ? null : id));
+    (id: ExecutionPresetId): void => {
+      setExecution((current) => (current === id ? null : id));
     },
-    [setDuration]
+    [setExecution]
   );
 
   return (
     <FilterPopover
-      label="Duration"
+      label="Execution"
       onClear={clear}
-      selectedCount={duration ? 1 : 0}
+      selectedCount={execution ? 1 : 0}
     >
-      <FilterRadio checked={duration === null} label="Any" onSelect={clear} />
-      {DURATION_PRESETS.map((preset) => (
+      <FilterRadio checked={execution === null} label="Any" onSelect={clear} />
+      {EXECUTION_PRESETS.map((preset) => (
         <FilterRadio
-          checked={duration === preset.id}
+          checked={execution === preset.id}
           key={preset.id}
           label={preset.label}
           onSelect={() => select(preset.id)}
@@ -492,9 +495,9 @@ function SearchBox(): ReactNode {
 
   return (
     <div className="relative w-56">
-      <Search className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-muted-foreground" />
+      <Search className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-foreground/70" />
       <Input
-        className="h-8 pl-9 text-sm"
+        className="h-8 pl-9 text-sm placeholder:text-foreground/70"
         onChange={(e) => setDraft(e.target.value)}
         placeholder="Search name or run id..."
         value={draft}
@@ -509,42 +512,8 @@ function SearchBox(): ReactNode {
  * escape hatch out of a combination.
  */
 function ClearAllButton(): ReactNode {
-  const [statuses, setStatuses] = useAtom(analyticsStatusFiltersAtom);
-  const [sources, setSources] = useAtom(analyticsSourceFiltersAtom);
-  const [networks, setNetworks] = useAtom(analyticsNetworkFiltersAtom);
-  const [rpcEndpoints, setRpcEndpoints] = useAtom(
-    analyticsRpcEndpointFiltersAtom
-  );
-  const [duration, setDuration] = useAtom(analyticsDurationFilterAtom);
-  const [gas, setGas] = useAtom(analyticsGasFiltersAtom);
-  const [search, setSearch] = useAtom(analyticsSearchAtom);
-
-  const clearAll = useCallback((): void => {
-    setStatuses([]);
-    setSources([]);
-    setNetworks([]);
-    setRpcEndpoints([]);
-    setDuration(null);
-    setGas([]);
-    setSearch("");
-  }, [
-    setStatuses,
-    setSources,
-    setNetworks,
-    setRpcEndpoints,
-    setDuration,
-    setGas,
-    setSearch,
-  ]);
-
-  const active =
-    statuses.length > 0 ||
-    sources.length > 0 ||
-    networks.length > 0 ||
-    rpcEndpoints.length > 0 ||
-    duration !== null ||
-    gas.length > 0 ||
-    search.trim().length > 0;
+  const active = useAtomValue(analyticsHasRunFiltersAtom);
+  const clearAll = useSetAtom(analyticsClearRunFiltersAtom);
 
   if (!active) {
     return null;
@@ -552,7 +521,7 @@ function ClearAllButton(): ReactNode {
 
   return (
     <Button
-      className="h-8 px-2 text-muted-foreground text-xs"
+      className="h-8 px-2 text-foreground/70 text-xs"
       onClick={clearAll}
       size="sm"
       variant="ghost"
@@ -570,7 +539,8 @@ export function RunsFilters(): ReactNode {
         <div className="h-5 w-px bg-border" />
         <StatusFilter />
         <SourceFilter />
-        <DurationFilter />
+        <StartupFilter />
+        <ExecutionFilter />
         <NetworkFilter />
         <RpcEndpointFilter />
         <GasFilter />

@@ -83,6 +83,10 @@ vi.mock("@/lib/db", () => ({
   },
 }));
 
+vi.mock("@/lib/platform-switches", () => ({
+  isSwitchedOff: vi.fn().mockResolvedValue(false),
+}));
+
 vi.mock("@/lib/db/schema", () => ({
   workflows: {
     id: "id",

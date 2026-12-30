@@ -19,6 +19,7 @@ import {
   type OrgSettingsView,
 } from "@/lib/notifications/failure-alerts/view-types";
 import { cn } from "@/lib/utils";
+import { runsPath } from "@/lib/workflow/run-links";
 import { resumeWorkflowAlerts } from "./api";
 import { TextWithEmails } from "./email-text";
 import {
@@ -396,7 +397,7 @@ export function AlertsHealth({
         id: w.workflowId,
         kind: "failing" as const,
         name: w.name,
-        href: `/workflows/${w.workflowId}?tab=runs`,
+        href: runsPath(w.workflowId),
         tone: "danger" as const,
         detail: `${
           isNotRunning(w.openedBy)

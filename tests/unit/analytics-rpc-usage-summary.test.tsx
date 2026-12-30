@@ -79,6 +79,11 @@ function part(key: string): HTMLElement {
 }
 
 describe("RPC usage summary line", () => {
+  it("keeps one decimal on the average, and none on a long maximum", () => {
+    render(usage({ requests: 9, avgLatencyMs: 12_340, maxLatencyMs: 45_600 }));
+    expect(part("latency").textContent).toBe("avg latency 12.3s, max 45s");
+  });
+
   it("never rounds a share to an end it has not reached, and gives the exact figure on hover", () => {
     render(
       usage({

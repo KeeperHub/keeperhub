@@ -209,7 +209,11 @@ export function getRpcUsage(
     return compute();
   }
   return cachedAnalytics(
-    analyticsCacheKey("rpc-usage", [organizationId, range, timeZone]),
+    analyticsCacheKey("rpc-usage", [
+      organizationId,
+      range,
+      timeZone.toLowerCase(),
+    ]),
     compute
   );
 }

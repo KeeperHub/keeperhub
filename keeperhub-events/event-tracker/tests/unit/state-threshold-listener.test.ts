@@ -146,6 +146,17 @@ describe("StateThresholdListener", () => {
     });
   });
 
+  // The tracker knows only the number of the sampled block, not its time.
+  it("sends no source time", async () => {
+    const { listener, sample } = makeListener(makeArmStore().store);
+    await listener.start();
+    await sample(uint(50n), 100);
+    expect(createPhantomExecution.mock.calls[0][3]).toBeUndefined();
+    expect(enqueueWorkflowEventTrigger.mock.calls[0][2]).not.toHaveProperty(
+      "sourceAt",
+    );
+  });
+
   it("resumes a FIRED episode across a restart without re-dispatching", async () => {
     // The crash-resume case: the process died mid-breach. A listener that
     // seeded a fresh generation would open a new episode and dispatch for a

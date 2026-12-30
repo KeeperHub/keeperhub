@@ -11,15 +11,19 @@ type ArrayFields = "networks" | "gasNetworks" | "transactionHashes";
 type WireRun = Omit<UnifiedRun, ArrayFields> &
   Partial<Pick<UnifiedRun, ArrayFields>>;
 
-export type WireRunsResponse = Omit<RunsResponse, "runs"> & {
+export type WireRunsResponse = Omit<RunsResponse, "runs" | "total"> & {
   runs?: WireRun[];
+  /** Null when the request asked for no total. */
+  total: number | null;
 };
 
 export function normalizeRunsResponse(
-  response: WireRunsResponse
+  response: WireRunsResponse,
+  previousTotal = 0
 ): RunsResponse {
   return {
     ...response,
+    total: response.total ?? previousTotal,
     runs: (response.runs ?? []).map((run) => ({
       ...run,
       networks: run.networks ?? [],

@@ -207,7 +207,8 @@ mid-flight.
 | `get_execution` | Get combined status and step-by-step logs for an execution in one response. Replaces the earlier `get_execution_status` + `get_execution_logs` pair. See [Get Execution](/agent/mcp-get-execution) for the full response shape, including `transactionHashes` (receipt objects, not plain hash strings), which fields are numbers versus strings, and the order log entries arrive in. |
 | `get_execution_status` | **Deprecated (v1.13)** — status only. Use `get_execution`. |
 | `get_execution_logs` | **Deprecated (v1.13)** — logs only. Use `get_execution`. |
-| `list_executions` | List workflow and direct executions with cursor pagination. |
+| `list_executions` | List workflow and direct executions with cursor pagination, with the [run times](/api/executions#run-times) of each run. Can filter by latency, startup time and execution time. |
+| `get_run_times` | Average startup, execution or total time of the workflow runs over a range, with the slowest runs and workflows. See [Get Run Times](/api/analytics#get-run-times). |
 
 ### Agent utilities
 

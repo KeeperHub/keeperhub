@@ -153,7 +153,7 @@ describe.skipIf(SKIP)("analytics run filters", () => {
       customStart?: string;
       customEnd?: string;
     }
-  ) => Promise<{ runs: UnifiedRun[]; total: number }>;
+  ) => Promise<{ runs: UnifiedRun[]; total: number | null }>;
   let getRunFacets: (
     organizationId: string,
     range: "7d",

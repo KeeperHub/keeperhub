@@ -15,10 +15,12 @@ import { applyRateLimitHeaders } from "@/lib/rate-limit-headers";
 import {
   type AuthorizedExecution,
   type ExecutionStatusPayload,
+  type PublicExecutionStatusPayload,
   redactExecutionStatusForPublicView,
   resolveExecutionViewAccess,
 } from "@/lib/workflow/execution-access";
 import { executionLogNotDeleted } from "@/lib/workflow/soft-delete";
+import { runTimesOf } from "@/lib/workflow/startup-times";
 import { checkExecutionStatusRateLimit } from "@/lib/workflow/execution-status-rate-limit";
 import { stepOutcomeKeysSql } from "@/lib/workflow/executor/run-outcome";
 import {
@@ -79,6 +81,7 @@ function buildStatusPayload(
         }
       : null,
     transactionHashes: execution.transactionHashes,
+    ...runTimesOf(execution, "run"),
   };
 }
 
@@ -189,10 +192,11 @@ export async function GET(
       };
     });
 
-    let payload = buildStatusPayload(execution, nodeStatuses);
-    if (viewAccess.mode === "publicReadOnly") {
-      payload = redactExecutionStatusForPublicView(payload);
-    }
+    const full = buildStatusPayload(execution, nodeStatuses);
+    const payload: PublicExecutionStatusPayload =
+      viewAccess.mode === "publicReadOnly"
+        ? redactExecutionStatusForPublicView(full)
+        : full;
 
     recordStatusPollMetrics({
       executionId,

@@ -235,8 +235,12 @@ describe("GET /api/workflows/[workflowId]/executions", () => {
       return call().then(() => {
         const [args] = mockFindMany.mock.calls[0] as [Record<string, unknown>];
         expect(args.limit).toBe(50);
-        expect(args.columns).toEqual({ input: false, output: false });
+        expect(args.columns).toEqual({
+          input: false,
+          output: false,
+        });
         expect(Object.keys(args.extras as object).sort()).toEqual([
+          "blockRunInput",
           "input",
           "output",
           "stepCount",

@@ -21,6 +21,8 @@ import {
   loadWaitingRunInfo,
 } from "@/lib/workflow/executor/waiting-runs";
 import { skippedRefusalsSql } from "@/lib/workflow/refused-runs";
+import { blockRunInputSql } from "@/lib/workflow/run-times";
+import { withRunTimes } from "@/lib/workflow/startup-times";
 import {
   decodeExecutionsCursor,
   encodeExecutionsCursor,
@@ -144,7 +146,11 @@ async function summaryResponse(
   const [rows, [{ total: countedTotal }]] = await Promise.all([
     db.query.workflowExecutions.findMany({
       where,
-      columns: { input: false, output: false, executionTrace: false },
+      columns: {
+        input: false,
+        output: false,
+        executionTrace: false,
+      },
       extras: {
         // A fixed rendering with the microseconds a JS Date would round away;
         // the cursor is built from it, not from startedAt. to_char rather than
@@ -155,6 +161,7 @@ async function summaryResponse(
           ),
         refusals: skippedRefusalsSql().as("refusals"),
         stepCount: stepCountExtra(),
+        blockRunInput: blockRunInputSql().as("block_run_input"),
       },
       orderBy: [desc(workflowExecutions.startedAt), desc(workflowExecutions.id)],
       limit: limit + 1,
@@ -180,7 +187,7 @@ async function summaryResponse(
   const executions = withReasons.map(
     // biome-ignore lint/correctness/noUnusedVariables: destructure-to-omit pattern
     ({ startedAtKey: _startedAtKey, ...execution }) => ({
-      ...execution,
+      ...withRunTimes(execution, "list"),
       waiting: waiting.get(execution.id) ?? null,
       // Sponsored gas from the gas ledger; null when it has none.
       gasCostWei: gasCost.get(execution.id) ?? null,
@@ -274,6 +281,7 @@ export async function GET(
         input: boundedJsonb(workflowExecutions.input).as("input"),
         output: boundedJsonb(workflowExecutions.output).as("output"),
         stepCount: stepCountExtra(),
+        blockRunInput: blockRunInputSql().as("block_run_input"),
       },
       orderBy: [desc(workflowExecutions.startedAt)],
       limit: 50,
@@ -293,7 +301,7 @@ export async function GET(
     const withReasons = withSkipReasons(executions);
     const waiting = await loadWaitingRunInfo(withReasons);
     const serialized = withReasons.map((execution) => ({
-      ...execution,
+      ...withRunTimes(execution, "list"),
       waiting: waiting.get(execution.id) ?? null,
       totalSteps: parseIntOrNull(execution.totalSteps),
       completedSteps: parseIntOrNull(execution.completedSteps),

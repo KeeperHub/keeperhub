@@ -35,6 +35,7 @@ export const AUTHENTICATED_MCP_TOOLS: readonly string[] = [
   "get_execution_logs",
   "get_execution_status",
   "get_plugin",
+  "get_run_times",
   "get_spending_limits",
   "get_template",
   "get_wallet_integration",

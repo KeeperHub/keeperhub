@@ -2,6 +2,7 @@ import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { parseRunFilters } from "@/lib/analytics/parse-run-filters";
 import { getRunFacets } from "@/lib/analytics/queries";
+import { timeLimitResponse } from "@/lib/analytics/time-limit";
 import { parseTimeRange } from "@/lib/analytics/time-range";
 import type { FacetDimension } from "@/lib/analytics/types";
 import { apiError } from "@/lib/api-error";
@@ -33,7 +34,13 @@ export async function GET(req: NextRequest): Promise<Response> {
     const params = req.nextUrl.searchParams;
     // Explicit, and status-only by default: the dashboard's poll must never
     // pull the step-log counts by accident.
-    const valid = new Set<FacetDimension>(["status", "network", "gas", "rpc"]);
+    const valid = new Set<FacetDimension>([
+      "status",
+      "network",
+      "gas",
+      "rpc",
+      "startup",
+    ]);
     const dimensions = params
       .getAll("dimension")
       .filter((value): value is FacetDimension =>
@@ -52,6 +59,9 @@ export async function GET(req: NextRequest): Promise<Response> {
     );
     return NextResponse.json(facets);
   } catch (error: unknown) {
-    return apiError(error, "Failed to fetch analytics facets");
+    return (
+      timeLimitResponse(error) ??
+      apiError(error, "Failed to fetch analytics facets")
+    );
   }
 }
