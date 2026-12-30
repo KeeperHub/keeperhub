@@ -10,6 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ExplainedText } from "@/components/ui/explained-text";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   Tooltip,
   TooltipContent,
@@ -79,7 +80,7 @@ import {
   STEP_LOGS_EXPIRED_MESSAGE,
   stepLogsExpired,
 } from "./opened-run";
-import { FailedNote, LoadingNote } from "./part-state";
+import { FailedNote } from "./part-state";
 import { ProjectDrawer } from "./project-drawer";
 import { ExecutionCell, NO_VALUE, StartupCell } from "./run-time-cells";
 import { fetchSteps, useRunSteps } from "./use-run-steps";
@@ -665,10 +666,7 @@ function TableSkeleton(): ReactNode {
   return (
     <div className="space-y-2">
       {Array.from({ length: 5 }, (_, i) => `skeleton-row-${i}`).map((key) => (
-        <div
-          className="h-12 w-full animate-pulse rounded bg-muted motion-reduce:animate-none"
-          key={key}
-        />
+        <Skeleton className="h-12 w-full rounded-none" key={key} />
       ))}
     </div>
   );
@@ -826,26 +824,16 @@ const TOOK_TOO_LONG: PartFailure = { kind: "timeout", slow: true };
 /** The rows' place while the first of them load, or when they could not. */
 function RunsPlaceholder({
   failure,
-  explains,
 }: {
   /** Null while they load. */
   failure: PartFailure | null;
-  explains: boolean;
 }): ReactNode {
   return (
     <div className="relative">
       <div className={cn(failure && "invisible")}>
         <TableSkeleton />
       </div>
-      {failure ? (
-        <FailedNote failure={failure} part="runs" />
-      ) : (
-        <LoadingNote
-          className="rounded-lg border bg-card px-6 py-4"
-          explains={explains}
-          what="runs"
-        />
-      )}
+      {failure ? <FailedNote failure={failure} part="runs" /> : null}
     </div>
   );
 }
@@ -875,12 +863,7 @@ function RunsError({
   );
 }
 
-export function RunsTable({
-  isChartLoading = false,
-}: {
-  /** Then the chart explains a long wait, and the list does not. */
-  isChartLoading?: boolean;
-}): ReactNode {
+export function RunsTable(): ReactNode {
   const [runsData, setRunsData] = useAtom(analyticsRunsAtom);
   const { failure, pending } = useAtomValue(analyticsRuns.view);
   const state = useAtomValue(analyticsRunsStateAtom);
@@ -1055,7 +1038,6 @@ export function RunsTable({
             ) : null}
             {state !== "loaded" && !pageError ? (
               <RunsPlaceholder
-                explains={!isChartLoading}
                 failure={state === "failed" ? (failure ?? TOOK_TOO_LONG) : null}
               />
             ) : null}

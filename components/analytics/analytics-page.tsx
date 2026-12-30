@@ -13,10 +13,8 @@ import {
 } from "@/lib/analytics/chart-view";
 import type { AnalyticsPart } from "@/lib/analytics/parts";
 import {
-  analyticsExecutions,
   analyticsGateAtom,
   analyticsProjectIdAtom,
-  analyticsRpc,
   analyticsSummaryAtom,
 } from "@/lib/atoms/analytics";
 import { useSession } from "@/lib/auth-client";
@@ -71,11 +69,6 @@ export function AnalyticsPage(): ReactNode {
     [hasNoData, view]
   );
   const { refetch } = useAnalytics(shownParts);
-  const executions = useAtomValue(analyticsExecutions.view);
-  const rpc = useAtomValue(analyticsRpc.view);
-  const isChartLoading =
-    (shownParts.includes("executions") && executions.state === "loading") ||
-    (shownParts.includes("rpc") && rpc.state === "loading");
 
   // Asks once more, and for each new session, but not without a pause.
   const lastAsked = useRef<{ session: unknown; at: number } | null>(null);
@@ -127,7 +120,7 @@ export function AnalyticsPage(): ReactNode {
           <AnalyticsChart />
 
           <RunsFilters />
-          <RunsTable isChartLoading={isChartLoading} />
+          <RunsTable />
         </div>
       </div>
     </div>

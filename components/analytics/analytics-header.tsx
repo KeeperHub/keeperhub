@@ -163,7 +163,6 @@ export function AnalyticsHeader({
   const countRefresh = useSetAtom(analyticsRefreshCountAtom);
   const [refreshing, setRefreshing] = useState(false);
   const { isLoading, note, isOutdated, loadedAt } = useShownParts(shownParts);
-  const waitStage = useAtomValue(analyticsWaitStageAtom);
   const [, tick] = useReducer((count: number) => count + 1, 0);
   // State rather than a ref so the Custom popover re-renders once it exists.
   const [rangeNav, setRangeNav] = useState<HTMLElement | null>(null);
@@ -258,8 +257,7 @@ export function AnalyticsHeader({
                 <RefreshCw
                   className={cn(
                     "size-4 motion-reduce:animate-none",
-                    (refreshing || (isLoading && waitStage > 0)) &&
-                      "animate-spin"
+                    refreshing && "animate-spin"
                   )}
                 />
               </Button>

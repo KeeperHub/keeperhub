@@ -278,6 +278,12 @@ const states = (): (string | undefined)[] => [
 ];
 const text = (): string => container.textContent ?? "";
 const beside = (): string => element("analytics-updated")?.textContent ?? "";
+const PARTS = ["kpi-cards", "time-series-chart", "runs-table"];
+const partsText = (): string =>
+  PARTS.map((part) => element(part)?.textContent).join(" ");
+/** The moving grey blocks in the cards, the chart and the list. */
+const blocks = (): (number | undefined)[] =>
+  PARTS.map((part) => element(part)?.querySelectorAll(".animate-pulse").length);
 const isRed = (): boolean =>
   element("analytics-updated")?.className.includes("text-red") ?? false;
 const spoken = (): string => element("analytics-status")?.textContent ?? "";
@@ -315,7 +321,7 @@ const slowly = (ms: number): void => {
 };
 
 describe("a new period", () => {
-  it("shows nothing of the old one while it loads, and explains the wait", async () => {
+  it("shows nothing of the old one while it loads, only moving grey blocks", async () => {
     await open();
     expect(states()).toEqual(["loaded", "loaded", "loaded"]);
     expect(text()).toContain("124");
@@ -324,40 +330,26 @@ describe("a new period", () => {
     slowly(20_000);
     await choose("30d");
     expect(states()).toEqual(["loading", "loading", "loading"]);
-    expect(text()).not.toMatch(/124|run-24h|Updated|Loading (chart|runs)/);
+    expect(text()).not.toMatch(/124|run-24h|Updated/);
+    expect(blocks()).toEqual([4, 1, 5]);
 
+    // Only the text beside Refresh speaks of the wait, not the parts.
     await wait(1000);
-    expect(text()).toContain("Loading chart...");
-    expect(text()).toContain("Loading runs...");
     expect(beside()).toBe("Loading...");
     expect(isRed()).toBe(false);
+    expect(partsText()).not.toMatch(/loading|longer/i);
     await wait(4000);
-    expect(text()).toContain("Still loading chart...");
     expect(beside()).toBe("Still loading...");
     expect(isRed()).toBe(true);
-    // In the chart and for screen readers, and shorter in the first card.
-    expect(text().split("A lot of data can take longer to load.")).toHaveLength(
-      2 + 1
-    );
-    expect(
-      element("kpi-cards")?.textContent?.split("A lot of data can take longer.")
-    ).toHaveLength(1 + 1);
+    expect(partsText()).not.toMatch(/loading|longer/i);
+    expect(blocks()).toEqual([4, 1, 5]);
+    expect(refreshButton().querySelector(".animate-spin")).toBeNull();
     await wait(15_000);
     expect(states()).toEqual(["loaded", "loaded", "loaded"]);
     expect(text()).toContain("130");
     expect(text()).toContain("run-30d");
     expect(beside()).toBe("Updated just now");
     expect(isRed()).toBe(false);
-  });
-
-  it("does not explain the wait in cards that failed", async () => {
-    await open();
-    answers = { summary: () => new Response(null, { status: 500 }) };
-    delays = { "time-series": 8000 };
-    await choose("30d");
-    await wait(5000);
-    expect(states()).toEqual(["failed", "loading", "loaded"]);
-    expect(element("kpi-cards")?.textContent).not.toContain("A lot of data");
   });
 
   it("shows each part when it is ready", async () => {
