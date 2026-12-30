@@ -137,7 +137,10 @@ function LoadStatus({
       wasBusy.current = false;
       const finished = isOutdated ? "Not updated." : "Loading finished.";
       setMessage(note ? `${note}.` : finished);
-    } else if (note === null && !isOutdated) {
+    } else if (note) {
+      // A filter can fail without a sign of loading before.
+      setMessage(`${note}.`);
+    } else if (!isOutdated) {
       // An automatic update may have loaded what was missing.
       setMessage((current) => (current.startsWith("Not") ? "" : current));
     }

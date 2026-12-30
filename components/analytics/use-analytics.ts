@@ -129,7 +129,7 @@ export function useAnalytics(shownParts: readonly AnalyticsPart[]): {
   }, [hasNoOrganization, store]);
 
   // Signed out or without an organization: nothing is asked until a load the
-  // reader starts succeeds. The stream ends too, and the timer takes over then.
+  // reader starts. The stream ends too, and the timer takes over then.
   useEffect(() => {
     if (gate) {
       streamFailedRef.current = true;
@@ -249,7 +249,7 @@ export function useAnalytics(shownParts: readonly AnalyticsPart[]): {
       };
       const baseQuery = buildQuery({ ...period, projectId });
       const shownPage = store.get(analyticsRunsAtom)?.page;
-      const showsTheseFilters =
+      const showsTheseFilters = (): boolean =>
         store.get(analyticsRunsErrorAtom) === null &&
         store.get(analyticsRuns.view).filters === filters;
       abort("rows");
@@ -301,14 +301,16 @@ export function useAnalytics(shownParts: readonly AnalyticsPart[]): {
               isWanted: () => store.get(analyticsRunsAtom)?.page === shownPage,
               onLoaded: () => store.set(analyticsRunsErrorAtom, null),
               onFailed: (message) => {
-                if (showsTheseFilters) {
+                if (showsTheseFilters()) {
                   return false;
                 }
                 // The old list's page and total are not this request's.
-                store.set(
-                  analyticsRunsErrorAtom,
-                  message === null ? null : { message, page }
-                );
+                // An update without a message keeps asking for the late page.
+                if (message !== null) {
+                  store.set(analyticsRunsErrorAtom, { message, page });
+                } else if (byReader) {
+                  store.set(analyticsRunsErrorAtom, null);
+                }
                 return true;
               },
             },

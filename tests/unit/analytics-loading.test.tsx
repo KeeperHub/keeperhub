@@ -713,8 +713,44 @@ describe("the requests", () => {
       await wait(0);
       expect(stateOf("runs")).toBe("failed");
       expect(text()).not.toContain("run-24h");
+      expect(spoken()).toBe("Not all loaded.");
     }
   );
+
+  it("asked with Refresh forget a later page that failed", async () => {
+    await open();
+    const failing = (status: number) => ({
+      runs: () => Response.json({ error: "Late" }, { status }),
+    });
+    answers = failing(503);
+    await next();
+    await wait(0);
+    expect(text()).toContain("Late");
+    answers = failing(500);
+    await act(async () => refreshButton().click());
+    await wait(0);
+    expect(stateOf("runs")).toBe("failed");
+    expect(text()).not.toContain("Late");
+  });
+
+  it("for another filter keep a page that was read before the failure", async () => {
+    await open();
+    answers = { runs: () => new Response(null, { status: 500 }) };
+    delays = { runs: 5000 };
+    await act(async () => store.set(analyticsNetworkFiltersAtom, ["1"]));
+    answers = {};
+    delays = {};
+    await wait(1);
+    await next();
+    await wait(1);
+    await act(async () =>
+      container
+        .querySelector<HTMLElement>('[aria-label="Previous page"]')
+        ?.click()
+    );
+    await wait(6000);
+    expect(stateOf("runs")).toBe("loaded");
+  });
 
   it("for another filter leave the running cards and charts alone", async () => {
     slowly(20_000);

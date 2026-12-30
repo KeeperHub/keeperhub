@@ -73,15 +73,14 @@ function PendingCard({
   head,
   failure,
   isFirst,
-  note,
 }: {
-  /** The first one has a line under its number, and keeps the room for it. */
+  /** Has a line under its number, which also explains a long wait. */
   isFirst: boolean;
   head: (typeof CARD_HEADS)[keyof typeof CARD_HEADS];
   /** Null while it loads. */
   failure: PartFailure | null;
-  note?: string | null;
 }): ReactNode {
+  const waitStage = useAtomValue(analyticsWaitStageAtom);
   return (
     <Card>
       <CardContent className="pt-0">
@@ -103,7 +102,9 @@ function PendingCard({
             ) : (
               <div className="h-8 w-24 animate-pulse rounded bg-muted motion-reduce:animate-none xl:h-7" />
             )}
-            {note ? <p className="text-xs">{note}</p> : null}
+            {isFirst && !failure && waitStage === 2 ? (
+              <p className="text-xs">A lot of data can take longer.</p>
+            ) : null}
           </div>
           <div
             className={cn(
@@ -262,7 +263,6 @@ export function KpiCard({
 
 export function KpiCards(): ReactNode {
   const { data: summary, state, failure } = useAtomValue(analyticsCards.view);
-  const waitStage = useAtomValue(analyticsWaitStageAtom);
   const range = useAtomValue(analyticsRangeAtom);
 
   const cards = useMemo(() => {
@@ -396,11 +396,6 @@ export function KpiCards(): ReactNode {
               head={head}
               isFirst={index === 0}
               key={head.label}
-              note={
-                index === 0 && state === "loading" && waitStage === 2
-                  ? "A lot of data can take longer."
-                  : null
-              }
             />
           ))}
       {cards?.map((card) => (

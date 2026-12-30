@@ -774,8 +774,13 @@ describe("rows that are not finished", () => {
     act(() => streams.at(-1)?.onerror?.());
     store.set(analyticsRunsAtom, null);
     store.set(analyticsRunsErrorAtom, { message: "Too long", page: 3 });
+    vi.mocked(fetch).mockResolvedValue(new Response(null, { status: 500 }));
     await wait();
     expect(asked("/runs?")[0]).toContain("page=3");
+    // A failure without a message does not forget the page.
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(asked("/runs?").length).toBeGreaterThan(1);
+    expect(asked("/runs?").at(-1)).toContain("page=3");
   });
 
   it("ask nothing more once the page has closed", async () => {
