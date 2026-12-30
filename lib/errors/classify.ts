@@ -461,11 +461,11 @@ const RULES: readonly Rule[] = [
     errorType: ExecutionErrorType.USER,
     code: null,
   },
-  // Typed-data signing against a chain the platform does not support -- the
-  // author picked it. Anchored on the field name for the same reason as the
-  // rules above: the phrase can appear inside a quoted provider response.
+  // Typed data that the Sign Typed Data step does not support -- the author
+  // wrote it. Anchored for the same reason as the rules above.
   {
-    pattern: /^typedData\.domain\.chainId\b.*is not a supported chain/i,
+    pattern:
+      /^(Refusing to sign [\s\S]*This step signs Snapshot votes only|This Snapshot vote does not match the supported format:|typedData (is not valid JSON|must be an object|payload exceeds))/,
     errorCategory: ErrorCategory.VALIDATION,
     errorType: ExecutionErrorType.USER,
     code: null,

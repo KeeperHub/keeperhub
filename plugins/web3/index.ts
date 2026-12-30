@@ -2419,7 +2419,7 @@ const web3Plugin: IntegrationPlugin = {
       slug: "sign-typed-data",
       label: "Sign Typed Data (EIP-712)",
       description:
-        "Produce an EIP-712 signature over a typed-data payload using the org's Turnkey-backed wallet, for off-chain signed intents. Fund-moving authorizations (permits, transfer authorizations, delegations) are refused on this step.",
+        "Sign a Snapshot vote with your organization's wallet. Other kinds of typed data are refused.",
       category: "Web3",
       requiresCredentials: true,
       stepFunction: "signTypedDataStep",
@@ -2455,7 +2455,9 @@ const web3Plugin: IntegrationPlugin = {
           label: "EIP-712 Typed Data",
           type: "json-editor",
           placeholder:
-            '{"domain": {...}, "types": {...}, "primaryType": "...", "message": {...}}',
+            '{"domain": {"name": "snapshot", "version": "0.1.4"}, "types": {"Vote": [...]}, "primaryType": "Vote", "message": {...}}',
+          helpTip:
+            "A Snapshot vote as JSON, with domain, types, primaryType and message. Other kinds are refused.",
           required: true,
         },
       ],

@@ -895,13 +895,13 @@ Write data to a smart contract (state-changing functions)
 
 Action type: `web3/sign-typed-data`. Connection: required (`web3`).
 
-Produce an EIP-712 signature over a typed-data payload using the org's Turnkey-backed wallet, for off-chain signed intents. Fund-moving authorizations (permits, transfer authorizations, delegations) are refused on this step.
+Sign a Snapshot vote with your organization's wallet. Other kinds of typed data are refused.
 
 ### Inputs
 
 | Field | Type | Required | Default | Allowed values | Description |
 | --- | --- | --- | --- | --- | --- |
-| `typedData` | `string` | Yes |  |  | EIP-712 Typed Data. |
+| `typedData` | `string` | Yes |  |  | EIP-712 Typed Data. A Snapshot vote as JSON, with domain, types, primaryType and message. Other kinds are refused. |
 
 ### Outputs
 

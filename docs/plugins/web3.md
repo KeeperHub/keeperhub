@@ -27,7 +27,7 @@ Interact with EVM-compatible blockchain networks and Solana. Read-only actions w
 | Check ERC20 Allowance | Web3 | No | Check the current token spending allowance granted to a spender |
 | Query Contract Events | Web3 | No | Query historical smart contract events across a block range, for one event, for several events across several contracts, or for one event across a list of contracts known at run time, optionally filtered by indexed argument values |
 | Query Transaction History | Web3 | No | Query historical transactions by function call with optional argument filtering |
-| Sign Typed Data (EIP-712) | Web3 | Wallet | Produce an EIP-712 signature over a typed-data payload for off-chain signed intents |
+| Sign Typed Data (EIP-712) | Web3 | Wallet | Sign a Snapshot vote with your organization's wallet |
 | Decode Calldata | Security | No | Decode raw calldata into human-readable function calls |
 | Assess Transaction Risk | Security | No | AI-powered risk scoring with built-in DeFi rules |
 
@@ -1136,13 +1136,79 @@ Schedule (daily)
 
 ## Sign Typed Data (EIP-712)
 
-Produce an EIP-712 signature over a typed-data payload using your organization's Turnkey wallet, for off-chain signed intents. Fund-moving authorizations (permits, transfer authorizations, delegations) are refused on this action.
+Sign a [Snapshot](https://snapshot.box) vote with your organization's wallet. The action only signs: send the signature to Snapshot in a later step. Other kinds of typed data are refused with the code `VALIDATION`. To ask for another kind, contact KeeperHub support.
 
 **Inputs:** EIP-712 Typed Data (JSON with `domain`, `types`, `primaryType`, and `message`)
 
 **Outputs:** `success`, `signature` (65-byte 0x-prefixed signature), `signer` (checksummed signer address), `error`, `code` (`VALIDATION`, `NO_WALLET`, `POLICY_BLOCKED`, `UPSTREAM`, or `UNKNOWN`)
 
-**When to use:** Sign off-chain intents such as order commitments or attestations that a downstream service verifies. Not for fund-moving permits or transfer authorizations, which are refused.
+**When to use:** Cast an off-chain governance vote from a workflow.
+
+The vote has to match the format below exactly: the same domain, and the same fields in the same order. All eight message fields are required, but `reason`, `app` and `metadata` may be empty text. Leave out any other field, such as `privacy`.
+
+The type of `choice` depends on the voting system of the proposal:
+
+| Voting system | Type of `choice` | Example |
+|---|---|---|
+| Single choice, basic | `uint32` | `1` |
+| Approval, ranked choice, Copeland | `uint32[]` | `[2, 1]` |
+| Weighted, quadratic | `string` | `"{\"1\": 60, \"2\": 40}"` |
+| Private (encrypted) | `string` | The choice, encrypted before this step |
+
+For another voting system, change both the type of `choice` in `types` and its value in `message`.
+
+**Example workflow:**
+
+1. **Run Code** builds the vote once, so the signed timestamp and the sent one are the same. `from` is the address of your organization's wallet (EOA), written as the wallet page shows it. A Safe cannot vote this way.
+
+```javascript
+return {
+  domain: { name: "snapshot", version: "0.1.4" },
+  types: {
+    Vote: [
+      { name: "from", type: "string" },
+      { name: "space", type: "string" },
+      { name: "timestamp", type: "uint64" },
+      { name: "proposal", type: "string" },
+      { name: "choice", type: "uint32" },
+      { name: "reason", type: "string" },
+      { name: "app", type: "string" },
+      { name: "metadata", type: "string" },
+    ],
+  },
+  message: {
+    from: "0xYourOrganizationWallet",
+    space: "example.eth",
+    timestamp: Math.floor(Date.now() / 1000),
+    proposal: "0xProposalId",
+    choice: 1,
+    reason: "",
+    app: "",
+    metadata: "{}",
+  },
+};
+```
+
+2. **Sign Typed Data** signs it:
+
+```
+{
+  "domain": {{@vote:Run Code.result.domain}},
+  "types": {{@vote:Run Code.result.types}},
+  "primaryType": "Vote",
+  "message": {{@vote:Run Code.result.message}}
+}
+```
+
+3. **HTTP Request** sends a `POST` to Snapshot's sequencer, `https://seq.snapshot.org`, with the header `{"Content-Type": "application/json"}`. The body leaves out `primaryType`:
+
+```
+{
+  "address": "{{@sign:Sign Typed Data.signer}}",
+  "sig": "{{@sign:Sign Typed Data.signature}}",
+  "data": {{@vote:Run Code.result}}
+}
+```
 
 ---
 
