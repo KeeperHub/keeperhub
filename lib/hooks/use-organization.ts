@@ -88,6 +88,15 @@ function whenActiveOrgShows(
   });
 }
 
+// Switches this tab has under way, so a tab following the session does not
+// also act on its own switch.
+let switchesInFlight = 0;
+
+/** Whether this tab is in the middle of switching organizations itself. */
+export function isSwitchingOrganization(): boolean {
+  return switchesInFlight > 0;
+}
+
 /** The active org's id as the auth client holds it now, not as last rendered. */
 export function currentActiveOrgId(): string | undefined {
   return authClient.$store.atoms.activeOrganization.get().data?.id;
@@ -139,45 +148,10 @@ export function useOrganization() {
     [refetch]
   );
 
-  // Resolves to whether the switch took: the auth client reports a failure
-  // instead of throwing. A failed switch changes nothing here.
-  // `fromPath`: the page to switch from, for a caller already leaving the
-  // one shown.
-  const switchOrganization = useCallback(
-    async (orgId: string, fromPath?: string): Promise<boolean> => {
-      const { error: switchError } = await authClient.organization.setActive({
-        organizationId: orgId,
-      });
-      if (switchError) {
-        return false;
-      }
-      // Resolves once the new org is the one shown (or its wait is over),
-      // so callers (and the switchers waiting on them) never act on a page
-      // with no org active. A refresh that did not show it (a blip, or one
-      // that hangs) is asked for again, a little later, with a request of
-      // its own, all within SHOW_TOTAL_LIMIT_MS. The server has switched
-      // either way, and every request now runs as the new org, so the
-      // switch is made; whether the page shows it, the caller reads from
-      // the auth client (the switch runner says when it does not).
-      const deadline = Date.now() + SHOW_TOTAL_LIMIT_MS;
-      const waitFor = (askAfterMs: number, ask: boolean): Promise<boolean> =>
-        whenActiveOrgShows(orgId, refetch, {
-          askAfterMs,
-          ask,
-          limitMs: Math.min(
-            SHOW_WAIT_LIMIT_MS,
-            Math.max(0, deadline - Date.now())
-          ),
-        });
-      // First the refresh the auth client starts itself after setActive.
-      let shown = await waitFor(OWN_REFRESH_GRACE_MS, false);
-      for (const delay of SHOW_RETRY_DELAYS_MS) {
-        if (shown || deadline - Date.now() <= delay) {
-          break;
-        }
-        await new Promise((resolve) => setTimeout(resolve, delay));
-        shown = await waitFor(0, true);
-      }
+  // Brings the page to `orgId` once the server has switched to it: clears
+  // the previous org's state and moves off pages that belong to it.
+  const applySwitch = useCallback(
+    async (orgId: string, fromPath?: string): Promise<void> => {
       const open = (href: string, replace: boolean): void => {
         if (replace) {
           router.replace(href);
@@ -208,14 +182,14 @@ export function useOrganization() {
         } else {
           reload();
         }
-        return true;
+        return;
       }
 
       // Stay on non-workflow pages (e.g. /analytics, /hub, /billing) after switching orgs
       const isWorkflowPage = pathname.startsWith("/workflows/");
       if (!isWorkflowPage) {
         reload();
-        return true;
+        return;
       }
 
       try {
@@ -230,9 +204,72 @@ export function useOrganization() {
         );
         open("/", true);
       }
-      return true;
     },
-    [refetch, router, resetWorkflowStateForOrgSwitch, setAnalyticsProjectId]
+    [router, resetWorkflowStateForOrgSwitch, setAnalyticsProjectId]
+  );
+
+  // Resolves to whether the switch took: the auth client reports a failure
+  // instead of throwing. A failed switch changes nothing here.
+  // `fromPath`: the page to switch from, for a caller already leaving the
+  // one shown.
+  const switchOrganization = useCallback(
+    async (orgId: string, fromPath?: string): Promise<boolean> => {
+      switchesInFlight++;
+      try {
+        const { error: switchError } = await authClient.organization.setActive({
+          organizationId: orgId,
+        });
+        if (switchError) {
+          return false;
+        }
+        // Resolves once the new org is the one shown (or its wait is over),
+        // so callers (and the switchers waiting on them) never act on a page
+        // with no org active. A refresh that did not show it (a blip, or one
+        // that hangs) is asked for again, a little later, with a request of
+        // its own, all within SHOW_TOTAL_LIMIT_MS. The server has switched
+        // either way, and every request now runs as the new org, so the
+        // switch is made; whether the page shows it, the caller reads from
+        // the auth client (the switch runner says when it does not).
+        const deadline = Date.now() + SHOW_TOTAL_LIMIT_MS;
+        const waitFor = (askAfterMs: number, ask: boolean): Promise<boolean> =>
+          whenActiveOrgShows(orgId, refetch, {
+            askAfterMs,
+            ask,
+            limitMs: Math.min(
+              SHOW_WAIT_LIMIT_MS,
+              Math.max(0, deadline - Date.now())
+            ),
+          });
+        // First the refresh the auth client starts itself after setActive.
+        let shown = await waitFor(OWN_REFRESH_GRACE_MS, false);
+        for (const delay of SHOW_RETRY_DELAYS_MS) {
+          if (shown || deadline - Date.now() <= delay) {
+            break;
+          }
+          await new Promise((resolve) => setTimeout(resolve, delay));
+          shown = await waitFor(0, true);
+        }
+        await applySwitch(orgId, fromPath);
+        return true;
+      } finally {
+        switchesInFlight--;
+      }
+    },
+    [refetch, applySwitch]
+  );
+
+  // Follows a switch made in another tab or on another device: the server's
+  // session already points at `orgId`, so this tab only catches up.
+  const followOrganization = useCallback(
+    async (orgId: string): Promise<void> => {
+      await whenActiveOrgShows(orgId, refetch, {
+        askAfterMs: 0,
+        ask: true,
+        limitMs: SHOW_WAIT_LIMIT_MS,
+      });
+      await applySwitch(orgId);
+    },
+    [refetch, applySwitch]
   );
 
   return {
@@ -242,6 +279,7 @@ export function useOrganization() {
     // The active org could not be loaded, though there may be one.
     loadFailed: couldNotLoad(error),
     switchOrganization,
+    followOrganization,
     refetch, // Keep exposing refetch for direct use
   };
 }
