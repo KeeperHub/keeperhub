@@ -11,7 +11,7 @@ The Analytics API provides insights into workflow and direct execution performan
 
 All analytics routes accept either a session cookie or an organization API key (`Authorization: Bearer $KEEPERHUB_API_KEY`) except the two that are session-only:
 
-- **`GET /api/analytics/summary`**, **`GET /api/analytics/time-series`**, **`GET /api/analytics/networks`**, **`GET /api/analytics/rpc-usage`**, **`GET /api/analytics/runs`**, and **`GET /api/analytics/spend-cap`** accept a `kh_` organization key with the `mcp:read` scope. A legacy key with no scope is admitted (an unscoped key means full access). A session caller carries no scope and is unaffected - the scope gate applies to key callers only.
+- **`GET /api/analytics/summary`**, **`GET /api/analytics/time-series`**, **`GET /api/analytics/networks`**, **`GET /api/analytics/rpc-usage`**, **`GET /api/analytics/run-times`**, **`GET /api/analytics/runs`**, and **`GET /api/analytics/spend-cap`** accept a `kh_` organization key with the `mcp:read` scope. A legacy key with no scope is admitted (an unscoped key means full access). A session caller carries no scope and is unaffected - the scope gate applies to key callers only.
 - **`GET /api/analytics/stream`** is session-only: it is a server-sent-events feed consumed by a browser `EventSource`, which cannot send an `Authorization` header, so a key has no way to use it.
 - **`GET /api/analytics/runs/{executionId}/steps`** is session-only: it reads the caller's organization from the session.
 
@@ -28,8 +28,8 @@ Returns aggregated analytics for the organization including run counts, success 
 | Parameter | Type | Description |
 |-----------|------|-------------|
 | `range` | string | Time range: `1h`, `24h`, `7d`, `30d`, `custom` (default: `24h`). An unrecognised value is not rejected: `?range=90d` falls through to the `24h` offset |
-| `customStart` | string | ISO timestamp for custom range start |
-| `customEnd` | string | ISO timestamp for custom range end |
+| `customStart` | string | ISO timestamp for custom range start. Without it the range starts 24 hours ago |
+| `customEnd` | string | ISO timestamp for custom range end (default: now) |
 | `projectId` | string | Restrict the figures to one workflow project. It also removes direct executions from the response entirely, so `totalRuns` and `totalGasWei` lose their direct half. `sponsoredGasWei` is workflow-only on every request and has no direct half to lose: the parameter narrows it to the project rather than halving it |
 
 ### Response
@@ -170,8 +170,8 @@ Usage is recorded per hour, so buckets are never narrower than one hour, and a w
 | Parameter | Type | Description |
 |-----------|------|-------------|
 | `range` | string | Time range: `1h`, `24h`, `7d`, `30d`, `custom` (default: `24h`) |
-| `customStart` | string | ISO timestamp for custom range start |
-| `customEnd` | string | ISO timestamp for custom range end |
+| `customStart` | string | ISO timestamp for custom range start. Without it the range starts 24 hours ago |
+| `customEnd` | string | ISO timestamp for custom range end (default: now) |
 | `tz` | string | IANA time zone the buckets are truncated in (default: `UTC`) |
 
 ### Response
@@ -231,7 +231,101 @@ Usage is recorded per hour, so buckets are never narrower than one hour, and a w
 }
 ```
 
-`origin` is `org` for the organization's own endpoints and `platform` for KeeperHub endpoints, which carry `configId: null`. A breakdown row whose endpoint was removed keeps its usage with `configName: null` and `configRemoved: true`. `avgLatencyMs` and `maxLatencyMs` are `null` when there were no requests. `ownRpcOnlyChains` lists each chain on which the organization currently uses its own endpoints only, with the requests KeeperHub endpoints served on that chain in the range; `platformRequests` is expected to be `0` for each of them.
+`origin` is `org` for the organization's own endpoints and `platform` for KeeperHub endpoints, which carry `configId: null`. A breakdown row whose endpoint was removed keeps its usage with `configName: null` and `configRemoved: true`. `avgLatencyMs` and `maxLatencyMs` are `null` when there were no requests; `avgLatencyMs` can have decimals. `ownRpcOnlyChains` lists each chain on which the organization currently uses its own endpoints only, with the requests KeeperHub endpoints served on that chain in the range; `platformRequests` is expected to be `0` for each of them.
+
+## Get Run Times
+
+```http
+GET /api/analytics/run-times
+```
+
+Returns how long workflow runs waited before their first step (startup), how long their steps took (execution), or both together (total): averages, slowest runs and slowest workflows. See [run times](/api/executions#run-times) for what each length includes.
+
+It counts workflow runs created in the range that started and have ended. Direct executions, runs that never started and older runs without a recorded start are left out, so the averages can differ from `avgDurationMs` in the summary. A run whose `startupMs` is `null`, for example because it is not known when it was triggered, counts only for `metric=execution`. With that metric, `averageStartupMs` is the average of the runs whose startup is known, or `null`.
+
+### Query Parameters
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `metric` | string | Required. `startup`, `execution` or `total`. Any other value is answered with `400` |
+| `range` | string | Time range: `1h`, `24h`, `7d`, `30d`, `custom` (default: `24h`) |
+| `customStart` | string | ISO timestamp for custom range start. Without it the range starts 24 hours ago |
+| `customEnd` | string | ISO timestamp for custom range end (default: now) |
+| `tz` | string | IANA time zone the buckets are truncated in (default: `UTC`) |
+| `projectId` | string | Restrict the answer to one workflow project. An unknown project gives an empty answer |
+
+### Response
+
+```json
+{
+  "metric": "startup",
+  "recordedSince": "2025-11-01T08:00:00.000Z",
+  "runCount": 1284,
+  "averageMs": 12640,
+  "averageStartupMs": 12640,
+  "averageExecutionMs": 1930,
+  "previousAverageMs": 13040,
+  "previousAverageStartupMs": 13040,
+  "previousAverageExecutionMs": 1980,
+  "slowestRun": {
+    "executionId": "hjsuassmcb19zvfpzi38r",
+    "workflowId": "y3y0xneior3njl90uoyih",
+    "workflowName": "Rebalance vault",
+    "createdAt": "2026-01-09T10:00:00.000Z",
+    "ms": 38000
+  },
+  "intervalMs": 86400000,
+  "buckets": [
+    {
+      "timestamp": "2026-01-01T00:00:00.000Z",
+      "runCount": 0,
+      "averageStartupMs": null,
+      "averageExecutionMs": null,
+      "slowestRun": null
+    }
+  ],
+  "slowestWorkflows": [
+    {
+      "workflowId": "y3y0xneior3njl90uoyih",
+      "workflowName": "Rebalance vault",
+      "runCount": 168,
+      "averageMs": 21000,
+      "averageStartupMs": 21000,
+      "averageExecutionMs": 1400,
+      "previousAverageMs": 21800,
+      "previousAverageStartupMs": 21800,
+      "previousAverageExecutionMs": 1500,
+      "slowestRun": {
+        "executionId": "hjsuassmcb19zvfpzi38r",
+        "workflowId": "y3y0xneior3njl90uoyih",
+        "workflowName": "Rebalance vault",
+        "createdAt": "2026-01-09T10:00:00.000Z",
+        "ms": 38000
+      },
+      "lowLatencyRequestedCount": 0,
+      "lowLatencyUsedCount": 0
+    }
+  ],
+  "couldUseLowLatency": { "runCount": 974, "averageRunnerStartMs": 10200 },
+  "neverStartedCount": 2,
+  "lowLatencyRequestedCount": 261,
+  "lowLatencyUsedCount": 215
+}
+```
+
+All lengths are in milliseconds, and averages can have decimals. `averageMs` and every `ms` are of the chosen `metric`.
+
+| Field | Description |
+|-------|-------------|
+| `recordedSince` | The organization's first run with a recorded start, or `null` when there is none |
+| `previousAverageMs`, `previousAverageStartupMs`, `previousAverageExecutionMs` | The averages of the period just before, or `null` while that period begins before `recordedSince` or has no runs. With `metric=execution`, `previousAverageStartupMs` is also `null` when no startup of that period is known |
+| `buckets` | The same time steps as the time series endpoint. A step without runs has `null` averages |
+| `slowestWorkflows` | Up to five workflows with the highest average |
+| `couldUseLowLatency` | Only for `startup`. Runs that would have been able to use Low latency but did not have it on, or not in their plan, and how long their runner took to start. Like the graph, it counts only runs whose `startupMs` is known |
+| `neverStartedCount` | Only for `startup`. Runs that failed or were cancelled before their first step. Refused and skipped runs are not counted, nor are runs before `recordedSince` |
+| `lowLatencyRequestedCount`, `lowLatencyUsedCount` | Runs with Low latency on, and how many of them used it. On the whole answer only for `startup`. For `startup` and `total` they count only runs whose `startupMs` is known |
+
+A request that takes longer than 5 seconds is stopped and answered with `503` and `This took too long. Choose a shorter range.`
 
 ## List Runs
 
@@ -246,8 +340,8 @@ Returns a unified list of both workflow executions and direct executions with pa
 | Parameter | Type | Description |
 |-----------|------|-------------|
 | `range` | string | Time range filter (same as summary) |
-| `customStart` | string | ISO timestamp for custom range start |
-| `customEnd` | string | ISO timestamp for custom range end |
+| `customStart` | string | ISO timestamp for custom range start. Without it the range starts 24 hours ago |
+| `customEnd` | string | ISO timestamp for custom range end (default: now) |
 | `status` | string | Filter by status. Repeatable. One of `pending`, `running`, `success`, `error`, `system_error`, `external_error`, `provider_error`, `skipped`, `not_landed`, `cancelled` |
 | `source` | string | Filter by source: `workflow`, `direct`. Repeatable |
 | `network` | string | Restrict to these networks. Repeatable |
@@ -255,10 +349,17 @@ Returns a unified list of both workflow executions and direct executions with pa
 | `gas` | string | How the run's gas was paid: `sponsored`, `wallet` or `free`. Repeatable. Any other value is dropped rather than refused, so `?gas=8453` returns the unfiltered list with no error: filter by chain with `network` above |
 | `durationMin` | number | Only runs at or above this duration, in milliseconds |
 | `durationMax` | number | Only runs strictly below this duration, in milliseconds. The bound is exclusive: a run of exactly this duration is not returned |
+| `startType` | string | How the run started: `low-latency`, `standard` or `in-process`. Repeatable. A run that has not started is matched by its setting |
+| `lowLatencyMissed` | string | `true`: only runs that had Low latency on but got Standard latency. Runs whose `startType` is not known are not found. Together with `startType`, runs that match either |
+| `startupMin` | number | Only runs whose startup took at least this, in milliseconds. For a run that has not started, the time until now or until it stopped. A run whose startup is not known is not found |
+| `startupMax` | number | Only runs whose startup took less than this, in milliseconds. A run whose startup is not known is not found |
+| `executionMin` | number | Only runs whose `executionMs` is at or above this. A run that has not ended has no `executionMs` and is not found. It differs from `durationMin`, whose stored duration can include the wait of a run that timed out or was cancelled |
+| `executionMax` | number | Only runs whose `executionMs` is below this |
+| `total` | string | `false` leaves the runs uncounted: `total` is then `null` |
 | `search` | string | Match on the run id and the workflow name for workflow runs, and the run id, type and network for direct runs. No column holding an error message is searched, so searching an error string returns an empty page. Truncated to 128 characters |
 | `limit` | number | Results per page (default: 50, capped at 100: a larger value is clamped rather than rejected) |
 | `cursor` | string | Pagination cursor from previous response |
-| `page` | number | One-based page number, an alternative to `cursor`. A value below 1, or one that is not a whole number, is ignored and the first page is served. A value above 200 is clamped to 200, so paging reaches the first 200 pages and further rows are reachable only with `cursor` |
+| `page` | number | One-based page number, an alternative to `cursor`. A value below 1, or one that is not a whole number, is ignored and the first page is served. A value above 200 is clamped to 200, so paging reaches the first 200 pages and further rows are reachable only with `cursor`. With `startType`, `lowLatencyMissed`, `startupMin` or `startupMax`, pages end at the newest 2,000 runs: a later page returns the last one again, and `cursor` reads further |
 | `projectId` | string | Restrict the listing to one workflow project. Direct executions are excluded rather than filtered |
 
 ### Response
@@ -309,7 +410,7 @@ Returns a unified list of both workflow executions and direct executions with pa
 }
 ```
 
-`startedAt`, not `createdAt`: a run is dated from when it started, and a run that
+`startedAt`, not `createdAt`: a run is dated from when it was created, and a run that
 has not finished carries `completedAt: null` and `durationMs: null`. `directType`
 is set on direct executions and `null` on workflow runs, where `source`,
 `workflowId` and `workflowName` carry the identity instead. It is not an enum and
@@ -365,6 +466,17 @@ holds `sentAt` (ISO time the alert was queued), `channels` (the methods it went
 to, such as `email` or `slack`) and `state` (`delivered`, `sending` or
 `failed`). On every other run the field is left out rather than sent as `null`.
 
+Every run also has the [run times](/api/executions#run-times): how long it waited
+before it started, how long it worked, and why it did not use Low latency. On a
+direct execution `startState` is `not_applicable`, `executionMs` equals
+`durationMs`, and the other run times are `null`. A run that has not started yet
+can already have the `status` `running`: `startState` `waiting` marks it.
+
+`startType`, `lowLatencyMissed`, `startupMin` and `startupMax` find workflow runs
+only, and no run that was refused or skipped before it started. A request with one
+of them that takes longer than 5 seconds is answered with `503`: choose a shorter
+range.
+
 ## Get Run Step Logs
 
 ```http
@@ -391,6 +503,7 @@ A bare array, with no envelope:
     "error": null,
     "iterationIndex": null,
     "forEachNodeId": null,
+    "canRunAtOnce": false,
     "network": null,
     "gasCostWei": null,
     "sponsored": false,
@@ -402,6 +515,8 @@ A bare array, with no envelope:
   }
 ]
 ```
+
+`canRunAtOnce` is `true` for a For Each step whose settings let its iterations run at the same time, and `false` for every other step.
 
 `rpcOrigin` says which endpoint served the step's RPC calls: `org` for one of the organization's own endpoints, named by `rpcConfigId` and `rpcConfigName`, or `platform` for KeeperHub. It is `null` for steps that made no RPC call. `rpcConfigName` is `null` when the endpoint has since been removed. `rpcFailedOver` is `true` when one of the step's own calls moved from the primary endpoint to the fallback.
 

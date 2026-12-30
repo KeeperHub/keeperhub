@@ -13,7 +13,7 @@ import {
 import { isCrossOrgTokenCaller } from "@/lib/middleware/org-binding";
 import { requireScope } from "@/lib/middleware/require-scope";
 import { isFailureAlertsEnabledForOrg } from "./rollout";
-import { SettingsError } from "./settings";
+import { SETTINGS_CONFLICT_CODES, SettingsError } from "./settings";
 
 type Authenticated = Exclude<DualAuthContext, { error: string }> & {
   userId: string;
@@ -127,14 +127,19 @@ export function requireManager(access: OrgAccess): NextResponse | null {
 export function settingsErrorResponse(error: unknown): NextResponse | null {
   if (error instanceof SettingsError) {
     return NextResponse.json(
-      { error: error.message },
+      error.code
+        ? { error: error.message, code: error.code }
+        : { error: error.message },
       { status: error.status }
     );
   }
   if (isUniqueViolation(error)) {
     // The same connection and destination twice in one list.
     return NextResponse.json(
-      { error: "That channel is already in the list." },
+      {
+        error: "That channel is already in the list.",
+        code: SETTINGS_CONFLICT_CODES.duplicateChannel,
+      },
       { status: 409 }
     );
   }

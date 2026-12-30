@@ -114,6 +114,7 @@ vi.mock("@/lib/workflow/store", async () => {
 
 import {
   activeOrgLoadFailed,
+  isSwitchingOrganization,
   useOrganization,
 } from "@/lib/hooks/use-organization";
 import { CURRENT_WORKFLOW_NAME } from "@/lib/workflow/current-workflow";
@@ -122,6 +123,8 @@ let container: HTMLDivElement;
 let root: Root;
 let switchOrganization: (orgId: string, fromPath?: string) => Promise<boolean> =
   () => Promise.resolve(false);
+let followOrganization: (orgId: string) => Promise<void> = () =>
+  Promise.resolve();
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -132,6 +135,7 @@ let loadFailed = false;
 function Probe(): null {
   const organization = useOrganization();
   switchOrganization = organization.switchOrganization;
+  followOrganization = organization.followOrganization;
   loadFailed = organization.loadFailed;
   return null;
 }
@@ -159,7 +163,32 @@ afterEach(() => {
   container.remove();
 });
 
+describe("followOrganization", () => {
+  it("catches up with a switch made elsewhere without switching again", async () => {
+    await followOrganization("org-2");
+    expect(mocks.setActive).not.toHaveBeenCalled();
+    expect(mocks.refetchActive).toHaveBeenCalled();
+    expect(mocks.resetEditor).toHaveBeenCalledOnce();
+    expect(mocks.refetchSidebar).toHaveBeenCalledWith({ orgChanged: true });
+    expect(mocks.refresh).toHaveBeenCalledOnce();
+  });
+});
+
 describe("switchOrganization", () => {
+  it("reports a switch under way until it ends", async () => {
+    let answer: (value: unknown) => void = () => undefined;
+    mocks.setActive.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      })
+    );
+    const switching = switchOrganization("org-2");
+    expect(isSwitchingOrganization()).toBe(true);
+    answer({ data: null, error: { message: "Forbidden", status: 403 } });
+    await switching;
+    expect(isSwitchingOrganization()).toBe(false);
+  });
+
   it("resolves true when the switch takes", async () => {
     mocks.setActive.mockResolvedValue({ data: { id: "org-2" }, error: null });
     expect(await switchOrganization("org-2")).toBe(true);

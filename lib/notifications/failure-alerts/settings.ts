@@ -444,11 +444,22 @@ export async function loadOrgSettingsView(
   };
 }
 
+/** Stable codes on a 409, so a client can tell the two conflicts apart without reading the message. */
+export const SETTINGS_CONFLICT_CODES = {
+  versionConflict: "VERSION_CONFLICT",
+  duplicateChannel: "DUPLICATE_CHANNEL",
+} as const;
+
+export type SettingsConflictCode =
+  (typeof SETTINGS_CONFLICT_CODES)[keyof typeof SETTINGS_CONFLICT_CODES];
+
 export class SettingsError extends Error {
   readonly status: number;
-  constructor(message: string, status = 400) {
+  readonly code: SettingsConflictCode | undefined;
+  constructor(message: string, status = 400, code?: SettingsConflictCode) {
     super(message);
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -874,7 +885,11 @@ const STALE_SAVE =
 /** Refuse a save made from an older copy, so it cannot undo someone else's change. */
 export function checkVersion(expected: number | null, current: number): void {
   if (expected !== null && expected !== current) {
-    throw new SettingsError(STALE_SAVE, 409);
+    throw new SettingsError(
+      STALE_SAVE,
+      409,
+      SETTINGS_CONFLICT_CODES.versionConflict
+    );
   }
 }
 

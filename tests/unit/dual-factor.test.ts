@@ -1,4 +1,3 @@
-import { createHmac } from "node:crypto";
 import { symmetricEncrypt } from "better-auth/crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -55,33 +54,10 @@ vi.mock("@/lib/mfa/dual-factor-rate-limit", () => ({
 }));
 
 import { requireDualFactor } from "@/lib/mfa/dual-factor";
+import { totpCode } from "../utils/totp";
 
 const SERVER_SECRET = "unit-test-server-secret-32-bytes-long";
 const TOTP_SECRET = "JBSWY3DPEHPK3PXP";
-const TOTP_PERIOD_SECONDS = 30;
-const TOTP_DIGITS = 6;
-
-/**
- * Generates the TOTP code that lib/security/totp-verify.ts will accept
- * for the current 30-second window. Same RFC 6238 algorithm; we
- * regenerate it here rather than importing to keep the test free of
- * a coupling that could mask a regression in the verify path.
- */
-function totpForNow(secret: string): string {
-  const step = Math.floor(Date.now() / 1000 / TOTP_PERIOD_SECONDS);
-  const buf = Buffer.alloc(8);
-  buf.writeBigUInt64BE(BigInt(step));
-  const hmac = createHmac("sha1", Buffer.from(secret, "utf8"))
-    .update(buf)
-    .digest();
-  const offset = (hmac.at(-1) ?? 0) & 0xf;
-  const truncated =
-    ((hmac[offset] & 0x7f) << 24) |
-    ((hmac[offset + 1] & 0xff) << 16) |
-    ((hmac[offset + 2] & 0xff) << 8) |
-    (hmac[offset + 3] & 0xff);
-  return (truncated % 10 ** TOTP_DIGITS).toString().padStart(TOTP_DIGITS, "0");
-}
 
 function selectChain(rows: unknown[]): {
   from: () => { where: () => { limit: () => Promise<unknown[]> } };
@@ -100,7 +76,12 @@ beforeEach(() => {
   vi.clearAllMocks();
   mockSendVerificationOTP.mockResolvedValue(true);
   mockInsert.mockReturnValue({ values: () => Promise.resolve(undefined) });
-  mockDelete.mockReturnValue({ where: () => Promise.resolve(undefined) });
+  mockDelete.mockReturnValue({
+    where: () =>
+      Object.assign(Promise.resolve(undefined), {
+        returning: () => Promise.resolve([{ id: "v1" }]),
+      }),
+  });
 });
 
 describe("requireDualFactor", () => {
@@ -133,7 +114,7 @@ describe("requireDualFactor", () => {
       userId: "user_1",
       email: "user@example.com",
       action: "oauth_mfa_finalize",
-      code: totpForNow(TOTP_SECRET),
+      code: totpCode(TOTP_SECRET),
       emailOtp: "123456",
       headers: new Headers(),
     });
@@ -205,7 +186,7 @@ describe("requireDualFactor", () => {
       userId: "user_4",
       email: "user@example.com",
       action: "oauth_mfa_finalize",
-      code: totpForNow(TOTP_SECRET),
+      code: totpCode(TOTP_SECRET),
       emailOtp: "123456",
       headers: new Headers(),
     });
@@ -215,6 +196,33 @@ describe("requireDualFactor", () => {
       status: 401,
       code: "email_code_invalid",
     });
+  });
+
+  it("asks for a new code when this one is used up", async () => {
+    const encrypt = (data: string) =>
+      symmetricEncrypt({ key: SERVER_SECRET, data });
+    mockSelect
+      .mockReturnValueOnce(
+        selectChain([{ secret: await encrypt(TOTP_SECRET) }])
+      )
+      .mockReturnValueOnce(
+        selectChain([{ id: "v1", value: await encrypt("123456") }])
+      );
+    mockDelete.mockReturnValue({
+      where: () => ({ returning: () => Promise.resolve([]) }),
+    });
+
+    const result = await requireDualFactor({
+      userId: "user_6",
+      email: "user@example.com",
+      action: "oauth_mfa_finalize",
+      code: totpCode(TOTP_SECRET),
+      emailOtp: "123456",
+      headers: new Headers(),
+    });
+
+    expect(result).toMatchObject({ status: 401, code: "email_code_invalid" });
+    expect(mockResetDualFactor).not.toHaveBeenCalled();
   });
 
   // F-003: the dual-factor gate must never write the user's live TOTP
@@ -227,7 +235,7 @@ describe("requireDualFactor", () => {
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {
       // swallow log output during the assertion
     });
-    const totp = totpForNow(TOTP_SECRET);
+    const totp = totpCode(TOTP_SECRET);
     const encSecret = await symmetricEncrypt({
       key: SERVER_SECRET,
       data: TOTP_SECRET,

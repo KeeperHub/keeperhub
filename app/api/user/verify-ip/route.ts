@@ -17,6 +17,7 @@ import {
 import { sendVerificationOTP } from "@/lib/email";
 import { HttpStatus } from "@/lib/http-status";
 import { ErrorCategory, logSystemError, logSystemWarn } from "@/lib/logging";
+import { consumeEmailCode } from "@/lib/mfa/consume-email-code";
 import {
   checkDualFactorRateLimit,
   resetDualFactor,
@@ -323,21 +324,9 @@ export async function POST(request: Request): Promise<NextResponse> {
 
   // Both factors verified and IP matches the cookie. Consume the
   // email-OTP row, mint a fully-MFA-verified session, and record the
-  // IP as trusted for this user. The hash-token wrapper applies to
+  // country as trusted for this user. The hash-token wrapper applies to
   // Better Auth's adapter calls, not direct Drizzle inserts, so hash
   // the token explicitly before storing.
-  try {
-    await db.delete(verifications).where(eq(verifications.id, row.id));
-  } catch (err) {
-    logSystemError(
-      ErrorCategory.DATABASE,
-      "[verify-ip] failed to consume email OTP row after success",
-      err,
-      { endpoint: "/api/user/verify-ip", user_id: decoded.payload.userId }
-    );
-  }
-  resetDualFactor(decoded.payload.userId, ACTION);
-
   const rawToken = randomBytes(32).toString("base64url");
   const tokenHash = hashSessionToken(rawToken);
   const expiresAt = new Date(Date.now() + DEFAULT_SESSION_TTL_MS);
@@ -357,8 +346,13 @@ export async function POST(request: Request): Promise<NextResponse> {
   );
 
   const trustedCountry = decoded.payload.country;
+  let codeUsed: boolean;
   try {
-    await db.transaction(async (tx) => {
+    // One transaction: if the session cannot be made, the code still works.
+    codeUsed = await db.transaction(async (tx) => {
+      if (!(await consumeEmailCode(row.id, tx))) {
+        return false;
+      }
       await tx.insert(sessions).values({
         id: sessionId,
         userId: decoded.payload.userId,
@@ -384,6 +378,7 @@ export async function POST(request: Request): Promise<NextResponse> {
             set: { lastSeenAt: new Date() },
           });
       }
+      return true;
     });
   } catch (err) {
     logSystemError(
@@ -397,6 +392,13 @@ export async function POST(request: Request): Promise<NextResponse> {
       { status: HttpStatus.INTERNAL_SERVER_ERROR }
     );
   }
+  if (!codeUsed) {
+    return NextResponse.json(
+      { error: "Invalid email code", code: "email_code_invalid" },
+      { status: HttpStatus.UNAUTHORIZED }
+    );
+  }
+  resetDualFactor(decoded.payload.userId, ACTION);
 
   // Warm the shared cache so every replica's next request is a hit, not a DB
   // read. Best-effort; the DB upsert above is the durable source of truth.

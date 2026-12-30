@@ -25,8 +25,8 @@ import { toCaip2 } from "@/lib/web3/turnkey-sponsorship-config";
  *   - `null` only for failures that are certain to have happened BEFORE
  *     anything was broadcast: an unsupported chain, an `ethSendTransaction`
  *     rejection that Turnkey returned without accepting the activity, or a
- *     terminal-failure status with no tx hash. Callers may safely fall back to
- *     direct signing.
+ *     FAILED or REJECTED status with no tx hash. Callers may safely fall back
+ *     to direct signing.
  *   - A transport failure or timeout on the send request is NOT one of those,
  *     because it cannot distinguish "not received" from "received and
  *     executing". It is reported as a pending error so the caller never
@@ -65,6 +65,12 @@ const TERMINAL_FAILURE_STATUSES = new Set([
   "TIMEOUT",
   "REVERTED",
 ]);
+
+// Terminal statuses that mean Turnkey refused before sending (Gas Station out
+// of funds, sponsorship cap, simulation failure). Only these may fall back to
+// direct signing. DROPPED, TIMEOUT and REVERTED can follow a broadcast, so the
+// signed transaction may still land and a direct-signed copy would double-send.
+const PRE_BROADCAST_FAILURE_STATUSES = new Set(["FAILED", "REJECTED"]);
 
 // gRPC status codes that mean Turnkey read the request and refused it before
 // any broadcast was attempted: bad arguments, no signing resource for the
@@ -249,6 +255,26 @@ async function pollForTxHash(
     // (included or reverted) as the node result, and never re-sends.
     if (hasHash) {
       return hash as Hex;
+    }
+
+    if (
+      terminalFailure &&
+      !PRE_BROADCAST_FAILURE_STATUSES.has(response.txStatus)
+    ) {
+      logSystemError(
+        ErrorCategory.EXTERNAL_SERVICE,
+        "[Turnkey Sponsorship] Transaction ended without a hash after it may have been sent",
+        new Error(response.txError ?? response.txStatus),
+        {
+          service: "turnkey",
+          send_transaction_status_id: sendTransactionStatusId,
+          tx_status: response.txStatus,
+        }
+      );
+      throw new SponsoredTxPendingError({
+        message: `Sponsored transaction ended as ${response.txStatus} without a hash; it may still land, not falling back to avoid a duplicate broadcast`,
+        sendTransactionStatusId,
+      });
     }
 
     if (terminalFailure) {

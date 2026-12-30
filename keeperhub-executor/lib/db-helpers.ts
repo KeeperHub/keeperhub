@@ -18,13 +18,19 @@ import {
   isErrorStatus,
   statusForErrorType,
 } from "../../lib/errors/execution-status";
-import { calculateTotalSteps } from "../../lib/workflow/executor/progress";
+import { initialProgressFields } from "../../lib/workflow/executor/progress";
 import type { NotExecutableReason } from "../../lib/workflow/not-executable";
 import { notSkipIfRunningWorkflow } from "../../lib/workflow/not-skip-if-running";
 import {
   markRunRefused,
   type RefusalCategory,
 } from "../../lib/workflow/refused-runs";
+import {
+  type ClaimTimes,
+  claimTimeFields,
+  type RunStart,
+  runnerStartFields,
+} from "../../lib/workflow/run-times";
 import type { WorkflowEdge, WorkflowNode } from "../../lib/workflow/store";
 import type { executeWorkflow } from "../../lib/workflow/executor/executor.workflow";
 import { toJsonSafe } from "./serialize";
@@ -164,7 +170,8 @@ export async function updateExecutionStatus(
   db: PostgresJsDatabase<DbSchema>,
   executionId: string,
   status: "running" | "success" | "error" | "cancelled",
-  result?: { output?: unknown; error?: string }
+  result?: { output?: unknown; error?: string },
+  start?: RunStart | null
 ): Promise<void> {
   // Classify the failure so the backstop row carries error_category /
   // error_type / error_code, exactly like the engine's own finalize
@@ -206,6 +213,9 @@ export async function updateExecutionStatus(
   }
   if (result?.error) {
     updateData.error = result.error;
+  }
+  if (status === "running" && start !== undefined) {
+    Object.assign(updateData, runnerStartFields(start));
   }
   if (classification) {
     updateData.errorCategory = classification.errorCategory;
@@ -353,7 +363,8 @@ export async function claimPhantomForExecution(
   db: PostgresJsDatabase<DbSchema>,
   executionId: string,
   input: Record<string, unknown>,
-  executedWorkflowHash: string
+  executedWorkflowHash: string,
+  times: { claim: ClaimTimes | null; lowLatencySetting: boolean | null }
 ): Promise<ClaimOutcome> {
   const result = await runClaimWithRetry(
     () =>
@@ -372,6 +383,8 @@ export async function claimPhantomForExecution(
           error: null,
           errorCode: null,
           completedAt: null,
+          lowLatencySetting: times.lowLatencySetting,
+          ...claimTimeFields(times.claim),
         })
         .where(
           and(
@@ -408,7 +421,8 @@ export async function claimPhantomForExecution(
  */
 export async function claimPendingForExecution(
   db: PostgresJsDatabase<DbSchema>,
-  executionId: string
+  executionId: string,
+  times: ClaimTimes | null
 ): Promise<ClaimOutcome> {
   const result = await runClaimWithRetry(
     () =>
@@ -420,6 +434,7 @@ export async function claimPendingForExecution(
           error: null,
           errorCode: null,
           completedAt: null,
+          ...claimTimeFields(times),
         })
         .where(
           and(
@@ -569,18 +584,9 @@ export async function initializeExecutionProgress(
   nodes: WorkflowNode[],
   edges: WorkflowEdge[]
 ): Promise<void> {
-  const totalSteps = calculateTotalSteps(nodes, edges);
   await db
     .update(workflowExecutions)
-    .set({
-      totalSteps: totalSteps.toString(),
-      completedSteps: "0",
-      executionTrace: [],
-      currentNodeId: null,
-      currentNodeName: null,
-      lastSuccessfulNodeId: null,
-      lastSuccessfulNodeName: null,
-    })
+    .set(initialProgressFields(nodes, edges))
     .where(eq(workflowExecutions.id, executionId));
 }
 

@@ -247,7 +247,7 @@ export function WhenToNotify({
             <span className="font-medium text-foreground">
               Kinds of failed runs
             </span>{" "}
-            (named as in Analytics):
+            (Analytics calls User "Failed" and System "System error"):
             <ul className="mt-1 list-disc space-y-1 pl-4">
               {FAILURE_KINDS.map((kind) => (
                 <li key={kind.key}>

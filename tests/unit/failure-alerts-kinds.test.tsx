@@ -70,7 +70,7 @@ describe("FailureKindsField", () => {
     expect(box("external").getAttribute("aria-checked")).toBe("false");
     expect(box("system").getAttribute("aria-checked")).toBe("true");
     expect(box("provider").getAttribute("aria-checked")).toBe("true");
-    for (const kind of ERROR_KINDS) {
+    for (const kind of FAILURE_KINDS) {
       expect(container.textContent).toContain(kind.label);
     }
     expect(container.querySelectorAll('[role="checkbox"]')).toHaveLength(

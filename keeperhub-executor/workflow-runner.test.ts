@@ -124,6 +124,20 @@ describe("handleGracefulShutdown", () => {
     vi.restoreAllMocks();
   });
 
+  it("records the start it was told", async () => {
+    vi.stubEnv("KH_START_TYPE", "standard");
+    vi.stubEnv("KH_START_FALLBACK_REASON", "none_free");
+    await loadRunner();
+    vi.unstubAllEnvs();
+    expect(mocks.updateExecutionStatus).toHaveBeenCalledWith(
+      expect.anything(),
+      "exec-1",
+      "running",
+      undefined,
+      { type: "standard", fallbackReason: "none_free" }
+    );
+  });
+
   it("ships the terminal counters after the status write and before exiting", async () => {
     mocks.shipMetricsToExecutor.mockResolvedValue(undefined);
     const onSigterm = await loadRunner();

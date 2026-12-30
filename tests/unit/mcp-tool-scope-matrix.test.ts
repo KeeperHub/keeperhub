@@ -26,6 +26,7 @@ const READ_SAFE = new Set<string>([
   "get_execution_status",
   "get_execution_logs",
   "list_executions",
+  "get_run_times",
   "validate_cron",
   "get_spending_limits",
   "list_action_schemas",

@@ -71,6 +71,19 @@ describe("getPreviousPeriodStart", () => {
     expect(isValid(end)).toBe(true);
   });
 
+  it("ends where an open-ended window starts, and is as long", () => {
+    const customStart = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+    const { start, end } = getPreviousPeriodStart(
+      "custom",
+      customStart.toISOString()
+    );
+    expect(end).toEqual(customStart);
+    const length = Date.now() - customStart.getTime();
+    expect(Math.abs(end.getTime() - start.getTime() - length)).toBeLessThan(
+      1000
+    );
+  });
+
   it("sits one window width before the window it is compared with", () => {
     const customStart = "2026-08-01T00:00:00.000Z";
     const customEnd = "2026-08-10T00:00:00.000Z";

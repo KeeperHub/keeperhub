@@ -952,7 +952,7 @@ async function writeContractCoreImpl(
 
       logUserError(
         ErrorCategory.TRANSACTION,
-        "[Write Contract] Sponsorship skipped (credits exhausted, chain unsupported, or client creation failed), falling back to direct signing",
+        "[Write Contract] Sponsorship skipped (credits exhausted, chain unsupported, client creation failed, or Turnkey refused before sending), falling back to direct signing",
         undefined,
         {
           plugin_name: "web3",

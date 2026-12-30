@@ -7,7 +7,9 @@ import { isDisposableEmailDomain } from "@/lib/auth-disposable-emails";
 import { DISPOSABLE_EMAIL_REJECTION_MESSAGE } from "@/lib/auth-disposable-emails-message";
 import { db } from "@/lib/db";
 import { verifications } from "@/lib/db/schema";
+import type { Tx } from "@/lib/db/tx";
 import { sendVerificationOTP } from "@/lib/email";
+import { consumeEmailCode } from "@/lib/mfa/consume-email-code";
 import {
   checkDualFactorRateLimit,
   resetDualFactor,
@@ -120,7 +122,7 @@ export type NewEmailCodeCheck =
   | { ok: true; rowId: string }
   | { ok: false; rateLimited: boolean };
 
-// Checks the code without consuming it; call consumeNewEmailCode after the change is applied.
+// Checks the code without consuming it; call consumeNewEmailCode with the change.
 export async function checkNewEmailCode(
   userId: string,
   newEmail: string,
@@ -159,10 +161,15 @@ export async function checkNewEmailCode(
   return { ok: false, rateLimited: false };
 }
 
+// False when the code is already used: do not apply the change.
 export async function consumeNewEmailCode(
   userId: string,
-  rowId: string
-): Promise<void> {
-  await db.delete(verifications).where(eq(verifications.id, rowId));
+  rowId: string,
+  tx: Tx
+): Promise<boolean> {
+  if (!(await consumeEmailCode(rowId, tx))) {
+    return false;
+  }
   resetDualFactor(userId, RATE_LIMIT_ACTION);
+  return true;
 }

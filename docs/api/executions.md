@@ -47,6 +47,68 @@ Every run also has `skipReason` and `waiting`. `skipReason` is `null` unless the
 
 A run's `input` or `output` larger than 1 MiB is returned as `{ "_truncated": true, "originalSize": <bytes>, "preview": "<first 1024 characters>" }` in place of the value.
 
+### Run times
+
+Every run also says how long it waited before it started and how long it then worked. The same fields are on each run of this list (both views), in the [status](#get-execution-status) response, on `execution` in the [logs](#get-execution-logs) response, in [List Runs](/api/analytics#list-runs), and in the MCP tools that wrap them.
+
+```json
+{
+  "startState": "started",
+  "trigger": "schedule",
+  "blockNumber": null,
+  "sourceAt": "2026-01-01T23:00:00.000Z",
+  "pickedUpAt": "2026-01-01T23:00:03.000Z",
+  "executionStartedAt": "2026-01-01T23:00:33.000Z",
+  "startupMs": 33000,
+  "triggerDelayMs": 2000,
+  "queueMs": 1000,
+  "runnerStartMs": 30000,
+  "executionMs": 900,
+  "startType": "standard",
+  "lowLatencyFallbackReason": "none_free",
+  "lowLatencySetting": null
+}
+```
+
+| Field | Meaning |
+|-------|---------|
+| `startState` | `started`; `waiting` (not started yet); `never_started` (it ended before its first step); `not_recorded` (no start time, for example a run from before these fields existed); `not_applicable` (a direct execution) |
+| `trigger` | What started the run: `schedule`, `block`, `slot` (a Solana block), `missed-slot`, `event` (also a Transfer trigger), `price`, `webhook`, `manual`, `api` (also MCP), or `null` when not known |
+| `blockNumber` | The block of a `block` run, or the slot of a `slot` run. `null` for every other run. A row that stands for many refused or skipped blocks has no number, and its `trigger` is always `block` |
+| `sourceAt` | When the thing that caused the run happened. See the table below |
+| `pickedUpAt` | When KeeperHub took the run from the queue |
+| `executionStartedAt` | When the run began to work |
+| `startupMs` | The whole wait, from `sourceAt` to `executionStartedAt`. For a run that never started, until it ended. A manual, webhook, API or MCP run has no `sourceAt`, so its wait counts from `startedAt`. For any other run without a usable `sourceAt` it is `null`, as it is while the run waits and when `startState` is `not_recorded` |
+| `triggerDelayMs` | The first part of the wait: until the run was created (`startedAt`) |
+| `queueMs` | The second part: until the run was picked up. For an `in-process` run, until it started. It never counts past `executionStartedAt`. For a run that never started, `null` when it is not known whether it was picked up |
+| `runnerStartMs` | The third part: until its own runner was ready |
+| `executionMs` | How long the run worked, including the time it waited for its transactions. `null` until it ends, and when it never started |
+| `startType` | `low-latency` (a warm runner), `standard` (a new runner), or `in-process` (no runner of its own). `null` means not known |
+| `lowLatencyFallbackReason` | Why a `standard` run did not use Low latency: `none_free` (no warm runner was available), `org_limited` (your organization had used all its Low latency runs for that minute), `not_entitled` (the plan does not include it), `unavailable` (no warm runners at that time), `other`, or `not_requested` (it could have used it, but the setting is off). `null` when it does not apply |
+| `lowLatencySetting` | Whether Low latency was on in the version the run belongs to. `null` when the trigger has no such setting, when the run did not come from its trigger, and on older runs. The list endpoints also return `null` once the run has started, because `startType` then says what it used |
+
+`null` always means missing, never 0. `startupMs` or a part can also be `null` when its times are the same or out of order, for example because clocks differ a little, or because the run was created only when it was picked up. A run refused or skipped before it started has no `startupMs` and no parts. A refused run, and the row that counts many skipped blocks, also have no `sourceAt`, `pickedUpAt`, `startType` or `lowLatencySetting`. An expired price signal is `skipped` too, but keeps its times. More values may be added to `trigger`, `startType` and `lowLatencyFallbackReason`.
+
+`status` stays the stored status. A run that has not started can already be `running`; `startState` `waiting` marks it. `duration` also keeps its meaning: for a run that was cancelled or timed out it includes the wait, and `executionMs` does not. Only when `startState` is `not_recorded` is `executionMs` the stored duration, which can then include the wait.
+
+`sourceAt` depends on the trigger. It is `null` when no usable time was available:
+
+| Trigger | `sourceAt` |
+|---------|------------|
+| Schedule | The time the run was due. A schedule set to "Every N minutes" is checked once a minute, so its runs can wait up to a minute for the check. A preset such as "Every 15 minutes" or a five-field cron expression hardly waits |
+| Block | The block's timestamp. The wait therefore includes the time the block needed to reach KeeperHub |
+| Block, for a missed slot | The start of the empty slot. The wait includes at least 4 seconds, in which KeeperHub waits for a late block |
+| Event, Transfer | The timestamp of the event's block. `null` when the node returns no usable one, as on Avalanche, and when the run started because a value crossed a limit |
+| Solana block and event | The block time the node returns, which is an estimate |
+| Pyth Price | The publish time of the price |
+| Manual, webhook, API, MCP | `null`. The wait counts from `startedAt` |
+
+What the longest part of a slow startup tells you:
+
+- **`triggerDelayMs`:** the block, event or price reached KeeperHub late, or the schedule waited for its check. A cron expression such as `*/5 * * * *` waits less than "Every N minutes". For a Block or Event trigger on your own RPC endpoint, a slow endpoint adds to it. A missed-slot run always has at least 4 seconds here.
+- **`queueMs`:** usually KeeperHub was starting many runs at that moment, which is common on the full hour. Move schedules that can run at any time a few minutes away from it.
+- **`runnerStartMs`:** for a `standard` run, a new runner had to start. For Schedule, Block, Event, Transfer and Pyth Price triggers you can turn on Low latency in the trigger's settings (`executionPriority` in the [trigger reference](/plugins/reference/triggers)), a paid plan feature. When it was already on, `lowLatencyFallbackReason` says why this run did not use it.
+
 ### Summary view and pagination
 
 Add `view=summary` for a lighter, paginated list. Each run omits `input`, `output` and `executionTrace`; read those per run from the [logs](#get-execution-logs) endpoint. The default response grows with the size of every run's output, so prefer this view when you only need status and progress.
@@ -91,7 +153,7 @@ Each summary run also has `gasCostWei`: the gas KeeperHub sponsored for the run 
 GET /api/workflows/executions/{executionId}/status
 ```
 
-Returns real-time execution status with progress tracking.
+Returns real-time execution status with progress tracking. The response also has the [run times](#run-times), left out of the example below.
 
 ### Response
 
@@ -131,7 +193,7 @@ Returns real-time execution status with progress tracking.
 }
 ```
 
-A `nodeStatuses` entry for a Write Contract step sent with Send as Bundle can also carry `outcome`: `"not-included"` when the step succeeded but its bundle was not included in any of its blocks (its `notIncludedReason` says why), `"skipped-in-flight"` when it sent nothing because an earlier bundle from the workflow could still land, `"landed-late"` when its bundle was missed but its transaction was mined later and the run re-settled (the run's `transactionHashes` then list it), and `"landed-late-reverted"` when that late transaction reverted (the run is then `error`), `"public-pending"` when a Bundle and public step's public copy was sent and is not mined yet (the run is then `unconfirmed`), and `"waiting"` when it sent nothing because its Not before time was still too far ahead, because KeeperHub had paused bundle sends (its output then has `paused: true`), or because KeeperHub could not check whether bundle sends are on (its output then has `switchUnread: true`); the run is then `skipped`, unless another bundle step in it sent a bundle. For a step that ran more than once through a loop back, `"landed-late"` has exceptions (see [Status Values](#status-values)). Once a late revert has made the run `error`, later late landings of its other steps are still recorded (the run's `transactionHashes` and fee) and those steps show `"landed-late"`; the run stays `error`. Its `status` stays `success`; the editor shows such a step as Not included, Skipped, Landed late, Reverted late (in red), Unconfirmed, Waiting, Bundles paused (when KeeperHub had paused bundle sends) or Not sent (when it could not check whether they are on) rather than plain green. More values may be added. The public read-only view carries `outcome` too.
+A `nodeStatuses` entry for a Write Contract step sent with Send as Bundle can also carry `outcome`: `"not-included"` when the step succeeded but its bundle was not included in any of its blocks (its `notIncludedReason` says why), `"skipped-in-flight"` when it sent nothing because an earlier bundle from the workflow could still land, `"landed-late"` when its bundle was missed but its transaction was mined later and the run re-settled (the run's `transactionHashes` then list it), and `"landed-late-reverted"` when that late transaction reverted (the run is then `error`), `"public-pending"` when a Bundle and public step's public copy was sent and is not mined yet (the run is then `unconfirmed`), and `"waiting"` when it sent nothing because its Not before time was still too far ahead, because KeeperHub had paused bundle sends (its output then has `paused: true`), or because KeeperHub could not check whether bundle sends are on (its output then has `switchUnread: true`); the run is then `skipped`, unless another bundle step in it sent a bundle. For a step that ran more than once through a loop back, `"landed-late"` has exceptions (see [Status Values](#status-values)). Once a late revert has made the run `error`, later late landings of its other steps are still recorded (the run's `transactionHashes` and fee) and those steps show `"landed-late"`; the run stays `error`. Its `status` stays `success`; the editor shows such a step as Not included, Skipped, Landed late, Reverted late (in red), Unconfirmed, Waiting, Bundles paused (when KeeperHub had paused bundle sends) or Not sent (when it could not check whether they are on) rather than plain green. More values may be added. The public read-only view carries `outcome` too, but not the run times.
 
 ### Status Values
 
@@ -231,7 +293,7 @@ Returns detailed per-node logs for an execution along with the execution row its
 
 `logs` is ordered by `timestamp` descending (most recent first).
 
-A step's `input`, `output` or `outputRaw` larger than 1 MiB is returned as `{ "_truncated": true, "originalSize": <bytes>, "preview": "<first 1024 characters>" }` in place of the value; the same limit applies when the step runs, so a step whose result would exceed it fails with an error naming the size.
+A step's `input`, `output` or `outputRaw` larger than 1 MiB is returned as `{ "_truncated": true, "originalSize": <bytes>, "preview": "<first 1024 characters>" }` in place of the value, and an output keeps its `transactionHash` and `chainId` beside those fields; the same limit applies when the step runs, so a step whose result would exceed it fails with an error naming the size.
 
 `error` is redacted when you read it here, on the execution and on each log entry. An http(s) or ws(s) URL is replaced whole with `[REDACTED-URL]` when it holds a user name or password, a query string, a fragment with a parameter (`#access_token=...`), an RPC provider host or a key-shaped path segment; in a log entry from a `web3/` step every http(s) and ws(s) URL is replaced. In other schemes the user name and password are masked and the host is kept (`postgres://[REDACTED]@host/...`). Other URLs, such as `https://docs.vendor.com/errors#rate-limit`, are returned unchanged.
 

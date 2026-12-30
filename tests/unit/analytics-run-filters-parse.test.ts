@@ -77,7 +77,7 @@ describe("buildRunsQuery", () => {
       sources: ["workflow"],
       networks: ["8453", "42161"],
       rpcEndpoints: ["platform", "cfg_1"],
-      duration: "over30s",
+      execution: "over30s",
       gas: ["wallet"],
       search: "nightly",
     });
@@ -88,8 +88,8 @@ describe("buildRunsQuery", () => {
     expect(parsed.sources).toEqual(["workflow"]);
     expect(parsed.networks).toEqual(["8453", "42161"]);
     expect(parsed.rpcEndpoints).toEqual(["platform", "cfg_1"]);
-    expect(parsed.durationMinMs).toBe(30_000);
-    expect(parsed.durationMaxMs).toBeUndefined();
+    expect(parsed.executionMinMs).toBe(30_000);
+    expect(parsed.executionMaxMs).toBeUndefined();
     expect(parsed.search).toBe("nightly");
   });
 

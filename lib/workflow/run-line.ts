@@ -1,5 +1,5 @@
-// Short wording for a run card's info line ("52m ago · 40s · 2 steps"),
-// with the exact values for its tooltip and a spoken form for screen readers.
+// Short wording for a run card's info line ("52m ago · 2 steps"), with its
+// times for the tooltip and a spoken form for screen readers.
 
 const SECOND_MS = 1000;
 const MINUTE_MS = 60 * SECOND_MS;
@@ -73,11 +73,14 @@ function spokenTimeAgo(date: string | Date, now: Date = new Date()): string {
   return parts === null ? "just now" : `${plural(parts.count, parts.unit)} ago`;
 }
 
-/** "850ms", "40s", "2m 05s", "1h 05m". */
+/** "850ms", "2.3s", "40s", "2m 05s", "1h 05m"; always rounded down. */
 export function shortDuration(ms: number): string {
   const whole = Math.max(0, Math.floor(ms));
   if (whole < SECOND_MS) {
     return `${whole}ms`;
+  }
+  if (whole < 10 * SECOND_MS) {
+    return `${Math.floor(whole / 100) / 10}s`;
   }
   if (whole < MINUTE_MS) {
     return `${Math.floor(whole / SECOND_MS)}s`;
@@ -90,11 +93,39 @@ export function shortDuration(ms: number): string {
   return `${Math.floor(whole / HOUR_MS)}h ${twoDigits(minutes)}m`;
 }
 
-/** "850 milliseconds", "40 seconds", "2 minutes 5 seconds", "1 hour 5 minutes". */
+/** A measured time, which is never exactly 0: "<1ms", else the short one. */
+export function measuredDuration(ms: number): string {
+  return ms < 1 ? "<1ms" : shortDuration(ms);
+}
+
+/** What a table cell or a sentence writes for a length: a dash when there is none. */
+export function formatDuration(ms: number | null): string {
+  return ms === null ? "-" : shortDuration(ms);
+}
+
+/** The same for an average: "0.54ms" under 1 ms, and one decimal from a second up to a minute, "12.6s". */
+export function formatAverageDuration(ms: number | null): string {
+  if (ms !== null && ms > 0 && ms < 1) {
+    const floored = Math.floor(ms * 1000) / 1000;
+    return floored === 0 ? "<0.001ms" : `${floored}ms`;
+  }
+  if (ms === null || ms < SECOND_MS || ms >= MINUTE_MS) {
+    return formatDuration(ms);
+  }
+  return `${(Math.floor(ms / 100) / 10).toFixed(1)}s`;
+}
+
+/** "less than 1 millisecond", "850 milliseconds", "2.3 seconds", "40 seconds", "2 minutes 5 seconds", "1 hour 5 minutes". */
 function spokenDuration(ms: number): string {
-  const whole = Math.max(0, Math.floor(ms));
+  if (ms < 1) {
+    return "less than 1 millisecond";
+  }
+  const whole = Math.floor(ms);
   if (whole < SECOND_MS) {
     return plural(whole, "millisecond");
+  }
+  if (whole < 10 * SECOND_MS) {
+    return plural(Math.floor(whole / 100) / 10, "second");
   }
   if (whole < MINUTE_MS) {
     return plural(Math.floor(whole / SECOND_MS), "second");
@@ -137,15 +168,21 @@ export function parseDurationMs(duration: string | null): number | null {
   return Number.isNaN(parsed) ? null : parsed;
 }
 
-type RunLine = {
+/** A run's line: its times as every screen shows them. */
+export type RunLine = {
   startedAt: string | Date;
-  durationMs: number | null;
-  stepCount: number | null;
+  /** The moment that caused the run; null when it was not recorded. */
+  causedAt: string | Date | null;
+  state: "started" | "waiting" | "never_started" | "unknown";
+  /** Until it started, or until it stopped without a start. */
+  startupMs: number | null;
+  executionMs: number | null;
+  stepCount: number;
 };
 
-/** The start time in the viewer's locale, with its time zone. */
-function runStartedAt(
-  startedAt: string | Date,
+/** A time in the reader's locale, with its zone. */
+function dateWithZone(
+  date: string | Date,
   options: { locale?: string; timeZone?: string } = {}
 ): string {
   return new Intl.DateTimeFormat(options.locale, {
@@ -156,40 +193,50 @@ function runStartedAt(
     minute: "2-digit",
     timeZone: options.timeZone,
     timeZoneName: "short",
-  }).format(new Date(startedAt));
+  }).format(new Date(date));
 }
 
-/** ["Started 27 Nov 2026, 08:54 UTC", "ran 40.00s", "2 steps"]: exact values. */
-export function runLineTitleParts(
-  run: RunLine,
-  options: { locale?: string; timeZone?: string } = {}
-): string[] {
-  const parts = [`Started ${runStartedAt(run.startedAt, options)}`];
-  if (run.durationMs !== null) {
-    parts.push(`ran ${exactDuration(run.durationMs)}`);
+/** What follows the first part of the line, in short or spoken words. */
+function runLineDetails(run: RunLine, spoken: boolean): string[] {
+  const length = spoken ? spokenDuration : measuredDuration;
+  const names = spoken
+    ? { startup: "startup", execution: "execution" }
+    : { startup: "Startup", execution: "Execution" };
+  if (run.state === "waiting") {
+    return ["waiting to start"];
   }
-  if (run.stepCount !== null && run.stepCount > 0) {
+  if (run.state === "never_started") {
+    return run.startupMs === null
+      ? ["never started"]
+      : [`never started, stopped after ${length(run.startupMs)}`];
+  }
+  const parts: string[] = [];
+  if (run.startupMs !== null) {
+    parts.push(`${names.startup} ${length(run.startupMs)}`);
+  }
+  if (run.executionMs !== null) {
+    parts.push(`${names.execution} ${length(run.executionMs)}`);
+  }
+  if (run.stepCount > 0) {
     parts.push(stepCountLabel(run.stepCount));
   }
   return parts;
 }
 
-/** "Started 27 Nov 2026, 08:54 UTC · ran 40.00s · 2 steps". */
+/** "Triggered 22 Dec 2026, 23:00 GMT+2 · Startup 33s · Execution 900ms · 3 steps". */
 export function runLineTitle(
   run: RunLine,
   options: { locale?: string; timeZone?: string } = {}
 ): string {
-  return runLineTitleParts(run, options).join(" · ");
+  const first = run.causedAt
+    ? `Triggered ${dateWithZone(run.causedAt, options)}`
+    : `Created ${dateWithZone(run.startedAt, options)}`;
+  return [first, ...runLineDetails(run, false)].join(" · ");
 }
 
-/** "52 minutes ago, ran 40 seconds, 2 steps", the line as a screen reader says it. */
+/** "52 minutes ago, startup 33 seconds, 2 steps", as a screen reader says it. */
 export function runLineSpoken(run: RunLine, now: Date = new Date()): string {
-  const parts = [spokenTimeAgo(run.startedAt, now)];
-  if (run.durationMs !== null) {
-    parts.push(`ran ${spokenDuration(run.durationMs)}`);
-  }
-  if (run.stepCount !== null && run.stepCount > 0) {
-    parts.push(stepCountLabel(run.stepCount));
-  }
-  return parts.join(", ");
+  return [spokenTimeAgo(run.startedAt, now), ...runLineDetails(run, true)].join(
+    ", "
+  );
 }

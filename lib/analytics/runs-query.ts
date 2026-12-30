@@ -1,8 +1,15 @@
-import { type DurationPresetId, durationPreset } from "./duration-presets";
+import {
+  durationPreset,
+  EXECUTION_PRESETS,
+  type ExecutionPresetId,
+  STARTUP_PRESETS,
+  type StartupPresetId,
+} from "./duration-presets";
 import type {
   FacetDimension,
   GasSpend,
   NormalizedStatus,
+  RunQueryFilters,
   RunSource,
   TimeRange,
 } from "./types";
@@ -36,12 +43,50 @@ export const MAX_RUN_LIMIT = 100;
  * from the table, which has no cursor path at all; only a caller driving the
  * API directly can pass `cursor` and read past the ceiling.
  */
-export function runsPageCount(total: number, pageSize: number): number {
+export function runsPageCount(
+  total: number,
+  pageSize: number,
+  withStartupFilter = false
+): number {
   if (!(Number.isFinite(total) && Number.isFinite(pageSize)) || pageSize <= 0) {
     return 1;
   }
-  return Math.min(Math.max(1, Math.ceil(total / pageSize)), MAX_PAGE);
+  return Math.min(
+    Math.max(1, Math.ceil(total / pageSize)),
+    withStartupFilter ? startupMaxPage(pageSize) : MAX_PAGE
+  );
 }
+
+/** With a Startup filter, pages end at the newest runs: a deeper page reads too much. */
+export const STARTUP_FILTER_MAX_RUNS = 2000;
+
+/** The last page a list with a Startup filter has. */
+export function startupMaxPage(pageSize: number): number {
+  return pageSize > 0
+    ? Math.min(
+        MAX_PAGE,
+        Math.max(1, Math.floor(STARTUP_FILTER_MAX_RUNS / pageSize))
+      )
+    : MAX_PAGE;
+}
+
+/** Whether a list is narrowed by the Startup column. */
+export function hasStartupFilter(
+  filters: Pick<
+    RunQueryFilters,
+    "startTypes" | "lowLatencyMissed" | "startupMinMs" | "startupMaxMs"
+  >
+): boolean {
+  return Boolean(
+    filters.startTypes?.length ||
+      filters.lowLatencyMissed ||
+      filters.startupMinMs !== undefined ||
+      filters.startupMaxMs !== undefined
+  );
+}
+
+/** The Startup filter's latencies; `missed` is a part of `standard`. */
+export type LatencyFilter = "low-latency" | "standard" | "missed";
 
 export type RunsQueryInput = {
   range: TimeRange;
@@ -50,7 +95,9 @@ export type RunsQueryInput = {
   networks?: string[];
   rpcEndpoints?: string[];
   gas?: GasSpend[];
-  duration?: DurationPresetId | null;
+  latencies?: LatencyFilter[];
+  startup?: StartupPresetId | null;
+  execution?: ExecutionPresetId | null;
   search?: string;
   projectId?: string | null;
   /** ISO bounds, sent only for the custom range. */
@@ -59,9 +106,26 @@ export type RunsQueryInput = {
   page?: number;
   /** Drop the status dimension, for the facet request that counts each status. */
   omitStatus?: boolean;
+  /** Drop the Startup filter, for the counts beside its latencies. */
+  omitStartup?: boolean;
+  /** Leave the total out, for a reload of rows that keeps the old one. */
+  withoutTotal?: boolean;
   /** Which facet counts to ask for; the server defaults to status alone. */
   dimensions?: FacetDimension[];
 };
+
+function setBounds(
+  params: URLSearchParams,
+  name: "startup" | "execution",
+  preset: { minMs?: number; maxMs?: number } | undefined
+): void {
+  if (preset?.minMs !== undefined) {
+    params.set(`${name}Min`, String(preset.minMs));
+  }
+  if (preset?.maxMs !== undefined) {
+    params.set(`${name}Max`, String(preset.maxMs));
+  }
+}
 
 /**
  * The query string for the runs listing and its facets. One builder so the
@@ -90,13 +154,19 @@ export function buildRunsQuery(input: RunsQueryInput): string {
     params.append("gas", value);
   }
 
-  const preset = durationPreset(input.duration ?? null);
-  if (preset?.minMs !== undefined) {
-    params.set("durationMin", String(preset.minMs));
+  if (!input.omitStartup) {
+    for (const latency of input.latencies ?? []) {
+      if (latency === "missed") {
+        params.set("lowLatencyMissed", "true");
+      } else {
+        params.append("startType", latency);
+      }
+    }
+    const startup = durationPreset(STARTUP_PRESETS, input.startup ?? null);
+    setBounds(params, "startup", startup);
   }
-  if (preset?.maxMs !== undefined) {
-    params.set("durationMax", String(preset.maxMs));
-  }
+  const execution = durationPreset(EXECUTION_PRESETS, input.execution ?? null);
+  setBounds(params, "execution", execution);
 
   for (const dimension of input.dimensions ?? []) {
     params.append("dimension", dimension);
@@ -117,6 +187,9 @@ export function buildRunsQuery(input: RunsQueryInput): string {
   }
   if (input.page !== undefined && input.page > 1) {
     params.set("page", String(input.page));
+  }
+  if (input.withoutTotal) {
+    params.set("total", "false");
   }
 
   return params.toString();

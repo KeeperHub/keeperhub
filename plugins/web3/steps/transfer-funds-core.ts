@@ -378,7 +378,7 @@ async function transferFundsCoreImpl(
 
       logUserError(
         ErrorCategory.TRANSACTION,
-        "[Transfer Funds] Sponsorship skipped (credits exhausted, chain unsupported, or client creation failed), falling back to direct signing",
+        "[Transfer Funds] Sponsorship skipped (credits exhausted, chain unsupported, client creation failed, or Turnkey refused before sending), falling back to direct signing",
         undefined,
         {
           plugin_name: "web3",

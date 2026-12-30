@@ -377,7 +377,7 @@ export function bundleOutputFields(): OutputField[] {
     {
       field: "pending",
       description:
-        "Bundle or Bundle and public only: true when a public copy was sent and is not mined yet. Then success is true, included is false, transactionHash is the public copy's hash and there is no notIncludedReason; the run ends unconfirmed until KeeperHub finds the copy mined (Success, or Error if it reverted), finds it on no RPC for three checks (Not landed), or a day passes (Error). This step's output is not updated when the run settles. Branch on included, not on success.",
+        "Bundle or Bundle and public only: true when a public copy was sent and is not mined yet. Then success is true, included is false, transactionHash is the public copy's hash and there is no notIncludedReason; the run ends unconfirmed until KeeperHub finds the copy mined (Success, or Failed if it reverted), finds it on no RPC for three checks (Not landed), or a day passes (Failed). This step's output is not updated when the run settles. Branch on included, not on success.",
     },
     {
       field: "publicCopy",

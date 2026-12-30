@@ -459,6 +459,16 @@ export function ConnectAuthPanel({
           setMfaTotpCode("");
           return;
         }
+        if (code === "session_failed") {
+          // The emailed code is used up by now.
+          setError(
+            "We could not finish signing you in. Ask for a new email code and try again."
+          );
+          setMfaEmailOtp("");
+          setMfaTotpCode("");
+          setView("mfa-email");
+          return;
+        }
         setError(authErrorMessage(body, "Sign in failed"));
         return;
       }

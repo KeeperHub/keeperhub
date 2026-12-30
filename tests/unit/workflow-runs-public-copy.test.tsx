@@ -104,6 +104,7 @@ afterEach(() => {
   act(() => root.unmount());
   container.remove();
   vi.clearAllMocks();
+  vi.unstubAllGlobals();
 });
 
 async function flush(): Promise<void> {
@@ -130,6 +131,29 @@ async function render(): Promise<ReturnType<typeof createStore>> {
 
 function byTestId(id: string): HTMLElement | null {
   return container.querySelector(`[data-testid="${id}"]`);
+}
+
+/** The tooltip on screen when this icon gets the keyboard focus. */
+async function tooltipOf(selector: string): Promise<string> {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe = vi.fn();
+      unobserve = vi.fn();
+      disconnect = vi.fn();
+    }
+  );
+  const icon = container.querySelector<HTMLElement>(selector);
+  const matches = icon?.matches.bind(icon);
+  if (icon && matches) {
+    vi.spyOn(icon, "matches").mockImplementation(
+      (query) => query === ":focus-visible" || matches(query)
+    );
+  }
+  await act(async () => {
+    icon?.focus();
+  });
+  return document.querySelector('[role="tooltip"]')?.textContent ?? "";
 }
 
 const HASH = `0x${"ab".repeat(32)}`;
@@ -168,9 +192,8 @@ describe("a bundle step's public copy in the Runs panel", () => {
       ],
     });
     await render();
-    const dot = container.querySelector('[title^="Unconfirmed - "]');
-    expect(dot?.getAttribute("title")).toBe(
-      "Unconfirmed - a transaction was sent and is not mined yet; KeeperHub settles the run once it is mined or dropped. If it is mined, the wallet pays its gas, even if it reverts."
+    expect(await tooltipOf('button[aria-label$=", unconfirmed"]')).toBe(
+      "UnconfirmedA transaction was sent and is not mined yet; KeeperHub settles the run once it is mined or dropped. If it is mined, the wallet pays its gas, even if it reverts."
     );
     await openRun("Run #1");
     expect(byTestId("run-outcome-reason")?.textContent).toBe(
@@ -183,7 +206,7 @@ describe("a bundle step's public copy in the Runs panel", () => {
     );
     // Never the green "Completed successfully".
     expect(
-      container.querySelector('[title="Completed successfully"]')
+      container.querySelector('button[aria-label$=", success"]')
     ).toBeNull();
   });
 

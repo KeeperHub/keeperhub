@@ -4,6 +4,13 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
+vi.mock("@/hooks/use-features", () => ({
+  useFeatureLock: () => ({
+    locked: false,
+    isPlanKnown: true,
+    hasBilling: true,
+  }),
+}));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
   useSearchParams: () => new URLSearchParams(),
@@ -95,7 +102,9 @@ describe("runs of a deleted workflow in the Analytics runs table", () => {
   it("links a live workflow and shows no marker", async () => {
     const [row] = await render([run("r1", { workflowDeleted: false })]);
     expect(row.querySelector(BADGE)).toBeNull();
-    expect(row.querySelector('a[href="/workflows/wf-a"]')).not.toBeNull();
+    expect(row.querySelector("a")?.getAttribute("href")).toBe(
+      "/workflows/wf-a?tab=runs&run=r1"
+    );
   });
 
   it("still marks the (Deleted) placeholder when the flag is absent", async () => {

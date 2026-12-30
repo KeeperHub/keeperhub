@@ -65,6 +65,11 @@ function makeExecution(visibility: "public" | "private") {
   return {
     id: EXECUTION_ID,
     status: "error",
+    startedAt: new Date(),
+    completedAt: new Date(),
+    sourceAt: new Date(),
+    startType: "standard",
+    lowLatencySetting: true,
     totalSteps: "1",
     completedSteps: "0",
     currentNodeId: "n1",
@@ -121,6 +126,23 @@ describe("GET /api/workflows/executions/[executionId]/status public access", () 
     expect(body.status).toBe("error");
     expect(body.transactionHashes).toEqual([
       expect.objectContaining({ hash: "0xabc", nodeName: "" }),
+    ]);
+    // Written out: a new field may not reach the public by itself.
+    expect(Object.keys(body).sort()).toEqual([
+      "errorContext",
+      "nodeStatuses",
+      "pollIntervalHint",
+      "progress",
+      "status",
+      "transactionHashes",
+    ]);
+    expect(Object.keys(body.progress as object).sort()).toEqual([
+      "completedSteps",
+      "currentNodeId",
+      "currentNodeName",
+      "percentage",
+      "runningSteps",
+      "totalSteps",
     ]);
   });
 

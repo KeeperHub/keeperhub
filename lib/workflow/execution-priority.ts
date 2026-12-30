@@ -1,7 +1,7 @@
 /**
- * Per-workflow start priority, stored on the trigger node config as
+ * Per-workflow Startup latency, stored on the trigger node config as
  * `executionPriority`. "low-latency" asks the executor to start runs on a
- * pre-started runner (keeperhub-executor/warm-pool.ts) instead of a new
+ * warm runner (keeperhub-executor/warm-pool.ts) instead of a new
  * per-run container. Absent or any other value means "standard".
  */
 
@@ -37,7 +37,7 @@ type NodeLike = {
   data?: { type?: unknown; config?: Record<string, unknown> | null };
 };
 
-function listWithAnd(items: readonly string[]): string {
+export function listWithAnd(items: readonly string[]): string {
   return items.length <= 1
     ? items.join("")
     : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
@@ -56,7 +56,7 @@ export function executionPriorityWarning(
     return undefined;
   }
   if (!(EXECUTION_PRIORITIES as readonly unknown[]).includes(value)) {
-    return `executionPriority ${JSON.stringify(value)} is not one of ${EXECUTION_PRIORITIES.map((p) => `"${p}"`).join(", ")}; runs start the standard way`;
+    return `executionPriority ${JSON.stringify(value)} is not one of ${EXECUTION_PRIORITIES.map((p) => `"${p}"`).join(", ")}; runs use Standard latency`;
   }
   const triggerType = config?.triggerType;
   if (
@@ -96,11 +96,13 @@ export function lowLatencyAppliesTo(
   const editorType = triggerConfig(nodes)?.triggerType;
   return (
     typeof editorType === "string" &&
-    (LOW_LATENCY_TRIGGERS[editorType] ?? []).includes(messageTriggerType)
+    // The author picks this value; "constructor" must not reach the prototype.
+    Object.hasOwn(LOW_LATENCY_TRIGGERS, editorType) &&
+    LOW_LATENCY_TRIGGERS[editorType].includes(messageTriggerType)
   );
 }
 
-/** The start priority a workflow asks for, read from its trigger node. */
+/** The Startup latency a workflow asks for, read from its trigger node. */
 export function getWorkflowExecutionPriority(
   nodes: readonly unknown[]
 ): ExecutionPriority {

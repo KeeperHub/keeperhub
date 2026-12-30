@@ -93,7 +93,7 @@ describe("createPhantomExecution", () => {
       "block",
       "owner_1",
       "slot:wf_1:1:99",
-      { missedSlot: true },
+      { missedSlot: true, input: { blockNumber: 500, missedSlot: true } },
     );
 
     expect(result).toEqual({
@@ -102,6 +102,7 @@ describe("createPhantomExecution", () => {
     });
     const body = JSON.parse(apiRequestWithAttempts.mock.calls[0][1].body);
     expect(body.missedSlot).toBe(true);
+    expect(body.input).toEqual({ blockNumber: 500, missedSlot: true });
     expect(body).not.toHaveProperty("skipIfRunning");
   });
 

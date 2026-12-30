@@ -5,6 +5,7 @@ import { getMetricsCollector } from "../lib/metrics";
 import { LabelKeys, MetricNames } from "../lib/metrics/types";
 import { buildExecutorInput } from "../lib/workflow/executor/build-executor-input";
 import { executeWorkflow } from "../lib/workflow/executor/executor.workflow";
+import type { RunStart } from "../lib/workflow/run-times";
 import type { WorkflowEdge, WorkflowNode } from "../lib/workflow/store";
 import { scrubErrorText } from "../lib/rpc/scrub-rpc-urls";
 import { loadWorkflowForExecution } from "../lib/workflow/load-for-execution";
@@ -43,6 +44,8 @@ export async function executeInProcess(params: {
    * second, unrelated one. Same shape the k8s-job branch passes.
    */
   latencyEpochs?: { receivedAt?: number; observedAt?: number };
+  /** Set when the run's times are recorded. */
+  start?: RunStart;
 }): Promise<void> {
   const { workflowId, executionId, input, triggerType, scheduleId, db } =
     params;
@@ -74,7 +77,13 @@ export async function executeInProcess(params: {
   console.log(`[Executor:InProcess] Execution ID: ${executionId}`);
 
   try {
-    await updateExecutionStatus(db, executionId, "running");
+    await updateExecutionStatus(
+      db,
+      executionId,
+      "running",
+      undefined,
+      params.start ?? null
+    );
 
     // Defensive re-check: the dispatcher already gated lifecycle state, but the
     // workflow could have been disabled, soft-deleted, deactivated, or its
