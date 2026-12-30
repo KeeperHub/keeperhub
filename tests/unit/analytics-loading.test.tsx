@@ -331,15 +331,28 @@ describe("a new period", () => {
     await wait(4000);
     expect(text()).toContain("Still loading chart...");
     expect(beside()).toBe("Still loading...");
-    // Once in the chart, and shortly in the first card.
+    // In the chart and for screen readers, and shorter in the first card.
     expect(text().split("A lot of data can take longer to load.")).toHaveLength(
       2 + 1
     );
+    expect(
+      element("kpi-cards")?.textContent?.split("A lot of data can take longer.")
+    ).toHaveLength(1 + 1);
     await wait(15_000);
     expect(states()).toEqual(["loaded", "loaded", "loaded"]);
     expect(text()).toContain("130");
     expect(text()).toContain("run-30d");
     expect(beside()).toBe("Updated just now");
+  });
+
+  it("does not explain the wait in cards that failed", async () => {
+    await open();
+    answers = { summary: () => new Response(null, { status: 500 }) };
+    delays = { "time-series": 8000 };
+    await choose("30d");
+    await wait(5000);
+    expect(states()).toEqual(["failed", "loading", "loaded"]);
+    expect(element("kpi-cards")?.textContent).not.toContain("A lot of data");
   });
 
   it("shows each part when it is ready", async () => {
