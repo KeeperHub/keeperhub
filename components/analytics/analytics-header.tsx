@@ -11,6 +11,7 @@ import {
   useState,
 } from "react";
 import { Button } from "@/components/ui/button";
+import { WARNING_TEXT } from "@/components/ui/notice";
 import {
   Tooltip,
   TooltipContent,
@@ -29,7 +30,6 @@ import {
   analyticsRuns,
   analyticsRunsStateAtom,
   analyticsWaitStageAtom,
-  type WaitStage,
 } from "@/lib/atoms/analytics";
 import { cn } from "@/lib/utils";
 import { DateRangeFilter } from "./date-range-filter";
@@ -40,12 +40,6 @@ const RANGE_OPTIONS: Array<{ value: TimeRange; label: string }> = [
   { value: "7d", label: "7d" },
   { value: "30d", label: "30d" },
 ];
-
-const LOADING_NOTES: Record<WaitStage, string | null> = {
-  0: null,
-  1: "Loading...",
-  2: "Still loading...",
-};
 
 function formatTimeAgo(loadedAt: number): string {
   const seconds = Math.floor((Date.now() - loadedAt) / 1000);
@@ -75,14 +69,15 @@ type AnalyticsHeaderProps = {
 /** The state of the page as a whole, from the parts on the screen. */
 function useShownParts(shownParts: readonly AnalyticsPart[]): {
   isLoading: boolean;
-  /** In place of the age, while something is missing. */
+  /** In place of the age, when something could not be loaded. */
   note: string | null;
+  /** Whether that is only because it took too long. */
+  isTooLate: boolean;
   /** Some data is from before an update that failed. */
   isOutdated: boolean;
   /** When the oldest part was loaded. */
   loadedAt: number | null;
 } {
-  const waitStage = useAtomValue(analyticsWaitStageAtom);
   const cards = useAtomValue(analyticsCards.view);
   const executions = useAtomValue(analyticsExecutions.view);
   const rpc = useAtomValue(analyticsRpc.view);
@@ -91,19 +86,21 @@ function useShownParts(shownParts: readonly AnalyticsPart[]): {
   const views = { cards, executions, rpc, runs: { ...runs, state: runsState } };
   const shown = shownParts.map((part) => views[part]);
 
-  const failedCount = shown.filter((view) => view.state === "failed").length;
+  const failed = shown.filter((view) => view.state === "failed");
   const isLoading = shown.some((view) => view.state === "loading");
   let note: string | null = null;
-  if (isLoading) {
-    note = LOADING_NOTES[waitStage];
-  } else if (failedCount > 0) {
-    note = failedCount === shown.length ? "Not loaded" : "Not all loaded";
+  if (!isLoading && failed.length > 0) {
+    note = failed.length === shown.length ? "Not loaded" : "Not all loaded";
   }
   const times = shown.map((view) => view.loadedAt ?? Number.POSITIVE_INFINITY);
   const oldest = Math.min(...times);
   return {
     isLoading,
     note,
+    // A page of runs that took too long has no failure of its own.
+    isTooLate: failed.every(
+      ({ failure }) => failure === null || failure.kind === "timeout"
+    ),
     isOutdated: shown.some(
       (view) => view.state === "loaded" && view.failure !== null
     ),
@@ -162,7 +159,10 @@ export function AnalyticsHeader({
   const setCustomEnd = useSetAtom(analyticsCustomEndAtom);
   const countRefresh = useSetAtom(analyticsRefreshCountAtom);
   const [refreshing, setRefreshing] = useState(false);
-  const { isLoading, note, isOutdated, loadedAt } = useShownParts(shownParts);
+  const { isLoading, note, isTooLate, isOutdated, loadedAt } =
+    useShownParts(shownParts);
+  const waitStage = useAtomValue(analyticsWaitStageAtom);
+  const noteColor = isTooLate ? WARNING_TEXT : "text-red-600 dark:text-red-400";
   const [, tick] = useReducer((count: number) => count + 1, 0);
   // State rather than a ref so the Custom popover re-renders once it exists.
   const [rangeNav, setRangeNav] = useState<HTMLElement | null>(null);
@@ -257,7 +257,9 @@ export function AnalyticsHeader({
                 <RefreshCw
                   className={cn(
                     "size-4 motion-reduce:animate-none",
-                    refreshing && "animate-spin"
+                    // From a second on, so a fast answer does not flicker.
+                    (refreshing || (isLoading && waitStage > 0)) &&
+                      "animate-spin"
                   )}
                 />
               </Button>
@@ -270,10 +272,7 @@ export function AnalyticsHeader({
           <span
             className={cn(
               "min-w-24 whitespace-nowrap text-xs tabular-nums",
-              // The red of a worse number in the cards. A short wait stays grey.
-              note === null || note === LOADING_NOTES[1]
-                ? "text-foreground/70"
-                : "text-red-600 dark:text-red-400"
+              note === null ? "text-foreground/70" : noteColor
             )}
             data-testid="analytics-updated"
           >

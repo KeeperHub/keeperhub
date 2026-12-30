@@ -284,8 +284,12 @@ const partsText = (): string =>
 /** The moving grey blocks in the cards, the chart and the list. */
 const blocks = (): (number | undefined)[] =>
   PARTS.map((part) => element(part)?.querySelectorAll(".animate-pulse").length);
-const isRed = (): boolean =>
-  element("analytics-updated")?.className.includes("text-red") ?? false;
+const colorBeside = (): string | undefined =>
+  element("analytics-updated")?.className.match(
+    /(?<= )text-(red|yellow|foreground)/
+  )?.[1];
+const isTurning = (): boolean =>
+  refreshButton().querySelector(".animate-spin") !== null;
 const spoken = (): string => element("analytics-status")?.textContent ?? "";
 const refreshButton = (): HTMLElement =>
   container.querySelector('[aria-label="Refresh data"]') as HTMLElement;
@@ -333,28 +337,27 @@ describe("a new period", () => {
     expect(text()).not.toMatch(/124|run-24h|Updated/);
     expect(blocks()).toEqual([4, 1, 5]);
 
-    // Only the text beside Refresh speaks of the wait, not the parts.
-    await wait(1000);
-    expect(beside()).toBe("Loading...");
-    expect(isRed()).toBe(false);
-    expect(partsText()).not.toMatch(/loading|longer/i);
+    // The icon shows the wait, after a second. No text does.
+    await wait(999);
+    expect(isTurning()).toBe(false);
+    await wait(1);
+    expect(isTurning()).toBe(true);
     await wait(4000);
-    expect(beside()).toBe("Still loading...");
-    expect(isRed()).toBe(true);
+    expect(isTurning()).toBe(true);
+    expect(beside()).toBe("");
     expect(partsText()).not.toMatch(/loading|longer/i);
     expect(blocks()).toEqual([4, 1, 5]);
-    expect(container.querySelector(".animate-spin")).toBeNull();
+    expect(container.querySelectorAll(".animate-spin")).toHaveLength(1);
     await wait(15_000);
+    expect(isTurning()).toBe(false);
     expect(states()).toEqual(["loaded", "loaded", "loaded"]);
     expect(text()).toContain("130");
     expect(text()).toContain("run-30d");
     expect(beside()).toBe("Updated just now");
-    expect(isRed()).toBe(false);
+    expect(colorBeside()).toBe("foreground");
   });
 
-  it("turns the refresh icon only for the reader's own refresh", async () => {
-    const isTurning = (): boolean =>
-      refreshButton().querySelector(".animate-spin") !== null;
+  it("turns the refresh icon at once for the reader's own refresh", async () => {
     await open();
     slowly(2000);
     await act(async () => refreshButton().click());
@@ -369,7 +372,8 @@ describe("a new period", () => {
     await choose("30d");
     await wait(5000);
     expect(states()).toEqual(["loaded", "loading", "loaded"]);
-    expect(beside()).toBe("Still loading...");
+    expect(beside()).toBe("");
+    expect(isTurning()).toBe(true);
   });
 
   it("ends with the last choice, however late the others answer", async () => {
@@ -417,7 +421,7 @@ describe("a part that fails", () => {
       "The chart could not be loaded. Click the refresh button at the top to try again."
     );
     expect(beside()).toBe("Not all loaded");
-    expect(isRed()).toBe(true);
+    expect(colorBeside()).toBe("red");
     expect(toastError).not.toHaveBeenCalled();
 
     answers = {};
@@ -451,7 +455,7 @@ describe("a part that fails", () => {
       await open();
       expect(states()).toEqual(["failed", "failed", "failed"]);
       expect(beside()).toBe("Not loaded");
-      expect(isRed()).toBe(true);
+      expect(colorBeside()).toBe("red");
       expect(
         text().match(/Not loadedClick refresh at the top\./g)
       ).toHaveLength(4);
@@ -492,8 +496,23 @@ describe("a part that fails", () => {
       expect(element("executions-failed")?.textContent).toBe(
         `The chart took too long to load. Click the refresh button at the top${end}`
       );
+      expect(beside()).toBe("Not loaded");
+      expect(colorBeside()).toBe("yellow");
     }
   );
+
+  it("is red when another part failed for another reason", async () => {
+    await open();
+    answers = {
+      "time-series": never,
+      runs: () => new Response(null, { status: 500 }),
+    };
+    await choose("30d");
+    await wait(LIMIT_MS);
+    expect(states()).toEqual(["loaded", "failed", "failed"]);
+    expect(beside()).toBe("Not all loaded");
+    expect(colorBeside()).toBe("red");
+  });
 
   it("also gives up on an answer that starts and then stops", async () => {
     await open();
@@ -749,6 +768,7 @@ describe("the requests", () => {
     await next();
     await wait(0);
     expect(text()).toContain("Late");
+    expect(colorBeside()).toBe("yellow");
     answers = failing(500);
     await act(async () => refreshButton().click());
     await wait(0);
