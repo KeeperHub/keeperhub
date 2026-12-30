@@ -55,7 +55,10 @@ vi.mock("@/lib/security/backstop-capture", () => ({
 const buildAttribution = vi.fn((input: { source: string }) => ({
   triggerSource: input.source,
 }));
-vi.mock("@/lib/security/request-attribution", () => ({
+vi.mock("@/lib/security/request-attribution", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("@/lib/security/request-attribution")
+  >()),
   buildAttribution: (input: { source: string }) => buildAttribution(input),
 }));
 
@@ -434,6 +437,19 @@ describe("POST /api/internal/executions", () => {
     );
 
     expect(buildAttribution).toHaveBeenCalledWith(sourceArg("block"));
+  });
+
+  it("stores the legacy 'scheduled' source as 'schedule'", async () => {
+    await POST(
+      postRequest({
+        workflowId: "wf_1",
+        userId: "user_1",
+        status: "phantom",
+        triggerSource: "scheduled",
+      })
+    );
+
+    expect(buildAttribution).toHaveBeenCalledWith(sourceArg("schedule"));
   });
 
   it("defaults an unknown trigger source to internal", async () => {

@@ -151,6 +151,11 @@ describe("isSettingsItemVisible", () => {
     );
   });
 
+  it("finds leaving an organization, not deleting one, which is switched off", () => {
+    expect(findSettingsMatches("quit organization", OWNER)).not.toEqual([]);
+    expect(findSettingsMatches("delete organization", OWNER)).toEqual([]);
+  });
+
   it("tells the account security page from the organization one", () => {
     expect(item("/settings/security").scope).toBe("user");
     expect(isSettingsItemVisible(item("/settings/security"), MEMBER)).toBe(

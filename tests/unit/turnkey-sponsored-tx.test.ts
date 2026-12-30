@@ -112,6 +112,27 @@ describe("submitTurnkeySponsoredTransaction", () => {
     expect(result).toBeNull();
   });
 
+  it("returns null on a REJECTED status with no hash so the caller falls back", async () => {
+    mockEthSend.mockResolvedValue({ sendTransactionStatusId: "sid-rej" });
+    mockGetStatus.mockResolvedValue({ txStatus: "REJECTED", eth: {} });
+
+    const result = await submitTurnkeySponsoredTransaction(baseParams());
+
+    expect(result).toBeNull();
+  });
+
+  it.each(["DROPPED", "TIMEOUT", "REVERTED"])(
+    "throws SponsoredTxPendingError on %s with no hash instead of falling back",
+    async (txStatus) => {
+      mockEthSend.mockResolvedValue({ sendTransactionStatusId: "sid-post" });
+      mockGetStatus.mockResolvedValue({ txStatus, eth: {} });
+
+      await expect(
+        submitTurnkeySponsoredTransaction(baseParams(), FAST_POLL)
+      ).rejects.toBeInstanceOf(SponsoredTxPendingError);
+    }
+  );
+
   it("returns null when ethSendTransaction rejects before accepting the activity", async () => {
     mockEthSend.mockRejectedValue(
       new TurnkeyRequestError({

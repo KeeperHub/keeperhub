@@ -11,7 +11,7 @@
 -- Cost: a run's start and its finalize also write these. Measured with
 -- scripts/runtime/run-times-measure.ts.
 --
--- On staging and prod run the prep lines of 0196_run_times.sql first: these indexes use its
+-- On staging and prod run the prep lines of 0197_run_times.sql first: these indexes use its
 -- columns. Then, still before the merge, create both, each on its own, not in a transaction:
 --
 --   SET statement_timeout = 0;

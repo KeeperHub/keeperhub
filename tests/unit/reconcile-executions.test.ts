@@ -130,7 +130,12 @@ vi.mock("@/lib/metrics/org-slug.server", () => ({
 }));
 
 vi.mock("@/lib/logging", () => ({
-  ErrorCategory: { NETWORK_RPC: "network_rpc", DATABASE: "database" },
+  ErrorCategory: {
+    NETWORK_RPC: "network_rpc",
+    DATABASE: "database",
+    TRANSACTION: "transaction",
+    WORKFLOW_ENGINE: "workflow_engine",
+  },
   logInfo: mockLogInfo,
   logWarn: mockLogWarn,
   logSystemWarn: mockLogSystemWarn,
@@ -817,6 +822,126 @@ describe("workflow runs held open by their own failure", () => {
         completedAt: expect.any(Date),
         transactionHashes: [readEntry("success")],
       });
+    });
+  });
+
+  describe("a funding shortfall stored as system", () => {
+    const shortfall =
+      'Contract call failed: Transaction send outcome could not be determined (RPC failed on both endpoints. Primary: insufficient funds for intrinsic transaction cost (transaction="[REDACTED-SIGNED-TX]", code=INSUFFICIENT_FUNDS). Fallback: could not coalesce error (error={ "code": -32000, "message": "already known" }))';
+    const shortfallRow = (overrides: Row = {}) =>
+      failureRow({
+        errorCategory: "transaction",
+        error: shortfall,
+        startedAt: new Date(NOW.getTime() - 25 * HOUR_MS),
+        ...overrides,
+      });
+
+    it("settles as a user error with no system code, and the metric says user", async () => {
+      verifyResolves("not_found");
+
+      const report = await run([], [shortfallRow()]);
+
+      expect(report.workflows.failed).toBe(1);
+      expect(workflowUpdates()[0].values).toEqual({
+        status: "error",
+        error: shortfall,
+        completedAt: expect.any(Date),
+        transactionHashes: [readEntry("not_found")],
+        errorType: "user",
+        errorCategory: "transaction",
+        errorCode: null,
+      });
+      expect(mockRecordFinished).toHaveBeenCalledWith({
+        status: "error",
+        orgSlug: "org-a",
+        errorType: "user",
+      });
+      expect(mockRecordError).toHaveBeenCalledWith({
+        orgSlug: "org-a",
+        errorCategory: "transaction",
+        errorType: "user",
+      });
+    });
+
+    it("settles as a user error when no hash can be verified", async () => {
+      await run(
+        [],
+        [
+          shortfallRow({
+            transactionHashes: [
+              { hash: HASH, nodeId: "n1", nodeName: "Transfer" },
+            ],
+          }),
+        ]
+      );
+
+      expect(workflowUpdates()[0].values).toEqual({
+        status: "error",
+        error: shortfall,
+        completedAt: expect.any(Date),
+        errorType: "user",
+        errorCategory: "transaction",
+        errorCode: null,
+      });
+    });
+
+    it("keeps a young run open while its broadcast is unreadable", async () => {
+      verifyResolves("timeout");
+
+      const report = await run(
+        [],
+        [shortfallRow({ startedAt: minutesAgo(5) })]
+      );
+
+      expect(report.workflows.stillUnconfirmed).toBe(1);
+      expect(workflowUpdates()).toHaveLength(0);
+    });
+
+    it("keeps a system failure with any other message system_error", async () => {
+      verifyResolves("not_found");
+
+      await run([], [shortfallRow({ error: "Step 3 rejected the payload" })]);
+
+      expect(workflowUpdates()[0].values).toEqual({
+        status: "system_error",
+        error: "Step 3 rejected the payload",
+        completedAt: expect.any(Date),
+        transactionHashes: [readEntry("not_found")],
+      });
+      expect(mockRecordError).toHaveBeenCalledWith({
+        orgSlug: "org-a",
+        errorCategory: "transaction",
+        errorType: "system",
+      });
+    });
+
+    it("leaves a user row as stored", async () => {
+      verifyResolves("not_found");
+
+      await run([], [shortfallRow({ errorType: "user" })]);
+
+      expect(workflowUpdates()[0].values).toEqual({
+        status: "error",
+        error: shortfall,
+        completedAt: expect.any(Date),
+        transactionHashes: [readEntry("not_found")],
+      });
+      expect(mockRecordError).toHaveBeenCalledWith({
+        orgSlug: "org-a",
+        errorCategory: "transaction",
+        errorType: "user",
+      });
+    });
+
+    it("leaves a provider row as stored", async () => {
+      verifyResolves("not_found");
+
+      await run([], [shortfallRow({ errorType: "provider" })]);
+
+      expect(workflowUpdates()[0].values).toMatchObject({
+        status: "system_error",
+      });
+      expect(workflowUpdates()[0].values).not.toHaveProperty("errorType");
     });
   });
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowRightLeft, LogOut, Trash2 } from "lucide-react";
+import { ArrowRightLeft, LogOut } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import {
@@ -30,10 +30,9 @@ export function LeaveOrgCard({
 }): React.ReactElement {
   const state = useLeaveOrg(organizationId, organizationName);
   const [confirmLeave, setConfirmLeave] = useState(false);
-  const [confirmDelete, setConfirmDelete] = useState(false);
 
   // The organization drops out of the list the moment it is gone, taking its
-  // name with it, so the dialogs fall back rather than reading "Delete ?".
+  // name with it, so the dialog falls back rather than reading "Leave ?".
   const label = organizationName || "this organization";
 
   const doLeave = async (): Promise<void> => {
@@ -41,19 +40,14 @@ export function LeaveOrgCard({
     setConfirmLeave(false);
   };
 
-  const doDelete = async (): Promise<void> => {
-    await state.remove();
-    setConfirmDelete(false);
-  };
-
   return (
     <SettingsCard
       description={
         isOwner
-          ? "Deleting removes the organization and everything in it for everyone."
+          ? "An organization always has one Owner."
           : "Leaving hands your access back."
       }
-      title={isOwner ? "Leave or delete" : "Leave"}
+      title="Leave"
     >
       <div className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -79,29 +73,6 @@ export function LeaveOrgCard({
             </Button>
           )}
         </div>
-
-        {isOwner && (
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-3">
-            <div className="flex min-w-0 flex-col">
-              <span className="font-medium text-sm">
-                Delete this organization
-              </span>
-              <span className="text-muted-foreground text-xs">
-                Its workflows, members and wallet go with it. This cannot be
-                undone.
-              </span>
-            </div>
-            <Button
-              className="shrink-0"
-              disabled={state.working}
-              onClick={() => setConfirmDelete(true)}
-              variant="destructive"
-            >
-              <Trash2 className="size-4" />
-              Delete
-            </Button>
-          </div>
-        )}
       </div>
 
       <AlertDialog onOpenChange={setConfirmLeave} open={confirmLeave}>
@@ -116,28 +87,6 @@ export function LeaveOrgCard({
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction disabled={state.working} onClick={doLeave}>
               Leave
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      <AlertDialog onOpenChange={setConfirmDelete} open={confirmDelete}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete {label}?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Every workflow, member and wallet in this organization is removed
-              permanently. This cannot be undone.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-              disabled={state.working}
-              onClick={doDelete}
-            >
-              Delete
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

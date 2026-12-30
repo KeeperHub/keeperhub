@@ -21,7 +21,10 @@ vi.mock("@/lib/db", () => ({
       accounts: { findFirst: m.findAccount },
       users: { findFirst: m.findUser },
     },
-    update: () => ({ set: (v: unknown) => ({ where: () => m.set(v) }) }),
+    transaction: (work: (tx: unknown) => unknown) =>
+      work({
+        update: () => ({ set: (v: unknown) => ({ where: () => m.set(v) }) }),
+      }),
   },
 }));
 vi.mock("@/lib/db/schema", () => ({
@@ -84,6 +87,7 @@ describe("PATCH /api/user email change", () => {
     m.findAccount.mockResolvedValue({ providerId: "credential" });
     m.findUser.mockResolvedValue(undefined);
     m.sendNewEmailCode.mockResolvedValue(true);
+    m.consumeNewEmailCode.mockResolvedValue(true);
     m.requireDualFactor.mockResolvedValue({
       ok: false,
       status: 401,
@@ -128,7 +132,11 @@ describe("PATCH /api/user email change", () => {
       email: "new@example.com",
       emailVerified: true,
     });
-    expect(m.consumeNewEmailCode).toHaveBeenCalledWith("u1", "r1");
+    expect(m.consumeNewEmailCode).toHaveBeenCalledWith(
+      "u1",
+      "r1",
+      expect.anything()
+    );
   });
 
   it("refuses the wallet synthetic domain", async () => {

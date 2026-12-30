@@ -443,6 +443,9 @@ const plugins = [
     // it only unblocks wallet users.
     requireEmailVerificationOnInvitation: false,
 
+    // Off until it is rebuilt.
+    disableOrganizationDeletion: true,
+
     // Email invitation handler using SendGrid
     async sendInvitationEmail(data) {
       const inviteLink = `${getBaseURL()}/accept-invite/${data.id}`;

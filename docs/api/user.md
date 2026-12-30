@@ -191,7 +191,7 @@ After the owner check below, you confirm it is you with the same step-up as othe
 | 401 | `wallet_not_linked` | A wallet account has no wallet linked to sign with |
 | 403 | `mfa_not_enrolled`, `mfa_pending` | Your account has no two-factor authentication set up, or this session has not finished it |
 | 403 | `org_mfa_enrollment_required` | You sign in with a wallet, your active organization requires two-factor authentication, and your account has none |
-| 409 | `owner_must_transfer` | You are the owner of an organization that has other active members; transfer ownership to an admin, or delete the organization (withdraw its funds first). The body lists those organizations in `organizations` (`id`, `name`, `hasAdmin`). When `hasAdmin` is false there is no active admin to transfer to yet: make someone an admin first |
+| 409 | `owner_must_transfer` | You are the owner of an organization that has other active members; transfer ownership to an admin. The body lists those organizations in `organizations` (`id`, `name`, `hasAdmin`). When `hasAdmin` is false there is no active admin to transfer to yet: make someone an admin first |
 | 429 | `rate_limited` | Too many attempts; wait the number of seconds in the `Retry-After` header, then try again |
 | 503 | `email_send_failed` | The confirmation code could not be sent; try again |
 | 500 | `server_misconfigured` | The step-up could not run; nothing changed, try again later |

@@ -9,6 +9,7 @@ import { db } from "@/lib/db";
 import { users, verifications } from "@/lib/db/schema";
 import { sendVerificationOTP } from "@/lib/email";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
+import { consumeEmailCode } from "@/lib/mfa/consume-email-code";
 import { checkDualFactorRateLimit } from "@/lib/mfa/dual-factor-rate-limit";
 import { STEP_UP_ACTIONS } from "@/lib/mfa/step-up-policy";
 import { requireStepUp, stepUpErrorResponse } from "@/lib/mfa/wallet-step-up";
@@ -184,11 +185,19 @@ export async function POST(request: Request): Promise<NextResponse> {
       return NextResponse.json({ error: "Invalid code." }, { status: 400 });
     }
 
-    await db.delete(verifications).where(eq(verifications.id, row.id));
-    await db
-      .update(users)
-      .set({ stepUpEmail: email, updatedAt: new Date() })
-      .where(eq(users.id, session.user.id));
+    const codeUsed = await db.transaction(async (tx) => {
+      if (!(await consumeEmailCode(row.id, tx))) {
+        return false;
+      }
+      await tx
+        .update(users)
+        .set({ stepUpEmail: email, updatedAt: new Date() })
+        .where(eq(users.id, session.user.id));
+      return true;
+    });
+    if (!codeUsed) {
+      return NextResponse.json({ error: "Invalid code." }, { status: 400 });
+    }
     await recordAuditEvent({
       actor: {
         userId: session.user.id,

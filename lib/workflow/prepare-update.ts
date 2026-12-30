@@ -151,6 +151,22 @@ function isValidVisibility(visibility: unknown): boolean {
   );
 }
 
+// An omitted field keeps its value and null clears it; anything else must be a non-empty id.
+function invalidIdField(
+  body: Record<string, unknown>
+): "projectId" | "tagId" | null {
+  for (const field of ["projectId", "tagId"] as const) {
+    const value = body[field];
+    if (value === undefined || value === null) {
+      continue;
+    }
+    if (typeof value !== "string" || value.length === 0) {
+      return field;
+    }
+  }
+  return null;
+}
+
 /** Runs every save gate against `existingWorkflow`; returns the response that rejects the save, or what to write. */
 export async function prepareUpdate(
   input: PrepareInput,
@@ -231,6 +247,14 @@ export async function prepareUpdate(
   const keyFailure = await validateWorkflowDefinition(updateKeyGates(body.key));
   if (keyFailure) {
     return keyFailure;
+  }
+
+  const badIdField = invalidIdField(body);
+  if (badIdField) {
+    return NextResponse.json(
+      { error: `${badIdField} must be a non-empty id or null` },
+      { status: 400 }
+    );
   }
 
   const projectTagFailure = await validateWorkflowDefinition(

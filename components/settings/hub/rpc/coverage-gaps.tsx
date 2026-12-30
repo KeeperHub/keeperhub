@@ -3,15 +3,18 @@
 import { ExternalLink } from "lucide-react";
 import Link from "next/link";
 import type { CoverageGap } from "@/lib/rpc/engine/org/coverage";
-import { groupGapsByWorkflow, workflowEditorHref } from "./model";
+import { gapReason, groupGapsByWorkflow, workflowEditorHref } from "./model";
 
 /** The workflow nodes a change would leave without an RPC endpoint. */
 export function CoverageGapList({
   gaps,
   chainName,
+  ownRpcOnly = true,
 }: {
   gaps: readonly CoverageGap[];
   chainName: (chainId: number) => string;
+  /** False while own RPC only is off: the reasons then say what would fail. */
+  ownRpcOnly?: boolean;
 }): React.ReactElement {
   return (
     <ul className="flex flex-col gap-3">
@@ -33,7 +36,7 @@ export function CoverageGapList({
                 <span className="font-medium text-foreground">
                   {gap.nodeLabel}
                 </span>{" "}
-                on {chainName(gap.chainId)}: {gap.message}
+                on {chainName(gap.chainId)}: {gapReason(gap, ownRpcOnly)}
               </li>
             ))}
           </ul>

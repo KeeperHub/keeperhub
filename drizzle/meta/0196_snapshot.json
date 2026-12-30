@@ -1,5 +1,5 @@
 {
-  "id": "35c17ba8-e5e6-4cfc-ae64-1ab6c5f46c7e",
+  "id": "dab7b9bd-1333-4b8e-a3d8-9c2c158de8a9",
   "prevId": "7a510b3a-b8f2-4d16-a8f5-e012b46409b8",
   "version": "7",
   "dialect": "postgresql",
@@ -884,6 +884,121 @@
           ]
         }
       },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.builder_bundle_traces": {
+      "name": "builder_bundle_traces",
+      "schema": "",
+      "columns": {
+        "builder": {
+          "name": "builder",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "bundle_hash": {
+          "name": "bundle_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "chain_id": {
+          "name": "chain_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "tx_hash": {
+          "name": "tx_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "target_block": {
+          "name": "target_block",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "sent_at": {
+          "name": "sent_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "checked_at": {
+          "name": "checked_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "attempts": {
+          "name": "attempts",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "error": {
+          "name": "error",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "idx_builder_bundle_traces_pending": {
+          "name": "idx_builder_bundle_traces_pending",
+          "columns": [
+            {
+              "expression": "sent_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"builder_bundle_traces\".\"checked_at\" IS NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "idx_builder_bundle_traces_tx": {
+          "name": "idx_builder_bundle_traces_tx",
+          "columns": [
+            {
+              "expression": "tx_hash",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "builder_bundle_traces_builder_bundle_hash_pk": {
+          "name": "builder_bundle_traces_builder_bundle_hash_pk",
+          "columns": [
+            "builder",
+            "bundle_hash"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
       "isRLSEnabled": false
@@ -6346,7 +6461,7 @@
       "checkConstraints": {
         "platform_switches_name_check": {
           "name": "platform_switches_name_check",
-          "value": "\"platform_switches\".\"name\" IN ('bundle_send', 'skip_if_running', 'missed_slot_runs', 'run_times')"
+          "value": "\"platform_switches\".\"name\" IN ('bundle_send', 'skip_if_running', 'missed_slot_runs')"
         }
       },
       "isRLSEnabled": false
@@ -9883,42 +9998,6 @@
         "dispatch_key": {
           "name": "dispatch_key",
           "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "source_at": {
-          "name": "source_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "picked_up_at": {
-          "name": "picked_up_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "execution_started_at": {
-          "name": "execution_started_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "start_type": {
-          "name": "start_type",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "start_fallback_reason": {
-          "name": "start_fallback_reason",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "low_latency_setting": {
-          "name": "low_latency_setting",
-          "type": "boolean",
           "primaryKey": false,
           "notNull": false
         },

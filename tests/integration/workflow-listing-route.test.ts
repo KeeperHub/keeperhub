@@ -2076,3 +2076,49 @@ describe("PATCH and DELETE /api/workflows/[workflowId] refuse a viewer", () => {
     expect(mockTransaction).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("PATCH /api/workflows/[workflowId] project and tag ids", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    capturedSet.data = null;
+    mockGetDualAuthContext.mockResolvedValue({
+      userId: "user-123",
+      organizationId: "org-123",
+      authMethod: "session",
+    });
+    mockValidateWorkflowIntegrations.mockResolvedValue({ valid: true });
+    mockSelectFrom.mockResolvedValue([]);
+    mockMemberLimit.mockResolvedValue([{ id: "member-1" }]);
+    mockWorkflowsFindFirst.mockResolvedValue(makeWorkflow());
+  });
+
+  it.each([
+    ["projectId", ""],
+    ["tagId", ""],
+    ["projectId", 42],
+    ["tagId", true],
+  ])("returns 400 for %s %j and writes nothing", async (field, value) => {
+    const response = await PATCH(createRequest("PATCH", { [field]: value }), {
+      params: mockParams,
+    });
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({
+      error: `${field} must be a non-empty id or null`,
+    });
+    expect(capturedSet.data).toBeNull();
+  });
+
+  it("accepts null to clear the project and tag", async () => {
+    mockUpdateReturning.mockResolvedValue([makeWorkflow()]);
+
+    const response = await PATCH(
+      createRequest("PATCH", { projectId: null, tagId: null }),
+      { params: mockParams }
+    );
+
+    expect(response.status).toBe(200);
+    expect(capturedSet.data?.projectId).toBeNull();
+    expect(capturedSet.data?.tagId).toBeNull();
+  });
+});

@@ -14,6 +14,7 @@ import {
   sendReportFields,
 } from "@/lib/web3/submit-signed";
 import type { SkippedTarget } from "@/lib/web3/bundles/plan";
+import { trackedBundleBuildersFor } from "@/lib/web3/bundles/bundle-trace";
 import { findOrgSearcherWallet } from "@/lib/web3/bundles/searcher-key";
 import type {
   BuilderReport,
@@ -951,7 +952,7 @@ async function writeContractCoreImpl(
 
       logUserError(
         ErrorCategory.TRANSACTION,
-        "[Write Contract] Sponsorship skipped (credits exhausted, chain unsupported, or client creation failed), falling back to direct signing",
+        "[Write Contract] Sponsorship skipped (credits exhausted, chain unsupported, client creation failed, or Turnkey refused before sending), falling back to direct signing",
         undefined,
         {
           plugin_name: "web3",
@@ -1031,6 +1032,10 @@ async function writeContractCoreImpl(
   const builderSearcher = builderRpcUrls
     ? findOrgSearcherWallet(organizationId)
     : undefined;
+  const trackedBundleBuilders =
+    builderRpcUrls && builderSearcher
+      ? await trackedBundleBuildersFor(chainId, builderRpcUrls)
+      : undefined;
 
   const sent = await withNonceSession(txContext, walletAddress, async (session): Promise<WriteContractResult | MinedSend<Extract<WriteContractResult, { success: true }>>> => {
     const halted = await orgHaltRefusal(organizationId, "write-contract");
@@ -1131,6 +1136,7 @@ async function writeContractCoreImpl(
             sendReport,
             builderRpcUrls,
             builderSearcher,
+            trackedBundleBuilders,
           }
         );
       }

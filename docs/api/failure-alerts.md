@@ -53,7 +53,7 @@ PUT /api/workflows/{workflowId}/failure-alerts
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `version` | number | Optional. The `version` from the last read. A stale one is refused with `409` |
+| `version` | number | Optional. The `version` from the last read. A stale one is refused with `409` and `code` `VERSION_CONFLICT` |
 | `threshold` | number \| null | Failed runs in a row before an alert, 1 to 20. `null` follows the organization |
 | `timeLimitMinutes` | number \| `"off"` \| null | Also alert after this long failing. `null` follows the organization |
 | `countExternal` | boolean \| null | Whether External failures count. Left out keeps the current value; `null` follows the organization; any other value is refused with `400`. `effective.countExternal` is the value that applies |
@@ -67,7 +67,7 @@ PUT /api/workflows/{workflowId}/failure-alerts
 | `pauseUntilSuccess` | boolean | Pause until the workflow works again, at most 7 days |
 | `pauseReason` | string | Required to pause, extend or change a pause: 3 to 200 characters |
 
-A save replaces the workflow's settings: send every field, including ones you are not changing. A rule left out follows the organization (`disableWorkflow` becomes `false`). Leaving out `recipientUserIds` sends email to the organization's people. Leaving out `customChannels` sends to the organization's methods and deletes the workflow's own. Left out, `countExternal`, `countSystem` and `countProvider` stay as they are (send `null` to follow the organization), and so does `channels` while `customChannels` is `true`. One exception: a save that sends `countSystem` and leaves out `countProvider` sets `countProvider` to the same value. If nothing is left of the workflow's own, it goes back to the organization's rules; to get there, send `countExternal`, `countSystem` and `countProvider` as `null` (a `countProvider` left out follows `countSystem`). A `409` means someone saved first: read the settings again and send the change with the new `version`.
+A save replaces the workflow's settings: send every field, including ones you are not changing. A rule left out follows the organization (`disableWorkflow` becomes `false`). Leaving out `recipientUserIds` sends email to the organization's people. Leaving out `customChannels` sends to the organization's methods and deletes the workflow's own. Left out, `countExternal`, `countSystem` and `countProvider` stay as they are (send `null` to follow the organization), and so does `channels` while `customChannels` is `true`. One exception: a save that sends `countSystem` and leaves out `countProvider` sets `countProvider` to the same value. If nothing is left of the workflow's own, it goes back to the organization's rules; to get there, send `countExternal`, `countSystem` and `countProvider` as `null` (a `countProvider` left out follows `countSystem`). A `409` carries a `code`. `VERSION_CONFLICT` means someone saved first: read the settings again and send the change with the new `version`. `DUPLICATE_CHANNEL` means the same channel is in the list twice: remove the repeat and send again.
 
 Each item in `channels` has the same shape as in the organization's settings: `integrationId`, `destination`, `role`, `id` to keep a method, and `stoppedReason`. New and changed methods are checked the same way: one that cannot receive alerts is refused with `400`, too many checks in a minute are refused with `429`, and a new method sent with a non-empty `stoppedReason` is saved stopped without a check. Sending the `id` of one of the organization's methods, with its target unchanged, copies it with its health and does not check it again; a stopped one is copied stopped. An item whose target matches one of the workflow's own methods keeps that method, with its own health; sent without its `id`, it is checked again like a new method, so send the `id` to skip the check. A copy or a kept method takes its health from the saved method, whatever `stoppedReason` says. An `id` that is not one of the organization's or this workflow's methods is ignored: the item counts as a new method. With `customChannels: true` on a workflow that follows the organization, leaving `channels` out gives it an empty list of its own.
 
@@ -95,7 +95,7 @@ Needs an owner or admin.
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `version` | number | Optional. The `version` from the last read; a stale one is refused with `409` |
+| `version` | number | Optional. The `version` from the last read; a stale one is refused with `409` and `code` `VERSION_CONFLICT` |
 | `threshold` | number | Failed runs in a row before an alert, 1 to 20 |
 | `timeLimitMinutes` | number \| null | Also alert after this long failing: `60`, `360` or `1440`; `null` or `0` for no time limit |
 | `countExternal` | boolean | Whether External failures count. Leave it out (or send `null`) to keep it as it is (on by default); any other value is refused with `400` |
