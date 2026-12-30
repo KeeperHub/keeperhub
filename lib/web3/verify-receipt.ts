@@ -409,10 +409,10 @@ function isDecisiveSignatureStatus(
  * the fallback endpoint. getSignatureStatuses resolves to a null entry for an
  * unknown signature rather than throwing, so `executeWithFailover` counts that
  * as a successful call and never moves off the primary. The primary for
- * solana-mainnet is a proxy that has been observed serving no transaction
- * history at all, which is exactly the capability searchTransactionHistory
- * needs. Retry rounds do not cover that: every round asks the same endpoint
- * and gets the same valid empty answer.
+ * solana-mainnet is a proxy that has served no transaction history for some
+ * requests while answering others, and history is exactly the capability
+ * searchTransactionHistory needs. Retry rounds do not cover that reliably:
+ * every round asks the same endpoint and can get the same valid empty answer.
  */
 async function lookupSignatureStatus(
   signature: string,

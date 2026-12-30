@@ -222,6 +222,7 @@ Transfer SPL tokens on Solana from your wallet to a recipient address
 | --- | --- |
 | `success` | Whether the transfer succeeded |
 | `transactionHash` | The transaction signature of the successful transfer |
+| `chainId` | Chain the transaction was broadcast on. Required for on-chain receipt verification: a step that reports a transactionHash without a chainId fails the execution closed. |
 | `transactionLink` | Explorer link to view the transaction |
 | `amount` | The amount transferred (human-readable) |
 | `mint` | The SPL token mint address |

@@ -23,17 +23,16 @@ const STEP_FILENAME = /\.ts$/;
  */
 
 /**
- * Steps whose `transactionHash` is a Solana signature (base58), not an EVM
- * hash. None of them reports a chainId, and the tracker records a base58
- * signature only when the step said which Solana chain it was on
- * (isRecordableTransactionHash), so these outputs never reach reconciliation
- * and have no numeric chain to verify against. Adding an EVM-shaped step to
+ * Steps that return a Solana signature (base58) as `transactionHash` but no
+ * chainId with it. The tracker records a base58 signature only when the step
+ * said which Solana chain it was on (isRecordableTransactionHash), so these
+ * outputs never reach reconciliation and have no numeric chain to verify
+ * against. Adding an EVM-shaped step to
  * this list would silently reopen the hole.
  */
 const NON_EVM_HASH_STEPS = new Set([
   "web3/steps/call-solana-program-core.ts",
   "web3/steps/send-raw-solana-instruction-core.ts",
-  "web3/steps/transfer-spl-token-core.ts",
 ]);
 
 function collectStepFiles(): string[] {
@@ -175,7 +174,6 @@ describe("step results that report a transaction hash", () => {
 const NON_EVM_HASH_ACTIONS = new Set([
   "call-solana-program-anchor",
   "send-raw-solana-instruction",
-  "transfer-spl-token",
 ]);
 
 type PublishedAction = {

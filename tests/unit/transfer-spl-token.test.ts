@@ -24,6 +24,11 @@ import { getChainAdapter } from "@/lib/web3/chain-adapter";
 import { resolveOrganizationContext } from "@/lib/web3/resolve-org-context";
 import { initializeSolanaWallet } from "@/lib/web3/wallet-helpers";
 import {
+  clearExecution,
+  getTransactionHashes,
+  recordTransactionHashIfPresent,
+} from "@/lib/workflow/executor/step-success-tracker";
+import {
   isSplTransferPath,
   transferSplTokenCore,
 } from "@/plugins/web3/steps/transfer-spl-token-core";
@@ -49,6 +54,10 @@ vi.mock("@/lib/logging", () => ({
 const OWNER = new PublicKey("4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU");
 const RECIPIENT = new PublicKey("7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU");
 const MINT = new PublicKey("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v");
+
+/** A well-formed signature: 64 bytes, base58. */
+const SIGNATURE =
+  "5VERv8NMvzbJMEkV8xnrLkEaWRtSz9CosKDYjCJjBRnbJLgp8uirBgmQpjKhoR4tjF3ZpRzrFmBV6UjKdiSZkQUW";
 
 const RENT_LAMPORTS = 2_039_280;
 const BASE_FEE = 5000;
@@ -257,6 +266,50 @@ describe("transferSplTokenCore", () => {
     const tx = decodeSentTransaction(mockAdapter.sendTransaction);
     expect(tx.instructions).toHaveLength(1);
     expect(tx.feePayer?.equals(OWNER)).toBe(true);
+  });
+
+  it.each([
+    ["solana-mainnet", 101],
+    ["solana-devnet", 103],
+    ["101", 101],
+  ])(
+    "reports the chain it sent on for network %s",
+    async (network, chainId) => {
+      const result = await transferSplTokenCore({ ...validInput, network });
+
+      expect(result).toMatchObject({ success: true, chainId });
+    }
+  );
+
+  it("reports enough for a run to record the transfer and check its receipt", async () => {
+    mockAdapter.sendTransaction.mockResolvedValue({
+      hash: SIGNATURE,
+      gasUsed: BigInt(4521),
+      effectiveGasPrice: BigInt(10),
+    });
+
+    const result = await transferSplTokenCore(validInput);
+    const executionId = "exec_spl_transfer";
+    recordTransactionHashIfPresent(
+      {
+        executionId,
+        nodeId: "node-1",
+        nodeName: "Transfer SPL Token",
+        nodeType: "transfer-spl-token",
+      },
+      result
+    );
+
+    expect(getTransactionHashes(executionId)).toEqual([
+      {
+        hash: SIGNATURE,
+        nodeId: "node-1",
+        nodeName: "Transfer SPL Token",
+        chainId: 103,
+      },
+    ]);
+
+    clearExecution(executionId);
   });
 
   it("sets the placeholder blockhash and owner fee payer, which the adapter overwrites", async () => {
