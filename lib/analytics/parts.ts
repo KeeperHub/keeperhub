@@ -4,10 +4,10 @@ import type { FacetDimension } from "./types";
 /** The parts of the Analytics page that load on their own. */
 export type AnalyticsPart = "cards" | "executions" | "rpc" | "runs";
 
-export type FailureKind = "error" | "timeout" | "offline" | "refused";
+export type LoadFailureKind = "error" | "timeout" | "offline" | "refused";
 
 export type PartFailure = {
-  kind: FailureKind;
+  kind: LoadFailureKind;
   /** It took long enough that a shorter period may help. */
   slow: boolean;
 };
@@ -58,8 +58,7 @@ const PART_NAMES: Record<AnalyticsPart, string> = {
   runs: "runs",
 };
 
-const REFRESH = "click the refresh button at the top";
-const REFRESH_FIRST = "Click the refresh button at the top";
+const REFRESH = "Click the refresh button at the top";
 
 /** What a part says in place of its data, one sentence per entry. */
 export function failedText(
@@ -77,16 +76,17 @@ export function failedText(
     case "refused":
       return [couldNot, "Reload the page to see your data."];
     case "offline":
-      return [couldNot, `Check your internet connection, then ${REFRESH}.`];
+      return [
+        couldNot,
+        `Check your internet connection, then ${REFRESH.toLowerCase()}.`,
+      ];
     case "timeout":
       return [
         `${name} took too long to load.`,
-        orShorter
-          ? `${REFRESH_FIRST}${orShorter}.`
-          : `${REFRESH_FIRST} to try again.`,
+        orShorter ? `${REFRESH}${orShorter}.` : `${REFRESH} to try again.`,
       ];
     default:
-      return [couldNot, `${REFRESH_FIRST} to try again${orShorter}.`];
+      return [couldNot, `${REFRESH} to try again${orShorter}.`];
   }
 }
 

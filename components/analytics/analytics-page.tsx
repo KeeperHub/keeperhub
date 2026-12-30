@@ -77,12 +77,14 @@ export function AnalyticsPage(): ReactNode {
     (shownParts.includes("executions") && executions.state === "loading") ||
     (shownParts.includes("rpc") && rpc.state === "loading");
 
-  // Asks once more, for example after a sign-in, but not without a pause.
-  const lastAskedAt = useRef(0);
+  // Asks once more, and for each new session, but not without a pause.
+  const lastAsked = useRef<{ session: unknown; at: number } | null>(null);
   useEffect(() => {
-    const isAllowed = Date.now() - lastAskedAt.current > GATE_PAUSE_MS;
+    const last = lastAsked.current;
+    const isAllowed =
+      last?.session !== session || Date.now() - last.at > GATE_PAUSE_MS;
     if (session?.user && gate && isAllowed) {
-      lastAskedAt.current = Date.now();
+      lastAsked.current = { session, at: Date.now() };
       refetch().catch(() => {
         // failures are kept with each part
       });

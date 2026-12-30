@@ -58,20 +58,6 @@ function renderUnits(units: bigint, decimals: number): string {
   return `${digits.slice(0, -decimals)}.${digits.slice(-decimals)} ETH`;
 }
 
-export function formatGasAsEth(
-  weiString: string | null | undefined,
-  decimals: number = MIN_DECIMALS
-): string {
-  const wei = parseWei(weiString);
-  if (wei === null) {
-    return "-";
-  }
-  if (wei === ZERO) {
-    return "0 ETH";
-  }
-  return renderUnits(toDisplayUnits(wei, decimals), decimals);
-}
-
 const WEI_DECIMALS = 18;
 const TRAILING_ZEROS = /0+$/;
 

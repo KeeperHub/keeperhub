@@ -12,7 +12,6 @@ import {
   analyticsFacetsAtom,
   analyticsGateAtom,
   analyticsKeysAtom,
-  analyticsOrganizationIdAtom,
   analyticsRunsFiltersAtom,
 } from "@/lib/atoms/analytics";
 
@@ -89,11 +88,8 @@ export function useLazyFacet(dimension: FacetDimension): () => void {
     const load = async (): Promise<void> => {
       const result = await loadJson(
         `/api/analytics/facets?${query}`,
-        readFacets,
-        {
-          signal: controller.signal,
-          organizationId: store.get(analyticsOrganizationIdAtom),
-        }
+        controller.signal,
+        readFacets
       );
       // An abort is not a failure: the newer request owns `lastKey` now.
       if (result.status === "aborted") {

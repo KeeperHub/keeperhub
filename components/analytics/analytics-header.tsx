@@ -135,10 +135,9 @@ function LoadStatus({
       );
     } else if (wasBusy.current) {
       wasBusy.current = false;
-      // Of an update that failed, the toast tells.
-      const finished = isOutdated ? "" : "Loading finished.";
+      const finished = isOutdated ? "Not updated." : "Loading finished.";
       setMessage(note ? `${note}.` : finished);
-    } else if (note === null) {
+    } else if (note === null && !isOutdated) {
       // An automatic update may have loaded what was missing.
       setMessage((current) => (current.startsWith("Not") ? "" : current));
     }

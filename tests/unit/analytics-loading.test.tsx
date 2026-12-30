@@ -4,15 +4,19 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { auth, nav, toastError } = vi.hoisted(() => ({
+const { auth, nav, toastError, orgLoadFailed } = vi.hoisted(() => ({
   auth: {
     session: { data: { user: { id: "u", isAnonymous: false } } } as {
       data: unknown;
     },
-    organization: { data: { id: "org" } } as { data: { id: string } | null },
+    organization: { data: { id: "org" } } as {
+      data: { id: string } | null;
+      isPending?: boolean;
+    },
   },
   nav: { chart: "" },
   toastError: vi.fn(),
+  orgLoadFailed: { current: false },
 }));
 vi.mock("server-only", () => ({}));
 vi.mock("sonner", () => ({ toast: { error: toastError } }));
@@ -39,6 +43,7 @@ vi.mock("@/lib/hooks/use-org-access", () => ({
 }));
 vi.mock("@/lib/hooks/use-organization", () => ({
   useActiveMember: () => ({ isOwner: true }),
+  activeOrgLoadFailed: () => orgLoadFailed.current,
 }));
 vi.mock("@/hooks/use-features", () => ({
   useFeatureLock: () => ({ locked: false, hasBilling: true }),
@@ -286,6 +291,11 @@ const asked = (endpoint: Endpoint): string[] =>
 const event = (type: string, data: unknown = {}): Promise<void> =>
   act(async () =>
     streams.at(-1)?.onmessage?.({ data: JSON.stringify({ type, data }) })
+  );
+
+const next = (): Promise<void> =>
+  act(async () =>
+    container.querySelector<HTMLElement>('[aria-label="Next page"]')?.click()
   );
 
 const EVERY: Endpoint[] = [
@@ -621,6 +631,19 @@ describe("an update", () => {
     }
   );
 
+  it("waits for a page the reader turned to", async () => {
+    await open();
+    delays = { runs: 3000 };
+    await next();
+    await event("run-updated");
+    await wait(2000);
+    expect(asked("summary")).toHaveLength(1);
+    delays = {};
+    await wait(1000);
+    expect(asked("summary")).toHaveLength(2);
+    expect(asked("runs").at(-1)).toContain("page=2");
+  });
+
   it("keeps the page the reader is on", async () => {
     await open();
     await act(async () =>
@@ -680,6 +703,18 @@ describe("the requests", () => {
         .join()
     ).not.toContain("/networks");
   });
+
+  it.each([500, 503])(
+    "for another filter that fail with %i leave no rows of the one before",
+    async (status) => {
+      await open();
+      answers = { runs: () => Response.json({ error: "Late" }, { status }) };
+      await act(async () => store.set(analyticsNetworkFiltersAtom, ["1"]));
+      await wait(0);
+      expect(stateOf("runs")).toBe("failed");
+      expect(text()).not.toContain("run-24h");
+    }
+  );
 
   it("for another filter leave the running cards and charts alone", async () => {
     slowly(20_000);
@@ -809,11 +844,6 @@ describe("the filter counts", () => {
   });
 });
 
-const next = (): Promise<void> =>
-  act(async () =>
-    container.querySelector<HTMLElement>('[aria-label="Next page"]')?.click()
-  );
-
 describe("another page of the runs", () => {
   it("does not hold back the list of a new period", async () => {
     await open();
@@ -828,6 +858,20 @@ describe("another page of the runs", () => {
     await wait(30_000);
     expect(store.get(analyticsRunsAtom)?.page).toBe(1);
     expect(text()).not.toContain("run-24h");
+  });
+
+  it("is dropped when the reader leaves Analytics", async () => {
+    await open();
+    delays = { runs: 3000 };
+    await next();
+    await act(async () => root.render(<Provider store={store} />));
+    expect(store.get(analyticsPageLoadingAtom)).toBe(false);
+    delays = {};
+    await choose("30d");
+    await open();
+    await wait(3000);
+    expect(store.get(analyticsRunsAtom)?.page).toBe(1);
+    expect(text()).toContain("run-30d");
   });
 
   it("stays when the first page fails later", async () => {
@@ -869,26 +913,53 @@ describe("another page of the runs", () => {
 });
 
 describe("the organization", () => {
-  it("is named in each request, as the session may be in another", async () => {
-    await open();
-    const headers = vi
-      .mocked(fetch)
-      .mock.calls.filter(([target]) =>
-        String(target).startsWith("/api/analytics/")
-      )
-      .map(([, init]) => new Headers(init?.headers).get("X-Organization-Id"));
-    expect(headers.length).toBeGreaterThanOrEqual(5);
-    expect(new Set(headers)).toEqual(new Set(["org"]));
-  });
-
   it("that is gone opens the screen for it, until there is one", async () => {
     auth.organization = { data: null };
     await open();
     expect(text()).toContain("Organization required");
     expect(asked("summary")).toHaveLength(0);
     auth.organization = { data: { id: "org" } };
+    slowly(1000);
     await open();
+    expect(states()).toEqual(["loading", "loading", "loading"]);
+    await wait(1000);
     expect(states()).toEqual(["loaded", "loaded", "loaded"]);
+  });
+
+  it("is not missing while it loads", async () => {
+    auth.organization = { data: null, isPending: true };
+    await open();
+    expect(text()).not.toContain("Organization required");
+  });
+
+  it("that is new does not wait for a page of the one before", async () => {
+    await open();
+    delays = { runs: 30_000 };
+    await next();
+    delays = {};
+    auth.organization = { data: { id: "other" } };
+    await open();
+    expect(store.get(analyticsPageLoadingAtom)).toBe(false);
+  });
+
+  it("that could not be read is not taken for none", async () => {
+    auth.organization = { data: null };
+    orgLoadFailed.current = true;
+    await open();
+    orgLoadFailed.current = false;
+    expect(text()).not.toContain("Organization required");
+  });
+
+  it("after a lost one shows its failure, not the screen", async () => {
+    all(() =>
+      Response.json({ error: "Organization not found" }, { status: 404 })
+    );
+    await open();
+    expect(text()).toContain("Organization required");
+    all(() => new Response(null, { status: 500 }));
+    auth.organization = { data: { id: "other" } };
+    await open();
+    expect(states()).toEqual(["failed", "failed", "failed"]);
   });
 });
 
@@ -910,6 +981,47 @@ describe("a session that ends", () => {
     expect(text()).toContain("Sign in to view analytics");
     // The first load, one update, and one more for the session.
     expect(asked("runs")).toHaveLength(3);
+  });
+
+  it("stops the running requests and the live connection", async () => {
+    await open();
+    const { close } = streams.at(-1) as unknown as { close: () => void };
+    slowly(5000);
+    answers = { runs: () => new Response(null, { status: 401 }) };
+    delays.runs = 1000;
+    await choose("30d");
+    await wait(1000);
+    const running = vi
+      .mocked(fetch)
+      .mock.calls.filter(([target]) =>
+        /(summary|time-series|rpc-usage).*range=30d/.test(String(target))
+      )
+      .slice(0, 3);
+    expect(running.map(([, init]) => init?.signal?.aborted)).toEqual([
+      true,
+      true,
+      true,
+    ]);
+    expect(close).toHaveBeenCalled();
+  });
+
+  it("is noticed when a filter loads its counts", async () => {
+    await open();
+    answers = { facets: () => new Response(null, { status: 401 }) };
+    await act(async () => element("filter-network")?.click());
+    await wait(0);
+    expect(text()).toContain("Sign in to view analytics");
+  });
+
+  it("and starts again soon after loads everything", async () => {
+    all(() => new Response(null, { status: 401 }));
+    await open();
+    await wait(4000);
+    expect(text()).toContain("Sign in to view analytics");
+    answers = {};
+    auth.session = { data: { user: { id: "u", isAnonymous: false } } };
+    await open();
+    expect(states()).toEqual(["loaded", "loaded", "loaded"]);
   });
 
   it("for some requests only does not ask without a pause", async () => {
@@ -950,12 +1062,16 @@ describe("a screen reader", () => {
     expect(spoken()).toBe("");
   });
 
-  it("hears of a refresh that failed only what the message says", async () => {
+  it("hears that a refresh failed, until an update succeeds", async () => {
     await open();
     answers = { "time-series": () => new Response(null, { status: 500 }) };
     await act(async () => refreshButton().click());
     await wait(0);
     expect(toastError).toHaveBeenCalledTimes(1);
+    expect(spoken()).toBe("Not updated.");
+    answers = {};
+    act(() => streams.at(-1)?.onerror?.());
+    await wait(60_000);
     expect(spoken()).toBe("");
   });
 });

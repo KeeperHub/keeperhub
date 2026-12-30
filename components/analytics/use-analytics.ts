@@ -35,22 +35,15 @@ import {
   analyticsRunsAtom,
   analyticsRunsErrorAtom,
   analyticsRunsFiltersAtom,
-  analyticsWaitAtom,
   type PartAtoms,
   type PartPatch,
-  type WaitStage,
 } from "@/lib/atoms/analytics";
 import { authClient } from "@/lib/auth-client";
+import { activeOrgLoadFailed } from "@/lib/hooks/use-organization";
+import { type Outcome, useFlights } from "./use-flights";
 import { fetchSteps, isUnfinished } from "./use-run-steps";
+import { SLOW_MS, useWaitTimer } from "./use-wait-timer";
 import { viewerTimeZone } from "./viewer-time-zone";
-
-/** After these waits the page says that it is loading, and then why it takes long. */
-const WAIT_STAGES: [ms: number, stage: WaitStage][] = [
-  [1000, 1],
-  [5000, 2],
-];
-/** From here on, a shorter period may help a request that failed. */
-const SLOW_MS = 5000;
 
 const UPDATE_TOAST_ID = "analytics-not-updated";
 
@@ -63,18 +56,6 @@ function buildQuery(params: Record<string, string | null | undefined>): string {
   }
   return new URLSearchParams(entries).toString();
 }
-
-/** A request on its way. A second one for the same answer waits for it too. */
-type Flight = {
-  id: string;
-  controller: AbortController;
-  done: Promise<Outcome>;
-};
-
-/** `kept`: it failed, but the part still shows its earlier data. */
-type Outcome = "ok" | "failed" | "kept";
-
-type FlightName = AnalyticsPart | "statusCounts" | "rows";
 
 type LoadOptions = {
   page?: number;
@@ -99,13 +80,14 @@ type PartRequest<T> = {
 export function useAnalytics(shownParts: readonly AnalyticsPart[]): {
   refetch: () => Promise<void>;
 } {
-  const {
-    data: activeOrg,
-    isPending: isOrgPending,
-    error: orgError,
-  } = authClient.useActiveOrganization();
+  const { data: activeOrg, isPending: isOrgPending } =
+    authClient.useActiveOrganization();
   const activeOrgId = activeOrg?.id ?? null;
-  const hasNoOrganization = !(activeOrgId || isOrgPending || orgError);
+  const hasNoOrganization = !(
+    activeOrgId ||
+    isOrgPending ||
+    activeOrgLoadFailed()
+  );
   const filters = useAtomValue(analyticsRunsFiltersAtom);
   const { range, projectId, customStart, customEnd } = filters;
   const isPageLoading = useAtomValue(analyticsPageLoadingAtom);
@@ -116,15 +98,11 @@ export function useAnalytics(shownParts: readonly AnalyticsPart[]): {
   const eventSourceRef = useRef<EventSource | null>(null);
   const streamFailedRef = useRef(false);
   const pollRef = useRef<LivePoll | null>(null);
-  const flightsRef = useRef(new Map<FlightName, Flight>());
+  const { fly, abort, abortAll } = useFlights();
+  const { startWait, stopWait } = useWaitTimer();
   const loadCountRef = useRef(0);
   // Something changed on the server while a load was running.
   const isStaleRef = useRef(false);
-  const waitRef = useRef<{ period: string; loads: number; stop: () => void }>({
-    period: "",
-    loads: 0,
-    stop: () => undefined,
-  });
   // Parts whose failed update the reader was told about.
   const toldRef = useRef(new Set<AnalyticsPart>());
   const updateIfStaleRef = useRef<() => void>(() => undefined);
@@ -138,13 +116,6 @@ export function useAnalytics(shownParts: readonly AnalyticsPart[]): {
     () => setOrganizationId(activeOrgId),
     [activeOrgId, setOrganizationId]
   );
-
-  const abortAll = useCallback((): void => {
-    for (const flight of flightsRef.current.values()) {
-      flight.controller.abort();
-    }
-    flightsRef.current.clear();
-  }, []);
 
   const cleanupSSE = useCallback((): void => {
     eventSourceRef.current?.close();
@@ -168,33 +139,6 @@ export function useAnalytics(shownParts: readonly AnalyticsPart[]): {
     }
   }, [gate, abortAll, cleanupSSE]);
 
-  /** Joins the request for the same answer, or replaces the one for another. */
-  const fly = useCallback(
-    (
-      name: FlightName,
-      id: string,
-      run: (signal: AbortSignal, isCurrent: () => boolean) => Promise<Outcome>
-    ): Promise<Outcome> => {
-      const flights = flightsRef.current;
-      const running = flights.get(name);
-      if (running?.id === id) {
-        return running.done;
-      }
-      running?.controller.abort();
-      const controller = new AbortController();
-      const isCurrent = (): boolean =>
-        flights.get(name)?.controller === controller;
-      const done = run(controller.signal, isCurrent).finally(() => {
-        if (isCurrent()) {
-          flights.delete(name);
-        }
-      });
-      flights.set(name, { id, controller, done });
-      return done;
-    },
-    []
-  );
-
   const loadPart = useCallback(
     <T>(request: PartRequest<T>, byReader: boolean): Promise<Outcome> => {
       const { name, url, key, atoms, read } = request;
@@ -205,10 +149,7 @@ export function useAnalytics(shownParts: readonly AnalyticsPart[]): {
       }
       return fly(name, `${key} ${url}`, async (signal, isCurrent) => {
         const sentAt = Date.now();
-        const result = await loadJson(url, read, {
-          signal,
-          organizationId: activeOrgId,
-        });
+        const result = await loadJson(url, signal, read);
         if (result.status === "aborted" || !isCurrent()) {
           return "ok";
         }
@@ -217,7 +158,6 @@ export function useAnalytics(shownParts: readonly AnalyticsPart[]): {
           return "ok";
         }
         if (result.status === "loaded") {
-          store.set(analyticsGateAtom, null);
           toldRef.current.delete(name);
           update({ pending: false, failure: null });
           if (request.isWanted?.() !== false) {
@@ -239,7 +179,7 @@ export function useAnalytics(shownParts: readonly AnalyticsPart[]): {
         return store.get(atoms.view).data === null ? "failed" : "kept";
       });
     },
-    [store, filters, activeOrgId, fly]
+    [store, filters, fly]
   );
 
   const loadStatusCounts = useCallback(
@@ -256,10 +196,7 @@ export function useAnalytics(shownParts: readonly AnalyticsPart[]): {
       });
       const url = `/api/analytics/facets?${query}`;
       return fly("statusCounts", `${key} ${url}`, async (signal, isCurrent) => {
-        const result = await loadJson(url, readFacets, {
-          signal,
-          organizationId: activeOrgId,
-        });
+        const result = await loadJson(url, signal, readFacets);
         const isShown = store.get(analyticsKeysAtom).facets.status === key;
         if (result.status === "aborted" || !(isCurrent() && isShown)) {
           return "ok";
@@ -289,39 +226,7 @@ export function useAnalytics(shownParts: readonly AnalyticsPart[]): {
         return isLoaded ? "ok" : "failed";
       });
     },
-    [store, filters, activeOrgId, fly]
-  );
-
-  /** Times how long the reader waits; a second load for the same period joins. */
-  const startWait = useCallback(
-    (period: string): (() => void) => {
-      let wait = waitRef.current;
-      if (wait.period !== period || wait.loads === 0) {
-        wait.stop();
-        store.set(analyticsWaitAtom, { period, stage: 0 });
-        const timers = WAIT_STAGES.map(([ms, stage]) =>
-          setTimeout(() => store.set(analyticsWaitAtom, { period, stage }), ms)
-        );
-        wait = {
-          period,
-          loads: 0,
-          stop: () => {
-            for (const timer of timers) {
-              clearTimeout(timer);
-            }
-          },
-        };
-        waitRef.current = wait;
-      }
-      wait.loads += 1;
-      return (): void => {
-        wait.loads -= 1;
-        if (wait.loads === 0) {
-          wait.stop();
-        }
-      };
-    },
-    [store]
+    [store, filters, fly]
   );
 
   // Loads everything; false when a part of it could not be read.
@@ -329,6 +234,9 @@ export function useAnalytics(shownParts: readonly AnalyticsPart[]): {
     async ({ page = 1, byReader }: LoadOptions): Promise<boolean> => {
       if (!activeOrgId) {
         return true;
+      }
+      if (byReader) {
+        store.set(analyticsGateAtom, null);
       }
       const keys = analyticsKeys(activeOrgId, filters);
       const period = {
@@ -341,10 +249,10 @@ export function useAnalytics(shownParts: readonly AnalyticsPart[]): {
       };
       const baseQuery = buildQuery({ ...period, projectId });
       const shownPage = store.get(analyticsRunsAtom)?.page;
-      const showsError = store.get(analyticsRunsErrorAtom) !== null;
       const showsTheseFilters =
-        !showsError && store.get(analyticsRuns.view).filters === filters;
-      flightsRef.current.get("rows")?.controller.abort();
+        store.get(analyticsRunsErrorAtom) === null &&
+        store.get(analyticsRuns.view).filters === filters;
+      abort("rows");
 
       loadCountRef.current += 1;
       const endWait = byReader ? startWait(keys.period) : null;
@@ -388,12 +296,12 @@ export function useAnalytics(shownParts: readonly AnalyticsPart[]): {
               url: `/api/analytics/runs?${buildRunsQuery({ ...filters, page })}`,
               key: keys.period,
               atoms: analyticsRuns,
-              read: (body) => readRuns(body),
+              read: readRuns,
               // The reader may have turned the page meanwhile.
               isWanted: () => store.get(analyticsRunsAtom)?.page === shownPage,
               onLoaded: () => store.set(analyticsRunsErrorAtom, null),
               onFailed: (message) => {
-                if (showsTheseFilters || (message === null && !showsError)) {
+                if (showsTheseFilters) {
                   return false;
                 }
                 // The old list's page and total are not this request's.
@@ -434,6 +342,7 @@ export function useAnalytics(shownParts: readonly AnalyticsPart[]): {
       customStart,
       customEnd,
       store,
+      abort,
       startWait,
       loadPart,
       loadStatusCounts,
@@ -487,10 +396,8 @@ export function useAnalytics(shownParts: readonly AnalyticsPart[]): {
     });
     const url = `/api/analytics/runs?${query}`;
     const outcome = await fly("rows", url, async (signal) => {
-      const result = await loadJson(
-        url,
-        (body) => readRuns(body, shown.total),
-        { signal, organizationId: store.get(analyticsOrganizationIdAtom) }
+      const result = await loadJson(url, signal, (body) =>
+        readRuns(body, shown.total)
       );
       if (result.status === "gate") {
         store.set(analyticsGateAtom, result.gate);
@@ -568,11 +475,10 @@ export function useAnalytics(shownParts: readonly AnalyticsPart[]): {
     return (): void => {
       poll.stop();
       pollRef.current = null;
-      waitRef.current.stop();
-      waitRef.current = { period: "", loads: 0, stop: () => undefined };
+      stopWait();
       abortAll();
     };
-  }, [abortAll]);
+  }, [abortAll, stopWait]);
 
   const startSSE = useCallback((): void => {
     cleanupSSE();

@@ -918,8 +918,8 @@ export function RunsTable({
       const query = buildRunsQuery({ ...filters, page: newPage });
       const result = await loadJson(
         `/api/analytics/runs?${query}`,
-        (body) => readRuns(body),
-        { signal: controller.signal, organizationId }
+        controller.signal,
+        readRuns
       );
       // Another page, period or filter was chosen meanwhile.
       if (pageRequest.current !== controller) {
@@ -938,31 +938,26 @@ export function RunsTable({
         toast.error("Failed to load runs");
       }
     },
-    [
-      filters,
-      organizationId,
-      setGate,
-      setRunsData,
-      setRunsError,
-      setPageLoading,
-      router,
-    ]
+    [filters, setGate, setRunsData, setRunsError, setPageLoading, router]
   );
 
-  // Nobody waits for a page of another list any more.
-  const listFor = useRef({ filters, organizationId });
-  useEffect(() => {
-    const last = listFor.current;
-    listFor.current = { filters, organizationId };
-    if (
-      pageRequest.current &&
-      (last.filters !== filters || last.organizationId !== organizationId)
-    ) {
+  // Nobody waits for a page of another list, or of one that has left.
+  const dropPageRequest = useCallback((): void => {
+    if (pageRequest.current) {
       pageRequest.current.abort();
       pageRequest.current = null;
       setPageLoading(false);
     }
-  }, [filters, organizationId, setPageLoading]);
+  }, [setPageLoading]);
+  useEffect(() => dropPageRequest, [dropPageRequest]);
+  const listFor = useRef({ filters, organizationId });
+  useEffect(() => {
+    const last = listFor.current;
+    listFor.current = { filters, organizationId };
+    if (last.filters !== filters || last.organizationId !== organizationId) {
+      dropPageRequest();
+    }
+  }, [filters, organizationId, dropPageRequest]);
 
   // A changed filter set restarts the listing at page 1 - useAnalytics refetches
   // without a page - so a ?page= left in the URL outlives the result it
