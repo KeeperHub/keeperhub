@@ -11,7 +11,6 @@ import { useFeatureLock } from "@/hooks/use-features";
 import { STARTUP_PRESETS } from "@/lib/analytics/duration-presets";
 import type { LatencyFilter } from "@/lib/analytics/runs-query";
 import {
-  analyticsFacetStateAtom,
   analyticsFacetsAtom,
   analyticsLatencyFiltersAtom,
   analyticsStartupFilterAtom,
@@ -25,6 +24,7 @@ import {
   FilterRadio,
   FilterSection,
 } from "./filter-popover";
+import { useFacetState } from "./use-facet-state";
 import { useLazyFacet } from "./use-lazy-facet";
 
 /**
@@ -65,20 +65,17 @@ function LatencyChoices({ onUpgrade }: { onUpgrade: () => void }): ReactNode {
   const [latencies, setLatencies] = useAtom(analyticsLatencyFiltersAtom);
   const { startTypeCounts, lowLatencyMissedCount } =
     useAtomValue(analyticsFacetsAtom);
-  const { startup: facetState } = useAtomValue(analyticsFacetStateAtom);
+  const { isCounted, countOf } = useFacetState("startup");
   const { locked: planLacksIt, feature } = useFeatureLock(
     LOW_LATENCY_START_FEATURE_ID
   );
   const { isOwner } = useActiveMember();
 
-  const loaded = facetState?.loaded === true;
-  const countOf = (count: number | undefined): number | undefined =>
-    loaded ? (count ?? 0) : undefined;
   const isStandard = latencies.includes("standard");
   const isMissed = latencies.includes("missed");
   const locked = isLowLatencyLocked({
     planLacksIt,
-    countsLoaded: loaded,
+    countsLoaded: isCounted,
     count: startTypeCounts["low-latency"] ?? 0,
     selected: latencies.includes("low-latency"),
   });
@@ -131,7 +128,7 @@ function LatencyChoices({ onUpgrade }: { onUpgrade: () => void }): ReactNode {
 export function StartupFilter(): ReactNode {
   const [latencies, setLatencies] = useAtom(analyticsLatencyFiltersAtom);
   const [startup, setStartup] = useAtom(analyticsStartupFilterAtom);
-  const { startup: facetState } = useAtomValue(analyticsFacetStateAtom);
+  const { error } = useFacetState("startup");
   const loadCounts = useLazyFacet("startup");
   const [upgradeOpen, setUpgradeOpen] = useState(false);
 
@@ -143,7 +140,7 @@ export function StartupFilter(): ReactNode {
   return (
     <>
       <FilterPopover
-        error={facetState?.error}
+        error={error}
         label="Startup"
         onClear={clear}
         onOpen={loadCounts}

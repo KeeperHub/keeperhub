@@ -2,8 +2,8 @@ import { noteServerDate } from "@/lib/server-clock";
 import { tooLongMessage } from "./error-text";
 import type { FailureKind } from "./parts";
 
-/** Longer than the server works on any request of the page. */
-export const REQUEST_LIMIT_MS = 45_000;
+/** From here on the reader is told, and not left waiting. */
+const REQUEST_LIMIT_MS = 45_000;
 
 type LoadResult<T> =
   | { status: "loaded"; data: T }
@@ -40,12 +40,9 @@ async function readAnswer<T>(
   read: (body: unknown) => T | null
 ): Promise<LoadResult<T>> {
   if (response.ok) {
-    const data = read(parse(await response.text()));
-    if (data === null) {
-      return failed("error");
-    }
     noteServerDate(response.headers.get("date"), sentAt);
-    return { status: "loaded", data };
+    const data = read(parse(await response.text()));
+    return data === null ? failed("error") : { status: "loaded", data };
   }
   if (response.status === 401) {
     return { status: "gate", gate: "AUTH_REQUIRED" };
@@ -65,6 +62,12 @@ async function readAnswer<T>(
   return message === null ? failed("error") : failed("timeout", message);
 }
 
+type LoadOptions = {
+  signal: AbortSignal;
+  /** The one the page shows; the session may already be in another. */
+  organizationId: string | null;
+};
+
 /**
  * Loads one answer of the Analytics page and never throws. `read` returns null
  * for a body it cannot use. The limit covers the whole answer, so also one that
@@ -72,8 +75,8 @@ async function readAnswer<T>(
  */
 export async function loadJson<T>(
   url: string,
-  signal: AbortSignal,
-  read: (body: unknown) => T | null
+  read: (body: unknown) => T | null,
+  { signal, organizationId }: LoadOptions
 ): Promise<LoadResult<T>> {
   const limited = new AbortController();
   let isTooLate = false;
@@ -85,7 +88,10 @@ export async function loadJson<T>(
   signal.addEventListener("abort", stop, { once: true });
   const sentAt = Date.now();
   try {
-    const response = await fetch(url, { signal: limited.signal });
+    const response = await fetch(url, {
+      signal: limited.signal,
+      headers: organizationId ? { "X-Organization-Id": organizationId } : {},
+    });
     const result = await readAnswer(response, sentAt, read);
     return signal.aborted ? { status: "aborted" } : result;
   } catch {

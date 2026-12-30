@@ -608,18 +608,15 @@ describe("a list that took too long", () => {
 });
 
 describe("a new filter after a list that took too long", () => {
-  it("starts at the first page, also for Retry", async () => {
+  it("starts at the first page, which Refresh asks for again", async () => {
     store.set(analyticsRunsErrorAtom, { message: "Too long", page: 3 });
     await show();
     await act(async () => store.set(analyticsStartupFilterAtom, "over1s"));
-    vi.mocked(fetch).mockClear();
-    await act(async () =>
-      [...container.querySelectorAll("button")]
-        .find((button) => button.textContent === "Retry")
-        ?.click()
+    expect(store.get(analyticsRunsErrorAtom)?.page).toBe(1);
+    expect(container.textContent).toContain(
+      "The runs took too long to load. Click the refresh button at the top"
     );
-    expect(asked("/runs?")).toHaveLength(1);
-    expect(asked("/runs?")[0]).not.toContain("page=3");
+    expect(container.textContent).not.toContain("Retry");
   });
 });
 
@@ -634,6 +631,8 @@ describe("a reload without the total", () => {
 const EVERYTHING_ELSE = {
   totalRuns: 1,
   totalGasWei: "0",
+  successRate: 1,
+  avgDurationMs: null,
   buckets: [],
   summary: {},
   ownRpcOnlyChains: [],

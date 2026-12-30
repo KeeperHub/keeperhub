@@ -142,7 +142,7 @@ type PartRecord<T> = {
   filters: RunsQueryInput | null;
 };
 
-export type PartView<T> = Omit<PartRecord<T>, "key"> & {
+type PartView<T> = Omit<PartRecord<T>, "key"> & {
   state: "loading" | "loaded" | "failed";
 };
 
@@ -210,7 +210,6 @@ export const analyticsRpc = partAtoms<RpcUsageResponse>("rpcPeriod");
 export const analyticsRuns = partAtoms<RunsResponse>("period");
 
 export const analyticsSummaryAtom = analyticsCards.data;
-export const analyticsRpcUsageAtom = analyticsRpc.data;
 export const analyticsRunsAtom = analyticsRuns.data;
 
 type RunsError = { message: string; page: number };

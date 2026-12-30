@@ -77,6 +77,8 @@ function useShownParts(shownParts: readonly AnalyticsPart[]): {
   isLoading: boolean;
   /** In place of the age, while something is missing. */
   note: string | null;
+  /** Some data is from before an update that failed. */
+  isOutdated: boolean;
   /** When the oldest part was loaded. */
   loadedAt: number | null;
 } {
@@ -102,6 +104,9 @@ function useShownParts(shownParts: readonly AnalyticsPart[]): {
   return {
     isLoading,
     note,
+    isOutdated: shown.some(
+      (view) => view.state === "loaded" && view.failure !== null
+    ),
     loadedAt: Number.isFinite(oldest) ? oldest : null,
   };
 }
@@ -110,9 +115,11 @@ function useShownParts(shownParts: readonly AnalyticsPart[]): {
 function LoadStatus({
   isBusy,
   note,
+  isOutdated,
 }: {
   isBusy: boolean;
   note: string | null;
+  isOutdated: boolean;
 }): React.ReactNode {
   const isLong = useAtomValue(analyticsWaitStageAtom) === 2;
   const wasBusy = useRef(false);
@@ -128,9 +135,14 @@ function LoadStatus({
       );
     } else if (wasBusy.current) {
       wasBusy.current = false;
-      setMessage(note ? `${note}.` : "Loading finished.");
+      // Of an update that failed, the toast tells.
+      const finished = isOutdated ? "" : "Loading finished.";
+      setMessage(note ? `${note}.` : finished);
+    } else if (note === null) {
+      // An automatic update may have loaded what was missing.
+      setMessage((current) => (current.startsWith("Not") ? "" : current));
     }
-  }, [isBusy, isLong, note]);
+  }, [isBusy, isLong, note, isOutdated]);
 
   return (
     <span className="sr-only" data-testid="analytics-status" role="status">
@@ -148,7 +160,7 @@ export function AnalyticsHeader({
   const setCustomEnd = useSetAtom(analyticsCustomEndAtom);
   const countRefresh = useSetAtom(analyticsRefreshCountAtom);
   const [refreshing, setRefreshing] = useState(false);
-  const { isLoading, note, loadedAt } = useShownParts(shownParts);
+  const { isLoading, note, isOutdated, loadedAt } = useShownParts(shownParts);
   const waitStage = useAtomValue(analyticsWaitStageAtom);
   const [, tick] = useReducer((count: number) => count + 1, 0);
   // State rather than a ref so the Custom popover re-renders once it exists.
@@ -256,7 +268,7 @@ export function AnalyticsHeader({
           {/* As wide as its longest wording, so ticking from "just now" to
             "59m ago" never moves refresh to another row and back. */}
           <span
-            className="min-w-24 whitespace-nowrap text-muted-foreground text-xs tabular-nums"
+            className="min-w-24 whitespace-nowrap text-foreground/70 text-xs tabular-nums"
             data-testid="analytics-updated"
           >
             {note ??
@@ -264,7 +276,11 @@ export function AnalyticsHeader({
                 ? null
                 : `Updated ${formatTimeAgo(loadedAt)}`)}
           </span>
-          <LoadStatus isBusy={isLoading || refreshing} note={note} />
+          <LoadStatus
+            isBusy={isLoading || refreshing}
+            isOutdated={isOutdated}
+            note={note}
+          />
         </div>
       </div>
     </header>

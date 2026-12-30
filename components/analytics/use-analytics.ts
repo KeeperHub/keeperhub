@@ -99,17 +99,22 @@ type PartRequest<T> = {
 export function useAnalytics(shownParts: readonly AnalyticsPart[]): {
   refetch: () => Promise<void>;
 } {
-  const { data: activeOrg } = authClient.useActiveOrganization();
+  const {
+    data: activeOrg,
+    isPending: isOrgPending,
+    error: orgError,
+  } = authClient.useActiveOrganization();
   const activeOrgId = activeOrg?.id ?? null;
+  const hasNoOrganization = !(activeOrgId || isOrgPending || orgError);
   const filters = useAtomValue(analyticsRunsFiltersAtom);
   const { range, projectId, customStart, customEnd } = filters;
   const isPageLoading = useAtomValue(analyticsPageLoadingAtom);
+  const gate = useAtomValue(analyticsGateAtom);
   const setOrganizationId = useSetAtom(analyticsOrganizationIdAtom);
   const store = useStore();
 
   const eventSourceRef = useRef<EventSource | null>(null);
   const streamFailedRef = useRef(false);
-  const signedOutRef = useRef(false);
   const pollRef = useRef<LivePoll | null>(null);
   const flightsRef = useRef(new Map<FlightName, Flight>());
   const loadCountRef = useRef(0);
@@ -141,19 +146,27 @@ export function useAnalytics(shownParts: readonly AnalyticsPart[]): {
     flightsRef.current.clear();
   }, []);
 
-  const showGate = useCallback(
-    (gate: "AUTH_REQUIRED" | "ORG_REQUIRED"): void => {
-      signedOutRef.current = true;
-      // The stream ends here, so after a new sign-in the timer takes over.
+  const cleanupSSE = useCallback((): void => {
+    eventSourceRef.current?.close();
+    eventSourceRef.current = null;
+  }, []);
+
+  useEffect(() => {
+    if (hasNoOrganization) {
+      store.set(analyticsGateAtom, "ORG_REQUIRED");
+    }
+  }, [hasNoOrganization, store]);
+
+  // Signed out or without an organization: nothing is asked until a load the
+  // reader starts succeeds. The stream ends too, and the timer takes over then.
+  useEffect(() => {
+    if (gate) {
       streamFailedRef.current = true;
       isStaleRef.current = false;
       abortAll();
-      eventSourceRef.current?.close();
-      eventSourceRef.current = null;
-      store.set(analyticsGateAtom, gate);
-    },
-    [store, abortAll]
-  );
+      cleanupSSE();
+    }
+  }, [gate, abortAll, cleanupSSE]);
 
   /** Joins the request for the same answer, or replaces the one for another. */
   const fly = useCallback(
@@ -192,16 +205,18 @@ export function useAnalytics(shownParts: readonly AnalyticsPart[]): {
       }
       return fly(name, `${key} ${url}`, async (signal, isCurrent) => {
         const sentAt = Date.now();
-        const result = await loadJson(url, signal, read);
+        const result = await loadJson(url, read, {
+          signal,
+          organizationId: activeOrgId,
+        });
         if (result.status === "aborted" || !isCurrent()) {
           return "ok";
         }
         if (result.status === "gate") {
-          showGate(result.gate);
+          store.set(analyticsGateAtom, result.gate);
           return "ok";
         }
         if (result.status === "loaded") {
-          signedOutRef.current = false;
           store.set(analyticsGateAtom, null);
           toldRef.current.delete(name);
           update({ pending: false, failure: null });
@@ -209,6 +224,10 @@ export function useAnalytics(shownParts: readonly AnalyticsPart[]): {
             update({ data: result.data, filters, loadedAt: Date.now() });
             request.onLoaded?.();
           }
+          return "ok";
+        }
+        if (request.isWanted?.() === false) {
+          update({ pending: false });
           return "ok";
         }
         const slow = Date.now() - sentAt >= SLOW_MS;
@@ -220,7 +239,7 @@ export function useAnalytics(shownParts: readonly AnalyticsPart[]): {
         return store.get(atoms.view).data === null ? "failed" : "kept";
       });
     },
-    [store, filters, fly, showGate]
+    [store, filters, activeOrgId, fly]
   );
 
   const loadStatusCounts = useCallback(
@@ -237,13 +256,16 @@ export function useAnalytics(shownParts: readonly AnalyticsPart[]): {
       });
       const url = `/api/analytics/facets?${query}`;
       return fly("statusCounts", `${key} ${url}`, async (signal, isCurrent) => {
-        const result = await loadJson(url, signal, readFacets);
+        const result = await loadJson(url, readFacets, {
+          signal,
+          organizationId: activeOrgId,
+        });
         const isShown = store.get(analyticsKeysAtom).facets.status === key;
         if (result.status === "aborted" || !(isCurrent() && isShown)) {
           return "ok";
         }
         if (result.status === "gate") {
-          showGate(result.gate);
+          store.set(analyticsGateAtom, result.gate);
           return "ok";
         }
         // Take the status counts alone. The response still carries the other
@@ -267,7 +289,7 @@ export function useAnalytics(shownParts: readonly AnalyticsPart[]): {
         return isLoaded ? "ok" : "failed";
       });
     },
-    [store, filters, fly, showGate]
+    [store, filters, activeOrgId, fly]
   );
 
   /** Times how long the reader waits; a second load for the same period joins. */
@@ -465,10 +487,15 @@ export function useAnalytics(shownParts: readonly AnalyticsPart[]): {
     });
     const url = `/api/analytics/runs?${query}`;
     const outcome = await fly("rows", url, async (signal) => {
-      const result = await loadJson(url, signal, (body) =>
-        readRuns(body, shown.total)
+      const result = await loadJson(
+        url,
+        (body) => readRuns(body, shown.total),
+        { signal, organizationId: store.get(analyticsOrganizationIdAtom) }
       );
-      if (result.status === "failed") {
+      if (result.status === "gate") {
+        store.set(analyticsGateAtom, result.gate);
+      }
+      if (result.status === "gate" || result.status === "failed") {
         return "failed";
       }
       // Another page or filter was chosen meanwhile: this answer is not its.
@@ -499,7 +526,7 @@ export function useAnalytics(shownParts: readonly AnalyticsPart[]): {
 
   // What the timer asks: everything without the stream, else unfinished rows.
   const nextRequest = (): (() => Promise<boolean>) | null => {
-    if (signedOutRef.current || store.get(analyticsPageLoadingAtom)) {
+    if (store.get(analyticsGateAtom) || store.get(analyticsPageLoadingAtom)) {
       return null;
     }
     if (streamFailedRef.current) {
@@ -519,8 +546,10 @@ export function useAnalytics(shownParts: readonly AnalyticsPart[]): {
   // its answers as old, and one more load follows when it has ended.
   const updateIfStale = (): void => {
     const isBusy =
-      loadCountRef.current > 0 || store.get(analyticsPageLoadingAtom);
-    if (isStaleRef.current && !isBusy && !signedOutRef.current) {
+      loadCountRef.current > 0 ||
+      store.get(analyticsPageLoadingAtom) ||
+      store.get(analyticsGateAtom) !== null;
+    if (isStaleRef.current && !isBusy) {
       isStaleRef.current = false;
       pollRef.current?.track(updateAll).catch(() => {
         /* counted as an error in track */
@@ -544,13 +573,6 @@ export function useAnalytics(shownParts: readonly AnalyticsPart[]): {
       abortAll();
     };
   }, [abortAll]);
-
-  const cleanupSSE = useCallback((): void => {
-    if (eventSourceRef.current) {
-      eventSourceRef.current.close();
-      eventSourceRef.current = null;
-    }
-  }, []);
 
   const startSSE = useCallback((): void => {
     cleanupSSE();

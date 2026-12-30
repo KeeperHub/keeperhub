@@ -9,7 +9,7 @@ const { auth, nav, toastError } = vi.hoisted(() => ({
     session: { data: { user: { id: "u", isAnonymous: false } } } as {
       data: unknown;
     },
-    organization: { data: { id: "org" } },
+    organization: { data: { id: "org" } } as { data: { id: string } | null },
   },
   nav: { chart: "" },
   toastError: vi.fn(),
@@ -50,6 +50,7 @@ vi.mock("@/components/analytics/project-drawer", () => ({
 import { AnalyticsPage } from "@/components/analytics/analytics-page";
 import {
   analyticsNetworkFiltersAtom,
+  analyticsPageLoadingAtom,
   analyticsProjectIdAtom,
   analyticsRangeAtom,
   analyticsRunsAtom,
@@ -407,6 +408,10 @@ describe("a part that fails", () => {
     ["a page instead of data", () => new Response("<html></html>")],
     ["null", () => Response.json(null)],
     ["an answer without the fields", () => Response.json({})],
+    [
+      "an answer with only some fields",
+      () => Response.json({ totalRuns: 5, totalGasWei: "0" }),
+    ],
   ] as [string, Answer][])(
     "after %s never says that there were no runs",
     async (_name, answer) => {
@@ -635,6 +640,18 @@ describe("an update", () => {
     await event("summary", body("summary", "/?range=7d"));
     expect(text()).toContain("107");
     expect(beside()).toBe("Updated 1m ago");
+    // One of the connection before belongs to the period before.
+    const before = streams.at(-1);
+    slowly(3000);
+    await choose("30d");
+    const data = body("summary", "/?range=24h");
+    await act(async () =>
+      before?.onmessage?.({ data: JSON.stringify({ type: "summary", data }) })
+    );
+    expect(stateOf("cards")).toBe("loading");
+    await choose("24h");
+    await wait(3000);
+    await event("summary", body("summary", "/?range=7d"));
     // An unreadable one changes nothing.
     await event("summary", {});
     expect(text()).toContain("107");
@@ -710,6 +727,65 @@ describe("the filter counts", () => {
     );
   });
 
+  it("load again after the period was changed and changed back", async () => {
+    await open();
+    delays = { facets: 2000 };
+    await click("network");
+    await click("network");
+    await choose("7d");
+    await wait(2000);
+    await choose("24h");
+    await click("network");
+    await wait(2000);
+    expect(panel("network")?.textContent).toContain(
+      "No networks in this period"
+    );
+  });
+
+  it("of the period before never arrive under a new one", async () => {
+    answers = {
+      facets: () =>
+        Response.json({ statusCounts: {}, networkCounts: { 1: 7 } }),
+    };
+    delays = { facets: 3000 };
+    await open();
+    await click("network");
+    await choose("30d");
+    await wait(3000);
+    expect(panel("network")?.textContent).toContain("Loading networks...");
+  });
+
+  it("stay after a choice in the same filter", async () => {
+    answers = {
+      facets: () =>
+        Response.json({ statusCounts: {}, networkCounts: { 1: 7, 8453: 5 } }),
+    };
+    await open();
+    await click("network");
+    await wait(0);
+    await act(async () => store.set(analyticsNetworkFiltersAtom, ["1"]));
+    await click("network");
+    delays = { facets: 2000 };
+    await click("network");
+    expect(panel("network")?.textContent).toMatch(/7.*5|5.*7/);
+    expect(panel("network")?.textContent).not.toContain("Loading");
+  });
+
+  it("keep the focus in their panel after Retry", async () => {
+    await open();
+    answers = { facets: () => new Response(null, { status: 500 }) };
+    await click("network");
+    await wait(0);
+    const retry = [
+      ...(panel("network")?.querySelectorAll("button") ?? []),
+    ].find((button) => button.textContent === "Retry");
+    retry?.focus();
+    delays = { facets: 2000 };
+    await act(async () => retry?.click());
+    expect(retry?.isConnected).toBe(false);
+    expect(document.activeElement).toBe(panel("network"));
+  });
+
   it("say that there are no networks only when that was the answer", async () => {
     await open();
     delays = { facets: 2000 };
@@ -733,6 +809,121 @@ describe("the filter counts", () => {
   });
 });
 
+const next = (): Promise<void> =>
+  act(async () =>
+    container.querySelector<HTMLElement>('[aria-label="Next page"]')?.click()
+  );
+
+describe("another page of the runs", () => {
+  it("does not hold back the list of a new period", async () => {
+    await open();
+    delays = { runs: 30_000 };
+    await next();
+    delays = {};
+    await choose("7d");
+    await wait(0);
+    expect(store.get(analyticsPageLoadingAtom)).toBe(false);
+    expect(toastError).not.toHaveBeenCalled();
+    expect(text()).toContain("run-7d");
+    await wait(30_000);
+    expect(store.get(analyticsRunsAtom)?.page).toBe(1);
+    expect(text()).not.toContain("run-24h");
+  });
+
+  it("stays when the first page fails later", async () => {
+    await open();
+    answers = {
+      runs: () => Response.json({ error: "Too long" }, { status: 503 }),
+    };
+    delays = { runs: 3000 };
+    await act(async () => store.set(analyticsNetworkFiltersAtom, ["1"]));
+    answers = {};
+    delays = { runs: 500 };
+    const late = vi.mocked(fetch).mock.calls.length;
+    await next();
+    expect(vi.mocked(fetch).mock.calls.length).toBe(late + 1);
+    await wait(500);
+    expect(store.get(analyticsRunsAtom)?.page).toBe(2);
+    await wait(5000);
+    expect(stateOf("runs")).toBe("loaded");
+    expect(store.get(analyticsRunsAtom)?.page).toBe(2);
+  });
+
+  it("stays when a refresh of the first page ends later", async () => {
+    await open();
+    delays = { runs: 3000 };
+    await act(async () => refreshButton().click());
+    delays = {};
+    await next();
+    await wait(3000);
+    expect(store.get(analyticsRunsAtom)?.page).toBe(2);
+  });
+
+  it("opens the sign-in screen when the session has ended", async () => {
+    await open();
+    all(() => new Response(null, { status: 401 }));
+    await next();
+    await wait(0);
+    expect(text()).toContain("Sign in to view analytics");
+  });
+});
+
+describe("the organization", () => {
+  it("is named in each request, as the session may be in another", async () => {
+    await open();
+    const headers = vi
+      .mocked(fetch)
+      .mock.calls.filter(([target]) =>
+        String(target).startsWith("/api/analytics/")
+      )
+      .map(([, init]) => new Headers(init?.headers).get("X-Organization-Id"));
+    expect(headers.length).toBeGreaterThanOrEqual(5);
+    expect(new Set(headers)).toEqual(new Set(["org"]));
+  });
+
+  it("that is gone opens the screen for it, until there is one", async () => {
+    auth.organization = { data: null };
+    await open();
+    expect(text()).toContain("Organization required");
+    expect(asked("summary")).toHaveLength(0);
+    auth.organization = { data: { id: "org" } };
+    await open();
+    expect(states()).toEqual(["loaded", "loaded", "loaded"]);
+  });
+});
+
+describe("a session that ends", () => {
+  it("while a run is not finished stops the row updates", async () => {
+    answers = {
+      runs: () => {
+        const answer = body("runs", "/?range=24h") as {
+          runs: Record<string, unknown>[];
+        };
+        answer.runs[0].status = "running";
+        answer.runs[0].completedAt = null;
+        return Response.json(answer);
+      },
+    };
+    await open();
+    all(() => new Response(null, { status: 401 }));
+    await wait(120_000);
+    expect(text()).toContain("Sign in to view analytics");
+    // The first load, one update, and one more for the session.
+    expect(asked("runs")).toHaveLength(3);
+  });
+
+  it("for some requests only does not ask without a pause", async () => {
+    answers = { runs: () => new Response(null, { status: 401 }) };
+    delays = { runs: 100 };
+    await open();
+    // In small steps, so that the page is drawn between the answers.
+    for (let step = 0; step < 30; step += 1) {
+      await wait(100);
+    }
+    expect(asked("summary").length).toBeLessThanOrEqual(2);
+  });
+});
+
 describe("a screen reader", () => {
   it("hears the start, a long wait and the end, but no automatic update", async () => {
     await open();
@@ -751,5 +942,20 @@ describe("a screen reader", () => {
     await choose("7d");
     await wait(0);
     expect(spoken()).toBe("Not loaded.");
+    // The next update loads what was missing.
+    answers = {};
+    act(() => streams.at(-1)?.onerror?.());
+    await wait(60_000);
+    expect(states()).toEqual(["loaded", "loaded", "loaded"]);
+    expect(spoken()).toBe("");
+  });
+
+  it("hears of a refresh that failed only what the message says", async () => {
+    await open();
+    answers = { "time-series": () => new Response(null, { status: 500 }) };
+    await act(async () => refreshButton().click());
+    await wait(0);
+    expect(toastError).toHaveBeenCalledTimes(1);
+    expect(spoken()).toBe("");
   });
 });

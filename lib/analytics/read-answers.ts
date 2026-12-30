@@ -16,7 +16,9 @@ function isObject(value: unknown): value is Record<string, unknown> {
 export function readSummary(body: unknown): AnalyticsSummary | null {
   return isObject(body) &&
     typeof body.totalRuns === "number" &&
-    typeof body.totalGasWei === "string"
+    typeof body.totalGasWei === "string" &&
+    typeof body.successRate === "number" &&
+    (body.avgDurationMs === null || typeof body.avgDurationMs === "number")
     ? (body as AnalyticsSummary)
     : null;
 }

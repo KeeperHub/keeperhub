@@ -10,7 +10,9 @@ import type { FacetDimension, RunFacets } from "@/lib/analytics/types";
 import {
   analyticsFacetStateAtom,
   analyticsFacetsAtom,
+  analyticsGateAtom,
   analyticsKeysAtom,
+  analyticsOrganizationIdAtom,
   analyticsRunsFiltersAtom,
 } from "@/lib/atoms/analytics";
 
@@ -47,7 +49,7 @@ export function useLazyFacet(dimension: FacetDimension): () => void {
   const setFacetState = useSetAtom(analyticsFacetStateAtom);
   const filters = useAtomValue(analyticsRunsFiltersAtom);
   const store = useStore();
-  const lastQuery = useRef<string | null>(null);
+  const lastKey = useRef<string | null>(null);
   const inFlight = useRef<AbortController | null>(null);
 
   return useCallback((): void => {
@@ -62,13 +64,16 @@ export function useLazyFacet(dimension: FacetDimension): () => void {
       omitStartup: dimension === "startup",
       dimensions: [dimension],
     });
-    // Opening the same dropdown twice over unchanged filters asks nothing.
+    // Opening the same dropdown twice over unchanged filters asks nothing. Its
+    // own choice does not count, and a failure is always asked again.
     const key = store.get(analyticsKeysAtom).facets[dimension];
-    const asked = `${key} ${query}`;
-    if (lastQuery.current === asked) {
+    const hasFailed = Boolean(
+      store.get(analyticsFacetStateAtom)[dimension]?.error
+    );
+    if (lastKey.current === key && !hasFailed) {
       return;
     }
-    lastQuery.current = asked;
+    lastKey.current = key;
 
     // One request at a time per dimension: reopening after the window moved
     // must not let the older response land last and win.
@@ -84,14 +89,22 @@ export function useLazyFacet(dimension: FacetDimension): () => void {
     const load = async (): Promise<void> => {
       const result = await loadJson(
         `/api/analytics/facets?${query}`,
-        controller.signal,
-        readFacets
+        readFacets,
+        {
+          signal: controller.signal,
+          organizationId: store.get(analyticsOrganizationIdAtom),
+        }
       );
-      // An abort is not a failure: the newer request owns `lastQuery` now.
-      if (
-        result.status === "aborted" ||
-        store.get(analyticsKeysAtom).facets[dimension] !== key
-      ) {
+      // An abort is not a failure: the newer request owns `lastKey` now.
+      if (result.status === "aborted") {
+        return;
+      }
+      if (store.get(analyticsKeysAtom).facets[dimension] !== key) {
+        lastKey.current = null;
+        return;
+      }
+      if (result.status === "gate") {
+        store.set(analyticsGateAtom, result.gate);
         return;
       }
       if (result.status === "loaded") {
@@ -103,9 +116,7 @@ export function useLazyFacet(dimension: FacetDimension): () => void {
       }
       // Counts left from an earlier filter set would read as this one's, so
       // the options go unlabelled instead; the filter still works.
-      lastQuery.current = null;
-      const message = result.status === "failed" ? result.message : null;
-      settle(CLEARED_COUNTS[dimension], message ?? COUNTS_FAILED);
+      settle(CLEARED_COUNTS[dimension], result.message ?? COUNTS_FAILED);
     };
     load().catch(() => {
       /* loadJson never throws */

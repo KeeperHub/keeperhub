@@ -23,7 +23,6 @@ import type {
 import {
   analyticsClearRunFiltersAtom,
   analyticsExecutionFilterAtom,
-  analyticsFacetStateAtom,
   analyticsFacetsAtom,
   analyticsGasFiltersAtom,
   analyticsHasRunFiltersAtom,
@@ -41,6 +40,7 @@ import {
 import { RpcOrigin } from "@/lib/rpc/engine/types";
 import { FilterCheckbox, FilterPopover, FilterRadio } from "./filter-popover";
 import { StartupFilter } from "./startup-filter";
+import { useFacetState } from "./use-facet-state";
 import { useLazyFacet } from "./use-lazy-facet";
 
 type StatusGroup = {
@@ -98,8 +98,7 @@ function toggle<T>(values: T[], value: T): T[] {
 function StatusFilter(): ReactNode {
   const [statuses, setStatuses] = useAtom(analyticsStatusFiltersAtom);
   const facets = useAtomValue(analyticsFacetsAtom).statusCounts;
-  const { status: facetState } = useAtomValue(analyticsFacetStateAtom);
-  const isCounted = facetState?.loaded === true;
+  const { error, countOf } = useFacetState("status");
   const retry = useLazyFacet("status");
 
   const toggleMember = useCallback(
@@ -135,7 +134,7 @@ function StatusFilter(): ReactNode {
 
   return (
     <FilterPopover
-      error={facetState?.error}
+      error={error}
       label="Status"
       onClear={clear}
       onRetry={retry}
@@ -153,7 +152,7 @@ function StatusFilter(): ReactNode {
           <div key={group.key}>
             <FilterCheckbox
               checked={selected.length === members.length}
-              count={isCounted ? groupCount : undefined}
+              count={countOf(groupCount)}
               dot={
                 members.length === 1
                   ? STATUS_DISPLAY[members[0]].dot
@@ -169,7 +168,7 @@ function StatusFilter(): ReactNode {
               group.members.map((member) => (
                 <FilterCheckbox
                   checked={statuses.includes(member.value)}
-                  count={isCounted ? (facets[member.value] ?? 0) : undefined}
+                  count={countOf(facets[member.value])}
                   description={member.description}
                   dot={STATUS_DISPLAY[member.value].dot}
                   hint={member.hint}
@@ -219,8 +218,7 @@ function NetworkFilter(): ReactNode {
   const [networks, setNetworks] = useAtom(analyticsNetworkFiltersAtom);
   const counts = useAtomValue(analyticsFacetsAtom).networkCounts;
   const loadCounts = useLazyFacet("network");
-  const facetState = useAtomValue(analyticsFacetStateAtom).network;
-  const isCounted = facetState?.loaded === true;
+  const { isCounted, error } = useFacetState("network");
   const chains = useChainDisplay();
   const clear = useCallback((): void => setNetworks([]), [setNetworks]);
 
@@ -252,7 +250,7 @@ function NetworkFilter(): ReactNode {
 
   return (
     <FilterPopover
-      error={facetState?.error}
+      error={error}
       label="Network"
       onClear={clear}
       onOpen={loadCounts}
@@ -264,7 +262,7 @@ function NetworkFilter(): ReactNode {
           No networks in this period
         </p>
       ) : null}
-      {isCounted || facetState?.error ? null : (
+      {isCounted || error ? null : (
         <p className="px-2 py-3 text-center text-foreground/70 text-xs">
           Loading networks...
         </p>
@@ -294,8 +292,7 @@ function RpcEndpointFilter(): ReactNode {
   const [endpoints, setEndpoints] = useAtom(analyticsRpcEndpointFiltersAtom);
   const facets = useAtomValue(analyticsFacetsAtom);
   const loadCounts = useLazyFacet("rpc");
-  const facetState = useAtomValue(analyticsFacetStateAtom).rpc;
-  const isCounted = facetState?.loaded === true;
+  const { isCounted, error, countOf } = useFacetState("rpc");
   const clear = useCallback((): void => setEndpoints([]), [setEndpoints]);
   const selectAll = useCallback(
     (): void => setEndpoints([RpcOrigin.ORG, RpcOrigin.PLATFORM]),
@@ -320,7 +317,7 @@ function RpcEndpointFilter(): ReactNode {
 
   return (
     <FilterPopover
-      error={facetState?.error}
+      error={error}
       label="RPC endpoint"
       onClear={clear}
       onOpen={loadCounts}
@@ -329,7 +326,7 @@ function RpcEndpointFilter(): ReactNode {
     >
       <FilterCheckbox
         checked={endpoints.includes(RpcOrigin.ORG)}
-        count={isCounted ? facets.rpcEndpointCounts[RpcOrigin.ORG] : undefined}
+        count={countOf(facets.rpcEndpointCounts[RpcOrigin.ORG])}
         label="Your endpoints"
         onToggle={() => toggleEndpoint(RpcOrigin.ORG)}
       />
@@ -345,9 +342,7 @@ function RpcEndpointFilter(): ReactNode {
       ))}
       <FilterCheckbox
         checked={endpoints.includes(RpcOrigin.PLATFORM)}
-        count={
-          isCounted ? facets.rpcEndpointCounts[RpcOrigin.PLATFORM] : undefined
-        }
+        count={countOf(facets.rpcEndpointCounts[RpcOrigin.PLATFORM])}
         label={KEEPERHUB_ENDPOINT_LABEL}
         onToggle={() => toggleEndpoint(RpcOrigin.PLATFORM)}
       />
@@ -386,8 +381,7 @@ function GasFilter(): ReactNode {
   const [gas, setGas] = useAtom(analyticsGasFiltersAtom);
   const counts = useAtomValue(analyticsFacetsAtom).gasCounts;
   const loadCounts = useLazyFacet("gas");
-  const facetState = useAtomValue(analyticsFacetStateAtom).gas;
-  const isCounted = facetState?.loaded === true;
+  const { error, countOf } = useFacetState("gas");
   const clear = useCallback((): void => setGas([]), [setGas]);
   const selectAll = useCallback((): void => setGas(ALL_GAS), [setGas]);
 
@@ -406,7 +400,7 @@ function GasFilter(): ReactNode {
 
   return (
     <FilterPopover
-      error={facetState?.error}
+      error={error}
       label="Gas"
       onClear={clear}
       onOpen={loadCounts}
@@ -420,14 +414,9 @@ function GasFilter(): ReactNode {
           <div key={group.key}>
             <FilterCheckbox
               checked={selected.length === members.length}
-              count={
-                isCounted
-                  ? members.reduce(
-                      (sum, value) => sum + (counts[value] ?? 0),
-                      0
-                    )
-                  : undefined
-              }
+              count={countOf(
+                members.reduce((sum, value) => sum + (counts[value] ?? 0), 0)
+              )}
               indeterminate={
                 selected.length > 0 && selected.length < members.length
               }
@@ -438,7 +427,7 @@ function GasFilter(): ReactNode {
               group.members.map((member) => (
                 <FilterCheckbox
                   checked={gas.includes(member.value)}
-                  count={isCounted ? (counts[member.value] ?? 0) : undefined}
+                  count={countOf(counts[member.value])}
                   indented
                   key={member.value}
                   label={member.label}

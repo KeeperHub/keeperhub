@@ -4,7 +4,7 @@ import { useAtomValue } from "jotai";
 import { BarChart3 } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import type { ReactNode } from "react";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { FullPageAuthGate } from "@/components/full-page-auth-gate";
 import {
   AnalyticsChartView,
@@ -28,6 +28,7 @@ import { RunsFilters } from "./runs-filters";
 import { RunsTable } from "./runs-table";
 import { useAnalytics } from "./use-analytics";
 
+const GATE_PAUSE_MS = 10_000;
 const CARDS_ONLY: AnalyticsPart[] = ["cards"];
 
 /** What this page loads and shows; the run times graphs load on their own. */
@@ -76,9 +77,12 @@ export function AnalyticsPage(): ReactNode {
     (shownParts.includes("executions") && executions.state === "loading") ||
     (shownParts.includes("rpc") && rpc.state === "loading");
 
-  // Asks once more for each new session, not after every refused answer.
+  // Asks once more, for example after a sign-in, but not without a pause.
+  const lastAskedAt = useRef(0);
   useEffect(() => {
-    if (session?.user && gate) {
+    const isAllowed = Date.now() - lastAskedAt.current > GATE_PAUSE_MS;
+    if (session?.user && gate && isAllowed) {
+      lastAskedAt.current = Date.now();
       refetch().catch(() => {
         // failures are kept with each part
       });

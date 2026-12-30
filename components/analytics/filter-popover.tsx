@@ -89,7 +89,17 @@ export function FilterPopover({
           {error ? (
             <div className="flex items-center justify-between gap-2 px-2 py-1.5 text-foreground/70 text-xs">
               <span role="alert">{error}</span>
-              <Button onClick={onRetry} size="xs" variant="outline">
+              <Button
+                onClick={(event) => {
+                  // This button goes away, so the focus moves to its panel.
+                  event.currentTarget
+                    .closest<HTMLElement>("[role=dialog]")
+                    ?.focus();
+                  onRetry?.();
+                }}
+                size="xs"
+                variant="outline"
+              >
                 <RotateCw aria-hidden="true" className="size-3" />
                 Retry
               </Button>

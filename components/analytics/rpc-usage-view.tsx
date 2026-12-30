@@ -2,6 +2,7 @@
 
 import { useAtomValue } from "jotai";
 import type { ReactNode } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import {
   Area,
   AreaChart,
@@ -206,12 +207,22 @@ function hasAnyUsage(usage: RpcUsageResponse): boolean {
 /** RPC requests by endpoint: the analytics chart's RPC view. */
 export function RpcUsageView(): ReactNode {
   const { data, state, failure } = useAtomValue(analyticsRpc.view);
+  // The card keeps the height it last had until the next data is there.
+  const container = useRef<HTMLDivElement>(null);
+  const [height, setHeight] = useState<number>();
+  useLayoutEffect(() => {
+    if (data) {
+      setHeight(container.current?.clientHeight);
+    }
+  }, [data]);
 
   return (
     <div
       data-ready={String(state === "loaded")}
       data-state={state}
       data-testid="rpc-usage-chart"
+      ref={container}
+      style={{ minHeight: data ? undefined : height }}
     >
       {data ? (
         <LoadedRpcUsage usage={data} />

@@ -94,14 +94,12 @@ function PendingCard({
           <div className="min-w-0 space-y-1">
             <p className="text-foreground/70 text-sm">{head.label}</p>
             {failure ? (
-              <>
-                <p className="text-sm">Not loaded</p>
-                <p className="text-xs">
-                  {failure.kind === "refused"
-                    ? "Reload the page."
-                    : "Click refresh at the top."}
-                </p>
-              </>
+              <p className="text-xs leading-4">
+                <span className="block font-medium">Not loaded</span>
+                {failure.kind === "refused"
+                  ? "Reload the page."
+                  : "Click refresh at the top."}
+              </p>
             ) : (
               <div className="h-8 w-24 animate-pulse rounded bg-muted motion-reduce:animate-none xl:h-7" />
             )}
