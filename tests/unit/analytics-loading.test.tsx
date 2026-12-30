@@ -343,13 +343,24 @@ describe("a new period", () => {
     expect(isRed()).toBe(true);
     expect(partsText()).not.toMatch(/loading|longer/i);
     expect(blocks()).toEqual([4, 1, 5]);
-    expect(refreshButton().querySelector(".animate-spin")).toBeNull();
+    expect(container.querySelector(".animate-spin")).toBeNull();
     await wait(15_000);
     expect(states()).toEqual(["loaded", "loaded", "loaded"]);
     expect(text()).toContain("130");
     expect(text()).toContain("run-30d");
     expect(beside()).toBe("Updated just now");
     expect(isRed()).toBe(false);
+  });
+
+  it("turns the refresh icon only for the reader's own refresh", async () => {
+    const isTurning = (): boolean =>
+      refreshButton().querySelector(".animate-spin") !== null;
+    await open();
+    slowly(2000);
+    await act(async () => refreshButton().click());
+    expect(isTurning()).toBe(true);
+    await wait(2000);
+    expect(isTurning()).toBe(false);
   });
 
   it("shows each part when it is ready", async () => {

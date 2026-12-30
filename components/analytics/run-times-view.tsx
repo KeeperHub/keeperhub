@@ -6,6 +6,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { LowLatencyUpgradeButton } from "@/components/billing/low-latency-upgrade";
 import { Button } from "@/components/ui/button";
 import { ExplainedText } from "@/components/ui/explained-text";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useFeatureLock } from "@/hooks/use-features";
 import {
   averageHelp,
@@ -221,9 +222,9 @@ function Message({ children }: { children: ReactNode }): ReactNode {
 function LoadingTimes(): ReactNode {
   return (
     <div className="space-y-4" data-testid="run-times-loading">
-      <div className="h-6 w-60 max-w-full animate-pulse rounded bg-muted" />
-      <div className="h-75 animate-pulse rounded bg-muted" />
-      <div className="h-10 animate-pulse rounded bg-muted" />
+      <Skeleton className="h-6 w-60 max-w-full rounded-none" />
+      <Skeleton className="h-75 rounded-none" />
+      <Skeleton className="h-10 rounded-none" />
     </div>
   );
 }

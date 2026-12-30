@@ -218,6 +218,7 @@ export function RpcUsageView(): ReactNode {
 
   return (
     <div
+      className="flex flex-col"
       data-ready={String(state === "loaded")}
       data-state={state}
       data-testid="rpc-usage-chart"

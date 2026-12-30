@@ -32,7 +32,7 @@ export function FailedNote({
   );
 }
 
-/** The place of a chart that is loading or has failed. */
+/** The place of a chart that is loading or has failed. Grows in a flex column. */
 export function ChartPlaceholder({
   part,
   failure,
@@ -42,12 +42,12 @@ export function ChartPlaceholder({
   failure: PartFailure | null;
 }): ReactNode {
   return (
-    <div className="relative h-75">
+    <div className="relative min-h-75 grow">
       {failure ? (
         <FailedNote failure={failure} part={part} />
       ) : (
         // Square corners fit inside the card's: its padding is wider than its radius.
-        <Skeleton className="h-full rounded-none" />
+        <Skeleton className="absolute inset-0 rounded-none" />
       )}
     </div>
   );

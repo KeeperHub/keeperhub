@@ -7,7 +7,7 @@ import { analyticsWaitAtom, type WaitStage } from "@/lib/atoms/analytics";
 /** From here on, a shorter period may help a request that failed. */
 export const SLOW_MS = 5000;
 
-/** After these waits the page says that it is loading, and then why it takes long. */
+/** After these waits the page says that it is loading, and then that it still is. */
 const WAIT_STAGES: [ms: number, stage: WaitStage][] = [
   [1000, 1],
   [SLOW_MS, 2],

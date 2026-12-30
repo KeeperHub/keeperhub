@@ -71,7 +71,7 @@ function PendingCard({
   failure,
   isFirst,
 }: {
-  /** Keeps the room for the skipped runs under its number. */
+  /** Leaves room for the line about skipped runs. */
   isFirst: boolean;
   head: (typeof CARD_HEADS)[keyof typeof CARD_HEADS];
   /** Null while it loads. */
