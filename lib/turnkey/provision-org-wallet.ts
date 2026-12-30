@@ -111,19 +111,21 @@ export async function provisionOrganizationWallet(
       turnkeyPrivateKeyId: turnkeyResult.privateKeyId,
     });
   } catch (error) {
-    // A concurrent caller won the race and inserted first. The Turnkey
-    // sub-org we just created is orphaned; return the wallet that won.
-    if (isUniqueViolation(error)) {
-      logSystemError(
-        ErrorCategory.EXTERNAL_SERVICE,
-        "[Wallet] Provisioning race: another caller created the wallet first; orphaned Turnkey sub-org",
-        error,
-        {
-          organizationId,
-          orphanedSubOrgId: turnkeyResult.subOrgId,
-          orphanedSolanaAddress: turnkeyResult.solanaAddress ?? "none",
-        }
-      );
+    const raced = isUniqueViolation(error);
+    logSystemError(
+      ErrorCategory.EXTERNAL_SERVICE,
+      raced
+        ? "[Wallet] Provisioning race: another caller created the wallet first; orphaned Turnkey sub-org"
+        : "[Wallet] Could not save the new wallet; orphaned Turnkey sub-org",
+      error,
+      {
+        organizationId,
+        orphanedSubOrgId: turnkeyResult.subOrgId,
+        orphanedSolanaAddress: turnkeyResult.solanaAddress ?? "none",
+      }
+    );
+    // A concurrent caller won the race and inserted first: return its wallet.
+    if (raced) {
       const winner = await getActiveWallet(organizationId);
       if (winner) {
         return toResult(winner, false);

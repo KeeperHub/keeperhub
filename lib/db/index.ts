@@ -119,7 +119,7 @@ const parsedAppTimeoutMs = Number.parseInt(
   process.env.APP_STATEMENT_TIMEOUT_MS ?? "",
   10
 );
-const APP_STATEMENT_TIMEOUT_MS =
+export const APP_STATEMENT_TIMEOUT_MS =
   Number.isFinite(parsedAppTimeoutMs) && parsedAppTimeoutMs > 0
     ? parsedAppTimeoutMs
     : 30_000;

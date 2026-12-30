@@ -60,6 +60,8 @@ const VIEWER_EXEMPT_PATTERNS: readonly RegExp[] = [
   // The link names its own organization, not the active one; the routes
   // check the caller is the asked admin.
   /^\/api\/ownership-transfers\/[^/]+\/(?:accept|decline)$/,
+  // The link in the Owner's email needs no sign-in at all.
+  /^\/api\/organization-deletions\/[^/]+$/,
 ];
 
 const ORG_PATH_PATTERN = /^\/api\/organizations\/([^/]+)(?:\/|$)/;

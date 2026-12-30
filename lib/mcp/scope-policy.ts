@@ -2,6 +2,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { member, organization } from "@/lib/db/schema";
 import { mcpScopeEpochs } from "@/lib/db/schema-oauth";
+import type { Tx } from "@/lib/db/tx";
 import { clampScope, highestScopeRank } from "@/lib/mcp/oauth-scopes";
 
 /**
@@ -112,32 +113,52 @@ export async function getScopePolicyForMint(
 }
 
 /**
- * Retires every access token this person holds in this organization.
+ * Retires every access token these people hold in this organization.
  *
  * Called whenever what they may do changes: a revoke, a ceiling, a scope edit.
  * Tokens already handed out cannot be recalled, so moving the epoch past them
  * is what takes the access away before they would have expired.
+ *
+ * Inside a transaction, call forgetScopePolicies once it is committed.
  */
 export async function bumpScopeEpoch(
-  userId: string,
-  organizationId: string
-): Promise<number> {
-  const [row] = await db
+  userIds: string[],
+  organizationId: string,
+  tx?: Tx
+): Promise<void> {
+  if (userIds.length === 0) {
+    return;
+  }
+  await (tx ?? db)
     .insert(mcpScopeEpochs)
-    .values({ userId, organizationId, epoch: DEFAULT_EPOCH + 1 })
+    .values(
+      userIds.map((userId) => ({
+        userId,
+        organizationId,
+        epoch: DEFAULT_EPOCH + 1,
+      }))
+    )
     .onConflictDoUpdate({
       target: [mcpScopeEpochs.userId, mcpScopeEpochs.organizationId],
       set: {
         epoch: sql`${mcpScopeEpochs.epoch} + 1`,
         updatedAt: new Date(),
       },
-    })
-    .returning({ epoch: mcpScopeEpochs.epoch });
+    });
+  if (!tx) {
+    // Visible to this process at once; other instances pick it up as their own
+    // cached copies age out.
+    forgetScopePolicies(organizationId, userIds);
+  }
+}
 
-  // Visible to this process at once; other instances pick it up as their own
-  // cached copies age out.
-  forgetScopePolicy(userId, organizationId);
-  return row?.epoch ?? DEFAULT_EPOCH + 1;
+export function forgetScopePolicies(
+  organizationId: string,
+  userIds: string[]
+): void {
+  for (const userId of userIds) {
+    forgetScopePolicy(userId, organizationId);
+  }
 }
 
 /** The lower of the two ceilings, which is the one that binds. */

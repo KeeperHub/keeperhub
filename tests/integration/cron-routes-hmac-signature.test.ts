@@ -22,11 +22,15 @@ const {
   mockReconcile,
   mockPurge,
   mockBuilderCoverage,
+  mockErase,
+  mockRunDeletes,
   mockLogInternalAuthEvent,
 } = vi.hoisted(() => ({
   mockReconcile: vi.fn(),
   mockPurge: vi.fn(),
   mockBuilderCoverage: vi.fn(),
+  mockErase: vi.fn(),
+  mockRunDeletes: vi.fn(),
   mockLogInternalAuthEvent: vi.fn(),
 }));
 
@@ -60,6 +64,12 @@ vi.mock("@/lib/security/audit-retention", () => ({
   purgeExpiredAuditEvents: mockPurge,
 }));
 
+vi.mock("@/lib/org/erase-organization", () => ({
+  eraseDeletedOrganizations: mockErase,
+}));
+
+vi.mock("@/lib/org/delete-job", () => ({ runDeleteRequests: mockRunDeletes }));
+
 vi.mock("@/lib/web3/bundles/builder-coverage-job", () => ({
   runBuilderCoverage: mockBuilderCoverage,
 }));
@@ -67,6 +77,8 @@ vi.mock("@/lib/web3/bundles/builder-coverage-job", () => ({
 import { GET as auditRetentionGet } from "@/app/api/cron/audit-retention/route";
 import { GET as builderCoverageGet } from "@/app/api/cron/builder-coverage/route";
 import { GET as reconcilerGet } from "@/app/api/cron/execution-reconciler/route";
+import { GET as eraseOrganizationsGet } from "@/app/api/internal/erase-organizations/route";
+import { GET as runDeletesGet } from "@/app/api/internal/run-organization-deletes/route";
 
 const EMPTY_SUMMARY = {
   examined: 0,
@@ -95,6 +107,18 @@ const ROUTES = [
     handler: builderCoverageGet,
     handlerMock: mockBuilderCoverage,
   },
+  {
+    name: "/api/internal/erase-organizations",
+    url: "http://localhost:3000/api/internal/erase-organizations",
+    handler: eraseOrganizationsGet,
+    handlerMock: mockErase,
+  },
+  {
+    name: "/api/internal/run-organization-deletes",
+    url: "http://localhost:3000/api/internal/run-organization-deletes",
+    handler: runDeletesGet,
+    handlerMock: mockRunDeletes,
+  },
 ];
 
 beforeEach(() => {
@@ -105,6 +129,8 @@ beforeEach(() => {
   });
   mockPurge.mockResolvedValue(0);
   mockBuilderCoverage.mockResolvedValue([]);
+  mockErase.mockResolvedValue([]);
+  mockRunDeletes.mockResolvedValue([]);
   delete process.env.CRON_SECRET;
 });
 

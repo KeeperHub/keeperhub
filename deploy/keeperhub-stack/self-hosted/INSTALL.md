@@ -177,6 +177,9 @@ connections, because each per-execution runner Job opens its own:
 | With four concurrent executions | about 85 |
 | Recommended `max_connections` | 200 or more |
 
+Sign-ups and sign-in codes open up to 5 more per app process and close them
+after 20 seconds without use.
+
 The chart-managed database is configured for 200. Entry-level managed tiers are
 often capped near 50 or 100, which survives an idle install and fails the first
 time several workflows run at once. Lower `MAX_CONCURRENT_JOBS` if you must use

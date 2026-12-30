@@ -106,7 +106,7 @@ describe("switchAwayFrom", () => {
     expect(mocks.refetchOrganizations).toHaveBeenCalledOnce();
   });
 
-  it("leaves reloading the org to a delete, which tells the page itself", async () => {
+  it("reloads the org after a delete too", async () => {
     await switchAwayFrom({
       removed: ACME,
       wasActive: true,
@@ -114,7 +114,7 @@ describe("switchAwayFrom", () => {
       done: "Deleted",
       switchOrganization: () => Promise.resolve(false),
     });
-    expect(mocks.refetchOrganizations).not.toHaveBeenCalled();
+    expect(mocks.refetchOrganizations).toHaveBeenCalledOnce();
   });
 
   it("treats a switch that throws as one that failed, and logs why", async () => {
@@ -132,16 +132,21 @@ describe("switchAwayFrom", () => {
 
   it("only says what was done when there is nowhere else to go", async () => {
     const switchOrganization = vi.fn(shows);
+    const goHome = vi.fn();
     await switchAwayFrom({
       removed: ACME,
       wasActive: true,
       organizations: [ACME],
       done: "Deleted",
       switchOrganization,
-      goHome: vi.fn(),
+      goHome,
     });
+    // The page shown belongs to the one that is gone.
+    expect(goHome).toHaveBeenCalledOnce();
     expect(switchOrganization).not.toHaveBeenCalled();
     expect(mocks.success).toHaveBeenCalledWith("Deleted Acme");
+    // Nothing else tells the page that none is active now.
+    expect(mocks.refetchOrganizations).toHaveBeenCalledOnce();
   });
 
   it("keeps the org switchers from switching while it does", async () => {

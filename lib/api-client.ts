@@ -11,6 +11,8 @@ import type {
   NodeExecutionStatus,
   WorkflowExecutionStatus,
 } from "@/lib/errors/execution-status";
+import type { DeleteContents } from "@/lib/org/delete-contents-types";
+import type { OrganizationNotice } from "@/lib/org/delete-request-types";
 import type { Page } from "@/lib/pagination";
 import { refetchSidebarIfTriggerChanged } from "@/lib/refetch-sidebar";
 import type { RpcOrigin } from "@/lib/rpc/engine/types";
@@ -785,6 +787,100 @@ export function postTransferOwnership(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ newOwnerMemberId, ...factors }),
   });
+}
+
+const deletionPath = (organizationId: string): string =>
+  `/api/organizations/${encodeURIComponent(organizationId)}/deletion`;
+
+/** What refuses deleting the organization now; sends no code. */
+export function getOrganizationDeletion(
+  organizationId: string
+): Promise<Response> {
+  return fetch(deletionPath(organizationId), { cache: "no-store" });
+}
+
+/**
+ * What is still in the organization; reads many networks, so it is slow. Its
+ * errors can be shown as they are.
+ */
+export async function getOrganizationContents(
+  organizationId: string
+): Promise<DeleteContents> {
+  const response = await fetch(`${deletionPath(organizationId)}/contents`, {
+    cache: "no-store",
+  }).catch(() => null);
+  // A slow check can end at a gateway, which answers with a page of its own.
+  const body = await response?.json().catch(() => null);
+  if (!(response?.ok && body)) {
+    throw new Error(
+      body?.error ?? "We could not check what is still in it. Try again later."
+    );
+  }
+  return body as DeleteContents;
+}
+
+/** Whether the user is still in the organization; undefined when unknown. */
+export async function isStillMember(
+  organizationId: string
+): Promise<boolean | undefined> {
+  try {
+    const response = await fetch("/api/organizations", { cache: "no-store" });
+    if (!response.ok) {
+      return;
+    }
+    const rows = (await response.json()) as { id: string }[];
+    return rows.some((row) => row.id === organizationId);
+  } catch {
+    return;
+  }
+}
+
+/** Deletes the organization; the raw Response for the step-up branching. */
+export function postOrganizationDeletion(
+  organizationId: string,
+  factors: StepUpExtra & { name: string; confirmed?: boolean }
+): Promise<Response> {
+  return fetch(deletionPath(organizationId), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(factors),
+  });
+}
+
+export function cancelOrganizationDeletion(
+  organizationId: string
+): Promise<Response> {
+  return fetch(deletionPath(organizationId), { method: "DELETE" });
+}
+
+/** What every page tells the members; null when it could not be read. */
+export async function getOrganizationNotice(
+  organizationId: string
+): Promise<OrganizationNotice | null> {
+  try {
+    const response = await fetch(`${deletionPath(organizationId)}/request`, {
+      cache: "no-store",
+    });
+    return response.ok ? ((await response.json()) as OrganizationNotice) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Resumes the active organization after everything in it was stopped. */
+export function startOrganizationAgain(): Promise<Response> {
+  return fetch("/api/organizations/circuit-breaker/reset", { method: "POST" });
+}
+
+const deletionLinkPath = (token: string): string =>
+  `/api/organization-deletions/${encodeURIComponent(token)}`;
+
+export function getDeletionLink(token: string): Promise<Response> {
+  return fetch(deletionLinkPath(token), { cache: "no-store" });
+}
+
+export function cancelDeletionLink(token: string): Promise<Response> {
+  return fetch(deletionLinkPath(token), { method: "POST" });
 }
 
 export type PendingOwnershipTransfer = {

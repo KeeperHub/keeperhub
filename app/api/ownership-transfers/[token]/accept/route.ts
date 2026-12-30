@@ -4,6 +4,7 @@ import { isDeadlock } from "@/lib/db/errors";
 import { ErrorCategory, logSystemError, logSystemWarn } from "@/lib/logging";
 import { STEP_UP_ACTIONS } from "@/lib/mfa/step-up-policy";
 import { authorizeAction } from "@/lib/middleware/authorize-action";
+import { isDeleteLock } from "@/lib/org/delete-lock";
 import { readFields } from "@/lib/org/transfer-body";
 import { closed, openLink } from "@/lib/org/transfer-link";
 import {
@@ -173,6 +174,10 @@ export async function POST(
 
     return NextResponse.json({ success: true, organizationId });
   } catch (error) {
+    // A delete was asked for meanwhile, which closed the request.
+    if (isDeleteLock(error)) {
+      return closed();
+    }
     // Lost a lock race (the organization or member removed at that moment):
     // nothing changed. Logged so a new lock cycle shows up.
     if (isDeadlock(error)) {

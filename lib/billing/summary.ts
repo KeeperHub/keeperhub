@@ -15,6 +15,7 @@ type SubscriptionResponse = {
     status: string;
     currentPeriodEnd: string | null;
     cancelAtPeriodEnd: boolean;
+    hasUnpaidSubscription?: boolean;
   };
   usage: { executionsUsed: number; executionLimit: number };
   gasCredits?: {
@@ -31,6 +32,8 @@ export type BillingSummary = {
   status: string;
   renewsAt: string | null;
   cancelAtPeriodEnd: boolean;
+  /** Shows Free, but a subscription nobody paid for is still open. */
+  hasUnpaidSubscription: boolean;
   executionsUsed: number;
   executionLimit: number;
   gasUsedCents: number;
@@ -56,6 +59,7 @@ export async function fetchBillingSummary(): Promise<BillingSummary | null> {
     executionsUsed: data.usage.executionsUsed,
     gasTotalCents: data.gasCredits?.totalCents ?? 0,
     gasUsedCents: data.gasCredits?.usedCents ?? 0,
+    hasUnpaidSubscription: data.subscription.hasUnpaidSubscription === true,
     interval:
       data.subscription.interval === "monthly" ||
       data.subscription.interval === "yearly"

@@ -1,6 +1,6 @@
 import type Stripe from "stripe";
 import { stripe } from "@/lib/stripe";
-import { SUBSCRIPTION_STATUS } from "../constants";
+import { ENDED_SUBSCRIPTION_STATUSES } from "../constants";
 import type {
   BillingDetails,
   BillingProvider,
@@ -13,6 +13,7 @@ import type {
   InvoiceItem,
   ListInvoicesParams,
   ListInvoicesResult,
+  OpenInvoice,
   ProrationPreview,
   SubscriptionDetails,
 } from "../provider";
@@ -36,11 +37,6 @@ function isStripeNotFound(error: unknown): boolean {
     (error as { statusCode: number }).statusCode === 404
   );
 }
-
-const ENDED_SUBSCRIPTION_STATUSES: ReadonlySet<string> = new Set<string>([
-  SUBSCRIPTION_STATUS.CANCELED,
-  SUBSCRIPTION_STATUS.INCOMPLETE_EXPIRED,
-]);
 
 const EVENT_TYPE_MAP: Record<string, BillingWebhookEvent["type"] | undefined> =
   {
@@ -445,6 +441,25 @@ export class StripeBillingProvider implements BillingProvider {
     const invoices: InvoiceItem[] = list.data.map(mapStripeInvoice);
 
     return { invoices, hasMore: list.has_more };
+  }
+
+  async listOpenInvoices(customerId: string): Promise<OpenInvoice[]> {
+    const invoices = getStripe().invoices.list({
+      customer: customerId,
+      status: "open",
+      limit: 100,
+    });
+    const open: OpenInvoice[] = [];
+    for await (const invoice of invoices) {
+      open.push({
+        id: invoice.id,
+        amountDue: invoice.amount_remaining,
+        currency: invoice.currency,
+        url: invoice.hosted_invoice_url ?? null,
+        subscriptionId: getSubscriptionIdFromInvoice(invoice),
+      });
+    }
+    return open;
   }
 
   async updateSubscription(

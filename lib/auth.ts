@@ -85,6 +85,7 @@ import { generateHandle } from "@/lib/utils/wallet-handle";
 import { ONBOARDING_WORKFLOW_FIXTURES } from "@/scripts/seed/fixtures/onboarding-workflows";
 import { wrapWithSessionTokenHash } from "./auth-session-token-hash";
 import { db } from "./db";
+import { authDb } from "./db/auth-db";
 import {
   accounts,
   deviceCode,
@@ -367,8 +368,16 @@ const plugins = [
       // not) would leave inconsistent ownership history.
       const fromUserId = data.anonymousUser.user.id;
       const toUserId = data.newUser.user.id;
+      // Better Auth calls this before it checks for the same user.
+      if (fromUserId === toUserId) {
+        return;
+      }
 
       await db.transaction(async (tx) => {
+        // Better Auth deletes the anonymous user next; its sessions end here,
+        // so they are gone also when that delete is refused and rolled back.
+        await tx.delete(sessions).where(eq(sessions.userId, fromUserId));
+
         // Selects the user's personal org (the one minted at signup, which is
         // always the oldest owner membership). A user is unlikely to own
         // multiple orgs at link time, but if they do the content goes into
@@ -443,7 +452,7 @@ const plugins = [
     // it only unblocks wallet users.
     requireEmailVerificationOnInvitation: false,
 
-    // Off until it is rebuilt.
+    // Deleting goes through our own route, which asks for codes.
     disableOrganizationDeletion: true,
 
     // Email invitation handler using SendGrid
@@ -928,14 +937,18 @@ const DISABLED_AUTH_PATHS = [
   "/revoke-other-sessions",
   // Leaving goes through our own route, which audits it and revokes the user's tokens.
   "/organization/leave",
+  // Deleting goes through /api/organizations/:id/deletion, which asks for codes.
+  "/organization/delete",
 ];
 
 export const auth = betterAuth({
   baseURL: getBaseURL(),
   database: wrapWithSessionTokenHash(
-    drizzleAdapter(db, {
+    drizzleAdapter(authDb, {
       provider: "pg",
       schema,
+      // A write of several steps happens completely or not at all.
+      transaction: true,
     })
   ),
   logger: {

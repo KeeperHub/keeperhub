@@ -74,3 +74,9 @@ vi.mock("@/lib/db", () => ({
     })),
   },
 }));
+
+// Better Auth's database is `db`, also where a suite mocks that itself. A suite
+// that needs the real transactions unmocks both.
+vi.mock("@/lib/db/auth-db", async () => ({
+  authDb: (await import("@/lib/db")).db,
+}));

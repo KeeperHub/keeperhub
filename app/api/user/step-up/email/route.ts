@@ -13,6 +13,8 @@ import { consumeEmailCode } from "@/lib/mfa/consume-email-code";
 import { checkDualFactorRateLimit } from "@/lib/mfa/dual-factor-rate-limit";
 import { STEP_UP_ACTIONS } from "@/lib/mfa/step-up-policy";
 import { requireStepUp, stepUpErrorResponse } from "@/lib/mfa/wallet-step-up";
+import { deleteLockResponse, isDeleteLock } from "@/lib/org/delete-lock";
+import { hasOpenDeleteRequest } from "@/lib/org/delete-request";
 import {
   AUDIT_ACTIONS,
   AUDIT_RESOURCE_TYPES,
@@ -34,6 +36,16 @@ function constantTimeEquals(a: string, b: string): boolean {
   return timingSafeEqual(Buffer.from(a), Buffer.from(b));
 }
 
+// The address before a change goes into the audit log, so it is not lost.
+async function storedStepUpEmail(userId: string): Promise<string | null> {
+  const [row] = await db
+    .select({ stepUpEmail: users.stepUpEmail })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+  return row?.stepUpEmail ?? null;
+}
+
 /**
  * Adds a verified step-up email for a wallet account. Adding a factor is a
  * "free" strengthening action, so it needs no step-up -- but the email itself
@@ -52,6 +64,9 @@ export async function POST(request: Request): Promise<NextResponse> {
         { error: "Only wallet accounts add a step-up email." },
         { status: 403 }
       );
+    }
+    if (await hasOpenDeleteRequest(session.user.id)) {
+      return deleteLockResponse();
     }
     const serverSecret = process.env.BETTER_AUTH_SECRET;
     if (!serverSecret) {
@@ -185,6 +200,7 @@ export async function POST(request: Request): Promise<NextResponse> {
       return NextResponse.json({ error: "Invalid code." }, { status: 400 });
     }
 
+    const before = await storedStepUpEmail(session.user.id);
     const codeUsed = await db.transaction(async (tx) => {
       if (!(await consumeEmailCode(row.id, tx))) {
         return false;
@@ -207,10 +223,15 @@ export async function POST(request: Request): Promise<NextResponse> {
       action: AUDIT_ACTIONS.stepUpEmailAdded,
       resourceType: AUDIT_RESOURCE_TYPES.user,
       resourceId: session.user.id,
+      before: { stepUpEmail: before },
+      after: { stepUpEmail: email },
       metadata: buildAuditMetadata(request),
     });
     return NextResponse.json({ ok: true, email });
   } catch (error) {
+    if (isDeleteLock(error)) {
+      return deleteLockResponse();
+    }
     logSystemError(
       ErrorCategory.DATABASE,
       "Failed to enroll step-up email",
@@ -241,6 +262,10 @@ export async function DELETE(request: Request): Promise<NextResponse> {
       );
     }
 
+    if (await hasOpenDeleteRequest(session.user.id)) {
+      return deleteLockResponse();
+    }
+
     const body = (await request.json().catch(() => ({}))) as {
       signature?: string;
       code?: string;
@@ -259,6 +284,7 @@ export async function DELETE(request: Request): Promise<NextResponse> {
       return stepUpErrorResponse(stepUp);
     }
 
+    const before = await storedStepUpEmail(session.user.id);
     await db
       .update(users)
       .set({ stepUpEmail: null, updatedAt: new Date() })
@@ -272,10 +298,15 @@ export async function DELETE(request: Request): Promise<NextResponse> {
       action: AUDIT_ACTIONS.stepUpEmailRemoved,
       resourceType: AUDIT_RESOURCE_TYPES.user,
       resourceId: session.user.id,
+      before: { stepUpEmail: before },
+      after: { stepUpEmail: null },
       metadata: buildAuditMetadata(request),
     });
     return NextResponse.json({ ok: true });
   } catch (error) {
+    if (isDeleteLock(error)) {
+      return deleteLockResponse();
+    }
     logSystemError(
       ErrorCategory.DATABASE,
       "Failed to remove step-up email",

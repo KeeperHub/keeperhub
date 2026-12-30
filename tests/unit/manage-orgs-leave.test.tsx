@@ -9,6 +9,8 @@ const mocks = vi.hoisted(() => ({
   removeMember: vi.fn(),
   updateMemberRole: vi.fn(),
   acceptInvitation: vi.fn(),
+  setActive: vi.fn(),
+  refetchList: vi.fn(),
   listUserInvitations: vi.fn(),
   onOpenChange: vi.fn(),
   role: "owner" as "owner" | "admin" | "member",
@@ -61,6 +63,22 @@ vi.mock("@/components/organization/mfa-enforcement-section", () => ({
 }));
 vi.mock("@/components/organization/spend-cap-section", () => ({
   SpendCapSection: () => null,
+}));
+vi.mock("@/components/organization/delete-organization-dialog", () => ({
+  DeleteOrganizationDialog: ({
+    open,
+    organization,
+    onDeleted,
+  }: {
+    open: boolean;
+    organization: { id: string } | null;
+    onDeleted: () => void;
+  }) =>
+    open ? (
+      <button onClick={onDeleted} type="button">
+        {`window for ${organization?.id}`}
+      </button>
+    ) : null,
 }));
 vi.mock("@/components/organization/member-sessions-dialog", () => ({
   MemberSessionsDialog: () => null,
@@ -126,6 +144,7 @@ vi.mock("@/lib/auth-client", () => ({
     organization: {
       listUserInvitations: mocks.listUserInvitations,
       acceptInvitation: mocks.acceptInvitation,
+      setActive: mocks.setActive,
       listInvitations: vi.fn().mockResolvedValue({ data: [] }),
       removeMember: mocks.removeMember,
       updateMemberRole: mocks.updateMemberRole,
@@ -160,11 +179,14 @@ vi.mock("@/lib/hooks/use-organization", () => ({
     organization: { id: "org-1", name: "Acme" },
     switchOrganization: vi.fn(),
   }),
+  currentActiveOrgId: () => "org-1",
   useOrganizations: () => ({
     organizations: [{ id: "org-1", name: "Acme", slug: "acme" }],
+    refetch: mocks.refetchList,
   }),
 }));
 
+import { toast } from "sonner";
 import { ManageOrgsModal } from "@/components/organization/manage-orgs-modal";
 import { refetchOrganizations } from "@/lib/refetch-organizations";
 
@@ -222,13 +244,30 @@ describe("ManageOrgsModal leave", () => {
       "/settings/org-1/users?highlight=members"
     );
     expect(buttonNamed("Leave Organization")).toBeUndefined();
-    // Deleting is switched off.
-    expect(buttonNamed("Delete Organization")).toBeUndefined();
     expect(document.body.textContent).not.toContain("Assign new owner");
 
     // Going there closes the dialog.
     act(() => link?.click());
     expect(mocks.onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("opens the delete window for the owner, and drops the organization after", async () => {
+    mocks.role = "owner";
+    await openManagedOrg();
+    act(() => buttonNamed("Delete Organization")?.click());
+    await act(async () => {
+      buttonNamed("window for org-1")?.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(toast.success).toHaveBeenCalledWith("Deleted Acme");
+    expect(refetchOrganizations).toHaveBeenCalled();
+    expect(buttonNamed("Delete Organization")).toBeUndefined();
+  });
+
+  it("offers no delete to anyone else", async () => {
+    mocks.role = "admin";
+    await openManagedOrg();
+    expect(buttonNamed("Delete Organization")).toBeUndefined();
   });
 
   it("lets a non-owner leave with no successor in the call", async () => {
@@ -377,11 +416,63 @@ describe("ManageOrgsModal received invitations", () => {
         await new Promise((resolve) => setTimeout(resolve, 0));
       });
 
-      expect(mocks.acceptInvitation).toHaveBeenCalledWith({
-        invitationId: "inv-9",
-      });
+      expect(mocks.acceptInvitation).toHaveBeenCalledWith(
+        expect.objectContaining({ invitationId: "inv-9" })
+      );
       expect(buttonNamed("Accept")).toBeUndefined();
       expect(document.body.textContent).toContain("No invitations");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("ManageOrgsModal accepting an invitation", () => {
+  it.each([
+    ["stays on the page's organization", null, false],
+    ["leaves the page alone when it cannot go back", { status: 500 }, true],
+  ])("%s", async (_, error, behind) => {
+    mocks.role = "member";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({ invitation: { organizationName: "Beta" } })
+      )
+    );
+    mocks.listUserInvitations.mockResolvedValueOnce({
+      data: [
+        {
+          id: "inv-9",
+          organizationId: "org-2",
+          email: "me@example.com",
+          role: "member",
+          status: "pending",
+          expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+        },
+      ],
+    });
+    mocks.acceptInvitation.mockResolvedValue({ data: {}, error: null });
+    mocks.setActive.mockResolvedValue({ error });
+    try {
+      await act(async () => {
+        root.render(<ManageOrgsModal onOpenChange={mocks.onOpenChange} open />);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      vi.mocked(refetchOrganizations).mockClear();
+      mocks.refetchList.mockClear();
+      await act(async () => {
+        buttonNamed("Accept")?.click();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(mocks.setActive).toHaveBeenCalledWith(
+        expect.objectContaining({ organizationId: "org-1" })
+      );
+      // This one also reloads the active organization.
+      expect(vi.mocked(refetchOrganizations).mock.calls.length > 0).toBe(
+        !behind
+      );
+      expect(mocks.refetchList.mock.calls.length > 0).toBe(behind);
+      expect(buttonNamed("Accept")).toBeUndefined();
     } finally {
       vi.unstubAllGlobals();
     }

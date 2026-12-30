@@ -151,9 +151,9 @@ describe("isSettingsItemVisible", () => {
     );
   });
 
-  it("finds leaving an organization, not deleting one, which is switched off", () => {
+  it("finds leaving and deleting an organization", () => {
     expect(findSettingsMatches("quit organization", OWNER)).not.toEqual([]);
-    expect(findSettingsMatches("delete organization", OWNER)).toEqual([]);
+    expect(findSettingsMatches("delete organization", OWNER)).not.toEqual([]);
   });
 
   it("tells the account security page from the organization one", () => {

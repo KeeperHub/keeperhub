@@ -39,6 +39,11 @@ import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import { Turnkey } from "@turnkey/sdk-server";
 import { parseRpcConfig } from "../../lib/rpc/rpc-config";
 import { redactAllUrls } from "../../lib/rpc/scrub-rpc-urls";
+import {
+  encodeBalanceOfCall,
+  parseHexQuantity,
+  type TokenAccount,
+} from "../../lib/wallet/raw-balances";
 import { TOKEN_CONFIGS } from "../seed/supported-token-configs";
 import {
   type BalanceTarget,
@@ -49,17 +54,14 @@ import {
   createRateLimiter,
   createTurnkeyReader,
   describeError,
-  encodeBalanceOfCall,
   groupAddresses,
   hasNonZeroTokenAccount,
   isOwnedSolelyByKey,
   isSubOrgNotFound,
   mapWithConcurrency,
-  parseHexQuantity,
   parseOptions,
   type SubOrgUser,
   selectCandidates,
-  type TokenAccount,
   type WalletAddresses,
   withRetry,
 } from "./sub-org-cleanup";

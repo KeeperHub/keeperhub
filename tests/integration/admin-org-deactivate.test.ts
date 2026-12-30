@@ -3,7 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const TEST_SECRET = "kha_test-admin-secret-12345";
 const TEST_ORG_ID = "org-abc123";
 
-type MockOrg = { id: string; deactivatedAt: Date | null } | undefined;
+type MockOrg =
+  | { id: string; deactivatedAt: Date | null; deletedAt?: Date }
+  | undefined;
 type MockWorkflows = { id: string }[];
 
 let mockOrgForSelect: MockOrg;
@@ -162,6 +164,21 @@ describe("POST /api/admin/orgs/:orgId/deactivate", () => {
       expect(res.status).toBe(409);
       const data = await res.json();
       expect(data.error).toBe("Organization is already deactivated");
+    });
+
+    it("says so when the org is deleted", async () => {
+      mockUpdateOrgReturning = undefined;
+      mockOrgForSelect = {
+        id: TEST_ORG_ID,
+        deactivatedAt: new Date(),
+        deletedAt: new Date(),
+      };
+
+      const res = await POST(makeRequest(TEST_SECRET), makeContext());
+      expect(res.status).toBe(409);
+      expect((await res.json()).error).toBe(
+        "Organization is deleted. Deactivate it after a restore"
+      );
     });
 
     it("returns 500 on database error", async () => {

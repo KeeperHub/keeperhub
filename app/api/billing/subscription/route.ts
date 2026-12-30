@@ -1,5 +1,6 @@
 import { desc, eq, sql } from "drizzle-orm";
 import { NextResponse } from "next/server";
+import { hasLiveSubscription } from "@/lib/billing/constants";
 import { resolveUsageWindow } from "@/lib/billing/execution-limit-core";
 import { isBillingEnabled } from "@/lib/billing/feature-flag";
 import {
@@ -115,6 +116,11 @@ export async function GET(request: Request): Promise<NextResponse> {
             cancelAtPeriodEnd: sub.cancelAtPeriodEnd,
             billingAlert: sub.billingAlert ?? null,
             billingAlertUrl: sub.billingAlertUrl ?? null,
+            // Shows Free, but the provider still has a subscription to end.
+            hasUnpaidSubscription:
+              plan === "free" &&
+              hasLiveSubscription(sub) &&
+              !sub.cancelAtPeriodEnd,
           }
         : {
             plan: "free",
@@ -126,6 +132,7 @@ export async function GET(request: Request): Promise<NextResponse> {
             cancelAtPeriodEnd: false,
             billingAlert: null,
             billingAlertUrl: null,
+            hasUnpaidSubscription: false,
           },
       limits,
       trial: {

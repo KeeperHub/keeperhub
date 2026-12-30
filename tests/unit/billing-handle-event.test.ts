@@ -36,6 +36,11 @@ vi.mock("@/lib/billing/gas-credits", () => ({
     mockLowerGasAllocationToPlan(...args),
 }));
 
+vi.mock("@/lib/logging", async (original) => ({
+  ...(await original<typeof import("@/lib/logging")>()),
+  logSystemError: vi.fn(),
+}));
+
 const mockIncrementCounter = vi.fn();
 
 vi.mock("@/lib/metrics", () => ({
@@ -54,6 +59,7 @@ import type {
   BillingWebhookEvent,
 } from "@/lib/billing/provider";
 import { db } from "@/lib/db";
+import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { MetricNames } from "@/lib/metrics/types";
 
 const mockSet = vi.fn().mockReturnValue({ where: vi.fn() });
@@ -70,6 +76,20 @@ vi.mocked(db.update).mockReturnValue({
 vi.mocked(db.insert).mockReturnValue({
   values: mockInsertValues,
 } as unknown as ReturnType<typeof db.insert>);
+
+/** What the checkout reads about its organization under the lock. */
+let lockedOrganization: { deletedAt: Date | null } = { deletedAt: null };
+(db as unknown as { transaction: unknown }).transaction = (
+  run: (tx: unknown) => unknown
+) =>
+  run({
+    insert: db.insert,
+    select: () => ({
+      from: () => ({
+        where: () => ({ for: async () => [lockedOrganization] }),
+      }),
+    }),
+  });
 
 // db.select serves two query shapes in this module: subscription lookups
 // (.where().limit(1)) and markOverageRecordsPaid (.where() awaited directly).
@@ -120,6 +140,7 @@ function createMockProvider(
       periodEnd: new Date("2025-02-01"),
     }),
     listInvoices: vi.fn(),
+    listOpenInvoices: vi.fn(),
     updateSubscription: vi.fn(),
     cancelSubscription: vi.fn(),
     cancelSubscriptionNow: vi.fn().mockResolvedValue(undefined),
@@ -198,6 +219,44 @@ describe("handleBillingEvent", () => {
           }),
         })
       );
+    });
+
+    it("ends a plan bought for an organization that was deleted meanwhile", async () => {
+      mockSelectReturning([{ deletedAt: new Date() }]);
+      const provider = createMockProvider();
+      vi.mocked(db.insert).mockClear();
+      await handleBillingEvent(
+        makeEvent("checkout.completed", {
+          organizationId: "org_1",
+          providerSubscriptionId: "sub_late",
+        }),
+        provider
+      );
+      mockSelectReturning([]);
+      expect(provider.cancelSubscriptionNow).toHaveBeenCalledWith("sub_late");
+      expect(db.insert).not.toHaveBeenCalled();
+      expect(logSystemError).toHaveBeenCalledWith(
+        ErrorCategory.BILLING,
+        expect.stringContaining("Refund the payment"),
+        expect.any(Error),
+        { org_id: "org_1", provider_subscription_id: "sub_late" }
+      );
+    });
+
+    it("ends it too when the delete comes while the plan is read", async () => {
+      lockedOrganization = { deletedAt: new Date() };
+      const provider = createMockProvider();
+      vi.mocked(db.insert).mockClear();
+      await handleBillingEvent(
+        makeEvent("checkout.completed", {
+          organizationId: "org_1",
+          providerSubscriptionId: "sub_late",
+        }),
+        provider
+      );
+      lockedOrganization = { deletedAt: null };
+      expect(provider.cancelSubscriptionNow).toHaveBeenCalledWith("sub_late");
+      expect(db.insert).not.toHaveBeenCalled();
     });
 
     it("persists trialing status and stamps trialStartedAt for a trial", async () => {
@@ -848,6 +907,33 @@ describe("handleBillingEvent", () => {
         futureDate,
         "cus_1"
       );
+    });
+
+    it("asks for the event again when the final charge of a deleted organization fails", async () => {
+      mockSelectReturning([
+        {
+          providerSubscriptionId: "sub_1",
+          organizationId: "org_1",
+          providerCustomerId: "cus_1",
+          currentPeriodStart: new Date("2025-01-01"),
+          currentPeriodEnd: new Date("2025-02-01"),
+          plan: "pro",
+          deletedAt: new Date(),
+        },
+      ]);
+      mockCollectFinalPeriodOverage.mockRejectedValueOnce(new Error("down"));
+      mockSet.mockClear();
+
+      await expect(
+        handleBillingEvent(
+          makeEvent("subscription.deleted", {
+            providerSubscriptionId: "sub_1",
+          }),
+          createMockProvider()
+        )
+      ).rejects.toThrow("down");
+      // Still on its plan, so the next try can charge it.
+      expect(mockSet).not.toHaveBeenCalled();
     });
 
     it("still downgrades when the final charge fails", async () => {

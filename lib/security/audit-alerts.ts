@@ -24,6 +24,9 @@ const HIGH_RISK_ACTIONS: ReadonlySet<string> = new Set<AuditAction>([
   AUDIT_ACTIONS.safeRoleAllowanceRevoked,
   AUDIT_ACTIONS.orgDeactivated,
   AUDIT_ACTIONS.orgOwnershipTransferred,
+  AUDIT_ACTIONS.orgDeleted,
+  AUDIT_ACTIONS.orgDeleteRequested,
+  AUDIT_ACTIONS.orgRestored,
   AUDIT_ACTIONS.accountDeactivated,
 ]);
 

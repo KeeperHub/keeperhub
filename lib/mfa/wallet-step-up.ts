@@ -23,6 +23,10 @@ import {
   resolveRequiredFactors,
   type StepUpFactor,
 } from "@/lib/mfa/step-up-policy";
+import {
+  type StepUpSubject,
+  stepUpIdentifier,
+} from "@/lib/mfa/step-up-subject";
 import { verifyUserTotp } from "@/lib/security/totp-verify";
 import { generateId } from "@/lib/utils/id";
 
@@ -85,21 +89,18 @@ export function stepUpErrorResponse(error: StepUpError): NextResponse {
   return NextResponse.json(body, { status: error.status });
 }
 
-function nonceIdentifier(userId: string, action: string): string {
-  return `walletstepup:${action}:${userId}`;
-}
-
-function emailIdentifier(userId: string, action: string): string {
-  return `mfa:${action}:${userId}`;
-}
-
 /**
  * The exact message the wallet signs. Deterministic from (action, nonce) so
  * the server can rebuild and verify it, and scoped by action so a signature
- * for one action can't be replayed against another.
+ * for one action can't be replayed against another. A subject adds its line.
  */
-export function buildStepUpMessage(action: string, nonce: string): string {
-  return `KeeperHub action confirmation\n\nAction: ${action}\nNonce: ${nonce}`;
+export function buildStepUpMessage(
+  action: string,
+  nonce: string,
+  subject?: StepUpSubject
+): string {
+  const confirms = subject ? `\nConfirms: ${subject.text}` : "";
+  return `KeeperHub action confirmation\n\nAction: ${action}${confirms}\nNonce: ${nonce}`;
 }
 
 function constantTimeEquals(a: string, b: string): boolean {
@@ -153,11 +154,12 @@ async function mintEmailOtp(
   userId: string,
   action: string,
   email: string,
-  serverSecret: string
+  serverSecret: string,
+  subject?: StepUpSubject
 ): Promise<boolean> {
   const otp = generateEmailOtp();
   const encrypted = await symmetricEncrypt({ key: serverSecret, data: otp });
-  const identifier = emailIdentifier(userId, action);
+  const identifier = stepUpIdentifier("mfa", action, userId, subject);
   await db.transaction(async (tx) => {
     await tx
       .delete(verifications)
@@ -171,17 +173,23 @@ async function mintEmailOtp(
       updatedAt: new Date(),
     });
   });
-  return await sendVerificationOTP({ email, otp, type: "confirm-action" });
+  return await sendVerificationOTP({
+    email,
+    otp,
+    type: "confirm-action",
+    confirms: subject?.text,
+  });
 }
 
 async function mintNonce(
   userId: string,
   action: string,
-  serverSecret: string
+  serverSecret: string,
+  subject?: StepUpSubject
 ): Promise<string> {
   const nonce = randomBytes(16).toString("hex");
   const encrypted = await symmetricEncrypt({ key: serverSecret, data: nonce });
-  const identifier = nonceIdentifier(userId, action);
+  const identifier = stepUpIdentifier("walletstepup", action, userId, subject);
   await db.transaction(async (tx) => {
     await tx
       .delete(verifications)
@@ -195,7 +203,7 @@ async function mintNonce(
       updatedAt: new Date(),
     });
   });
-  return buildStepUpMessage(action, nonce);
+  return buildStepUpMessage(action, nonce, subject);
 }
 
 async function verifyWalletSignature(
@@ -203,9 +211,10 @@ async function verifyWalletSignature(
   action: string,
   signature: string,
   walletAddressValue: string,
-  serverSecret: string
+  serverSecret: string,
+  subject?: StepUpSubject
 ): Promise<boolean> {
-  const identifier = nonceIdentifier(userId, action);
+  const identifier = stepUpIdentifier("walletstepup", action, userId, subject);
   const [row] = await db
     .select({ id: verifications.id, value: verifications.value })
     .from(verifications)
@@ -234,7 +243,7 @@ async function verifyWalletSignature(
   if (!(signature.startsWith("0x") && walletAddressValue.startsWith("0x"))) {
     return false;
   }
-  const message = buildStepUpMessage(action, nonce);
+  const message = buildStepUpMessage(action, nonce, subject);
   let recovered: `0x${string}`;
   try {
     recovered = await recoverMessageAddress({
@@ -249,13 +258,17 @@ async function verifyWalletSignature(
 
 async function consumeWalletNonce(
   userId: string,
-  action: string
+  action: string,
+  subject?: StepUpSubject
 ): Promise<boolean> {
   const deleted = await db
     .delete(verifications)
     .where(
       and(
-        eq(verifications.identifier, nonceIdentifier(userId, action)),
+        eq(
+          verifications.identifier,
+          stepUpIdentifier("walletstepup", action, userId, subject)
+        ),
         gt(verifications.expiresAt, new Date())
       )
     )
@@ -267,9 +280,10 @@ async function verifyEmailOtp(
   userId: string,
   action: string,
   emailOtp: string,
-  serverSecret: string
+  serverSecret: string,
+  subject?: StepUpSubject
 ): Promise<boolean> {
-  const identifier = emailIdentifier(userId, action);
+  const identifier = stepUpIdentifier("mfa", action, userId, subject);
   const [row] = await db
     .select({ id: verifications.id, value: verifications.value })
     .from(verifications)
@@ -307,8 +321,9 @@ async function requireWalletStepUp(args: {
   signature?: string;
   code?: string;
   emailOtp?: string;
+  subject?: StepUpSubject;
 }): Promise<StepUpResult> {
-  const { userId, action } = args;
+  const { userId, action, subject } = args;
   const serverSecret = process.env.BETTER_AUTH_SECRET;
   if (!serverSecret) {
     return {
@@ -368,14 +383,15 @@ async function requireWalletStepUp(args: {
   if (missingWallet || missingTotp || missingEmail) {
     let challenge: string | undefined;
     if (missingWallet) {
-      challenge = await mintNonce(userId, action, serverSecret);
+      challenge = await mintNonce(userId, action, serverSecret, subject);
     }
     if (missingEmail && ctx.stepUpEmail) {
       const sent = await mintEmailOtp(
         userId,
         action,
         ctx.stepUpEmail,
-        serverSecret
+        serverSecret,
+        subject
       );
       if (!sent) {
         return {
@@ -403,7 +419,8 @@ async function requireWalletStepUp(args: {
       action,
       signature,
       ctx.walletAddressValue,
-      serverSecret
+      serverSecret,
+      subject
     );
     if (!ok) {
       return {
@@ -428,7 +445,13 @@ async function requireWalletStepUp(args: {
     }
   }
   if (needEmail) {
-    const ok = await verifyEmailOtp(userId, action, inboxCode, serverSecret);
+    const ok = await verifyEmailOtp(
+      userId,
+      action,
+      inboxCode,
+      serverSecret,
+      subject
+    );
     if (!ok) {
       return {
         ok: false,
@@ -442,7 +465,7 @@ async function requireWalletStepUp(args: {
   // All factors verified. Atomically consume the wallet nonce via
   // DELETE...RETURNING so concurrent requests cannot double-succeed.
   if (needWallet) {
-    const consumed = await consumeWalletNonce(userId, action);
+    const consumed = await consumeWalletNonce(userId, action, subject);
     if (!consumed) {
       return {
         ok: false,
@@ -468,6 +491,8 @@ type StepUpArgs = {
   emailOtp?: string;
   /** Wallet signature over the step-up challenge (wallet users). */
   signature?: string;
+  /** Set when the confirmation is for one organization only. */
+  subject?: StepUpSubject;
 };
 
 /**
@@ -483,6 +508,7 @@ export function requireStepUp(args: StepUpArgs): Promise<StepUpResult> {
       signature: args.signature,
       code: args.code,
       emailOtp: args.emailOtp,
+      subject: args.subject,
     });
   }
   return requireDualFactor({
@@ -492,5 +518,6 @@ export function requireStepUp(args: StepUpArgs): Promise<StepUpResult> {
     code: args.code,
     emailOtp: args.emailOtp,
     headers: args.headers,
+    subject: args.subject,
   });
 }

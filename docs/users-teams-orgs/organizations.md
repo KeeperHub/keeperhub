@@ -92,22 +92,56 @@ Admins, members, and viewers can leave an organization at any time:
 The owner cannot leave. An organization has exactly one owner, so hand it to
 an admin first (see [Organization Ownership](#organization-ownership)): once
 they accept, you are an admin and can leave like anyone else. On the owner's
-General page, **Transfer ownership** under Leave opens Settings >
+General page, **Transfer ownership** under Leave or delete opens Settings >
 Organization > Users, where the transfer starts.
 
 ## Deleting an Organization
 
-Deleting an organization is switched off at the moment while we improve it. To
-stop using an organization:
+Only the Owner can delete an organization, with two-factor authentication turned on under Settings > Account security (wallet accounts sign with their wallet instead). It is deleted 72 hours after you ask. Until then it works as usual, and you can cancel.
 
-1. Take its money out of other protocols, for example deposits and staking. Your workflows can still do this now
+An organization that was never used and has no other members does not wait: it is deleted right away, and that cannot be undone.
+
+### Before you start
+
+- Cancel the paid plan under Billing. You do not have to wait until the paid period ends, but there is no refund for the rest of it
+- Pay open invoices and unpaid extra usage. Extra usage of the current period is charged when the period ends, also after the delete
+- Wallet accounts need a confirmed email address under Account security, because we tell you by email
+- If you became the Owner less than 7 days ago, wait until the 7 days are over
+
+Money and open payments do not stop you from starting. You have the 72 hours for them:
+
+1. Take the money out of other protocols, for example deposits and staking. Your workflows can still do this
 2. The wallet page withdraws on EVM networks only, and only the tokens it shows. Send anything else, such as funds on Solana, with a workflow, or export the key and move them with another wallet
-3. Turn off its workflows, cancel its held payments, and revoke its API keys and agent connections, so nothing is sent on its own any more
-4. Withdraw the funds from its Safes, then from its wallet, on every network. Withdraw the coin that pays the network fees (such as ETH) last; a small rest of it can stay
-5. Cancel its plan
+3. If a network was switched off in KeeperHub, neither the wallet page nor a workflow can send there. Export the key and use another wallet; for a Safe, use the key as its signer in another Safe app. Held payments there can only be cancelled
+4. Withdraw from the Safes first, then the tokens, then the coin that pays the network fees (such as ETH). A small rest of it can stay
 
-Do this before you deactivate your account: you cannot withdraw the funds
-after that. For questions, write to human@keeperhub.com.
+A network that we cannot read holds the deletion back if you used it. If it no longer exists, or a Safe on a switched-off network is not deployed, write to human@keeperhub.com.
+
+### Ask for the deletion
+
+1. Go to Settings > Organization > General
+2. Under Leave or delete, click **Delete**. The window lists the money, payments and invoices that are still in it
+3. Confirm that you checked what KeeperHub cannot see: other tokens and NFTs, money in other protocols, switched-off networks that are not listed there, and contracts that only this wallet or Safe controls
+4. Type the organization's name and click **Continue**
+5. Enter the emailed code and your authenticator code. Wallet accounts sign with their wallet, plus any codes they turned on. Backup codes do not work here
+
+### While it waits
+
+Every member sees a banner with the date. The Owner gets an email at the start and again a day before the end; if that email is late, the end moves so that a day is left. To cancel, click **Cancel deletion** in the banner, or the link in the email, which works without signing in. A plan you cancelled before stays cancelled.
+
+Until the deletion is done or cancelled, the organization cannot be transferred, and its Owner cannot change their email address or deactivate their account.
+
+When the time is over, everything in the organization is stopped and it is deleted, usually within minutes. If something is still in the way, or a try fails, the organization keeps working. A try can stop it for some minutes, and runs due in that time are skipped. We email you what is in the way and try again for up to 7 days. The deletion continues by itself once it is solved. After the 7 days it is given up and the organization stays.
+
+### After the deletion
+
+Its workflows stop, queued runs are cancelled, its API keys and agent connections stop working, and all members lose access. They get an email. Runs that were cancelled do not come back, also after a restore. What was paid for them from the wallet becomes credit for later runs: it is not paid back, and it is lost when the data is erased. A deletion that is stopped before it is done cancels no run.
+
+If it was a mistake, write to human@keeperhub.com within 30 days: we can restore the organization with its members and their roles. Everything in it stays stopped until its Owner clicks **Start again** in the banner and turns its workflows on. API keys and agent connections have to be made again.
+
+After the 30 days its data is erased, or once the last bill is settled if that is later. Records we must keep, such as bills and the audit trail, stay, and copies in our backups and logs go when those expire.
+
+If you lost your authenticator or your inbox, write to human@keeperhub.com.
 
 ## Roles
 
@@ -116,7 +150,7 @@ Organizations have four roles: owner, admin, member, and viewer. See [Access Con
 - **Viewers** can see workflows, run history, and settings, and change nothing. They cannot run workflows or move funds.
 - **Members** collaborate on the organization's workflows: create, edit, delete, enable, disable, and view run history.
 - **Admins** can additionally create and revoke organization API keys and view the security audit trail.
-- **Owners** control the most sensitive actions: withdrawing funds from the organization wallet, exporting the wallet key, held payments, billing and plans, requiring two-factor for all members, and exporting the audit trail.
+- **Owners** control the most sensitive actions: withdrawing funds from the organization wallet, exporting the wallet key, held payments, billing and plans, requiring two-factor for all members, exporting the audit trail, and deleting the organization.
 
 ### Organization Ownership
 

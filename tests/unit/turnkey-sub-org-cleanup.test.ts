@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { RpcConfig } from "../../lib/rpc/rpc-config";
+import {
+  encodeBalanceOfCall,
+  parseHexQuantity,
+} from "../../lib/wallet/raw-balances";
 import type { TokenConfig } from "../../scripts/seed/supported-token-configs";
 import {
   buildBalanceTargets,
@@ -8,14 +12,12 @@ import {
   createRateLimiter,
   createTurnkeyReader,
   describeError,
-  encodeBalanceOfCall,
   groupAddresses,
   hasNonZeroTokenAccount,
   isOwnedSolelyByKey,
   isSubOrgNotFound,
   isTransientError,
   mapWithConcurrency,
-  parseHexQuantity,
   parseOptions,
   selectCandidates,
   shouldRetryTurnkeyRead,

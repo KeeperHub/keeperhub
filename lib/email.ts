@@ -303,6 +303,8 @@ type VerificationOTPData = {
     | "forget-password"
     | "change-email"
     | "confirm-action";
+  /** What a "confirm-action" code confirms, shown in the email. */
+  confirms?: string;
 };
 
 /**
@@ -311,7 +313,7 @@ type VerificationOTPData = {
 export async function sendVerificationOTP(
   data: VerificationOTPData
 ): Promise<boolean> {
-  const { email, otp, type } = data;
+  const { email, otp, type, confirms } = data;
 
   const logoUrl = EMAIL_LOGO_URL;
 
@@ -343,16 +345,21 @@ export async function sendVerificationOTP(
   const actionText = actionTextMap[type];
   const actionPrompt = actionPromptMap[type];
 
+  // A code that names its action was asked for by somebody signed in.
+  const unasked = confirms
+    ? "If this was not you, do not share the code: somebody may be signed in to your account. Sign out your other sessions under Account security and write to human@keeperhub.com."
+    : "If you didn't request this code, you can safely ignore this email.";
+
   const text = `
 Hi there,
 
 Your verification code is: ${otp}
 
 Enter this code to ${actionText}.
-
+${confirms ? `\nIt confirms: ${confirms}\n` : ""}
 This code will expire in 5 minutes.
 
-If you didn't request this code, you can safely ignore this email.
+${unasked}
 
 ---
 KeeperHub - Blockchain Workflow Automation
@@ -374,6 +381,7 @@ KeeperHub - Blockchain Workflow Automation
     <h2 style="color: #1a1a2e; margin-top: 0;">Your Verification Code</h2>
 
     <p>${actionPrompt}</p>
+    ${confirms ? `<p><strong>${escapeHtml(confirms)}</strong></p>` : ""}
 
     <div style="text-align: center; margin: 30px 0;">
       <div style="display: inline-block; background: #f5f5f5; padding: 20px 40px; border-radius: 8px; font-size: 32px; font-weight: bold; letter-spacing: 8px; font-family: monospace; color: #1a1a2e;">${otp}</div>
@@ -382,7 +390,7 @@ KeeperHub - Blockchain Workflow Automation
     <hr style="border: none; border-top: 1px solid #e5e5e5; margin: 30px 0;">
 
     <p style="color: #999; font-size: 12px; margin-bottom: 0;">
-      This code will expire in 5 minutes. If you didn't request this code, you can safely ignore this email.
+      This code will expire in 5 minutes. ${unasked}
     </p>
   </div>
 
@@ -615,30 +623,35 @@ KeeperHub - Blockchain Workflow Automation
 // Line breaks would let a crafted name add lines to the subject.
 const SUBJECT_LINE_BREAKS = /[\r\n]+/g;
 
-type NoticeEmail = {
+export type NoticeEmail = {
   email: string;
   subject: string;
   title: string;
   paragraphs: string[];
   footer: string;
-  link: string;
-  linkLabel: string;
+  link?: string;
+  linkLabel?: string;
   failure: string;
 };
 
 // Paragraphs and footer are plain text; they are escaped for the HTML part.
-async function sendNoticeEmail(mail: NoticeEmail): Promise<boolean> {
+export async function sendNoticeEmail(mail: NoticeEmail): Promise<boolean> {
   const subject = mail.subject.replace(SUBJECT_LINE_BREAKS, " ");
   const text = [
     "Hi,",
     ...mail.paragraphs,
-    `${mail.linkLabel}: ${mail.link}`,
+    ...(mail.link ? [`${mail.linkLabel}: ${mail.link}`] : []),
     mail.footer,
     "---\nKeeperHub - Blockchain Workflow Automation",
   ].join("\n\n");
   const body = [
-    ...mail.paragraphs.map((line) => `<p>${escapeHtml(line)}</p>`),
-    `<p>${emailButton(mail.link, mail.linkLabel)}</p>`,
+    // Wallet addresses would run out of the card on a phone.
+    ...mail.paragraphs.map(
+      (line) => `<p style="overflow-wrap:anywhere">${escapeHtml(line)}</p>`
+    ),
+    ...(mail.link && mail.linkLabel
+      ? [`<p>${emailButton(mail.link, mail.linkLabel)}</p>`]
+      : []),
   ].join("\n");
   const html = emailLayout(
     escapeHtml(mail.title),
@@ -802,6 +815,30 @@ export function sendDigestOffEmail(data: {
     link: data.settingsUrl,
     linkLabel: "Open notification settings",
     failure: "execution digest off notice",
+  });
+}
+
+/** Tell a former member that their organization was deleted. */
+export function sendOrganizationDeletedEmail(data: {
+  email: string;
+  organizationName: string;
+  deletedAt: Date;
+  restorableUntil: Date;
+  /** Only for the Owner: more about what was left behind. */
+  more?: string[];
+}): Promise<boolean> {
+  const { organizationName: org } = data;
+  return sendNoticeEmail({
+    email: data.email,
+    subject: `${org} was deleted on KeeperHub`,
+    title: `${org} was deleted`,
+    paragraphs: [
+      `${org} was deleted on ${requestExpiry(data.deletedAt)}. Its workflows have stopped and its API keys no longer work.`,
+      `If this is a mistake, write to ${SUPPORT_EMAIL} before ${requestExpiry(data.restorableUntil)}. After that it cannot be restored. Its data is erased then, or once the last bill is settled if that is later.`,
+      ...(data.more ?? []),
+    ],
+    footer: `You get this because you were a member of ${org}.`,
+    failure: "organization deleted notice",
   });
 }
 

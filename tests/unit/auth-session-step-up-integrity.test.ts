@@ -70,7 +70,7 @@ describe("session step-up integrity", () => {
     expect(response.status).toBe(404);
   });
 
-  it("has deleting an organization switched off", async () => {
+  it("deletes an organization only through our own route, which asks for codes", async () => {
     const { auth } = await import("@/lib/auth");
     const response = await auth.handler(
       new Request("http://localhost:3000/api/auth/organization/delete", {
@@ -83,9 +83,9 @@ describe("session step-up integrity", () => {
       })
     );
     expect(response.status).toBe(404);
-    expect(await response.json()).toMatchObject({
-      code: "ORGANIZATION_DELETION_DISABLED",
-    });
+    expect((await loadOptions()).disabledPaths).toContain(
+      "/organization/delete"
+    );
   });
 
   it("drops unproven sign-in methods on every email verification", async () => {

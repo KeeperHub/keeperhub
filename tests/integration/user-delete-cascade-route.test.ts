@@ -2,6 +2,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { RecordAuditEventArgs } from "@/lib/security/audit-log";
 
 vi.mock("server-only", () => ({}));
+const { openDeleteRequest, hasOpenDeleteRequest } = vi.hoisted(() => ({
+  openDeleteRequest: vi.fn(),
+  hasOpenDeleteRequest: vi.fn(),
+}));
+vi.mock("@/lib/org/delete-request", () => ({
+  openDeleteRequest,
+  hasOpenDeleteRequest,
+}));
 
 const mockGetSession = vi.fn();
 vi.mock("@/lib/auth", () => ({

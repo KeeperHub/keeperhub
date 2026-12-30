@@ -408,6 +408,41 @@ describe("StripeBillingProvider", () => {
     });
   });
 
+  describe("listOpenInvoices", () => {
+    it("reads every open invoice with what is left to pay", async () => {
+      vi.mocked(s.invoices.list).mockReturnValue([
+        {
+          id: "inv_1",
+          amount_remaining: 1200,
+          currency: "usd",
+          hosted_invoice_url: "https://pay/1",
+          parent: { subscription_details: { subscription: "sub_1" } },
+        },
+        { id: "inv_2", amount_remaining: 5, currency: "eur", parent: null },
+      ] as unknown as ReturnType<typeof s.invoices.list>);
+
+      expect(await provider.listOpenInvoices("cus_1")).toEqual([
+        {
+          id: "inv_1",
+          amountDue: 1200,
+          currency: "usd",
+          url: "https://pay/1",
+          subscriptionId: "sub_1",
+        },
+        {
+          id: "inv_2",
+          amountDue: 5,
+          currency: "eur",
+          url: null,
+          subscriptionId: undefined,
+        },
+      ]);
+      expect(s.invoices.list).toHaveBeenCalledWith(
+        expect.objectContaining({ customer: "cus_1", status: "open" })
+      );
+    });
+  });
+
   describe("listInvoices", () => {
     it("maps Stripe invoice to InvoiceItem correctly", async () => {
       vi.mocked(s.invoices.list).mockResolvedValue({

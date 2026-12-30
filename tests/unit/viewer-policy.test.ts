@@ -64,6 +64,8 @@ const mutatingRoutes = listRouteFiles(API_DIR)
 const EXPECTED_VIEWER_EXEMPT = [
   "app/api/admin/orgs/[orgId]/activate/route.ts",
   "app/api/admin/orgs/[orgId]/deactivate/route.ts",
+  "app/api/admin/orgs/[orgId]/deletion/route.ts",
+  "app/api/admin/orgs/[orgId]/restore/route.ts",
   "app/api/admin/test/cleanup/route.staging.ts",
   "app/api/admin/test/enable-workflow/route.staging.ts",
   "app/api/admin/users/[userId]/activate/route.ts",
@@ -94,6 +96,7 @@ const EXPECTED_VIEWER_EXEMPT = [
   "app/api/mcp/workflows/[slug]/call/route.ts",
   "app/api/oauth/register/route.ts",
   "app/api/oauth/token/route.ts",
+  "app/api/organization-deletions/[token]/route.ts",
   "app/api/organizations/[organizationId]/leave/route.ts",
   "app/api/organizations/invitations/[invitationId]/wallet-accept/route.ts",
   "app/api/ownership-transfers/[token]/accept/route.ts",

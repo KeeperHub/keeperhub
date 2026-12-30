@@ -2,6 +2,7 @@ import { toNextJsHandler } from "better-auth/next-js";
 import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
+import { markSignUp } from "@/lib/auth/sign-up-gate";
 import { UNVERIFIED_EMAIL_NOTICE } from "@/lib/auth/unverified-email-notice";
 import { hashSessionToken } from "@/lib/auth-session-token-hash";
 import { takeCliLoginOrganization } from "@/lib/cli-login-organization";
@@ -520,7 +521,9 @@ export async function POST(req: Request) {
       return blocked;
     }
     const code = await deviceCodeOf(req);
-    const res = await withKeepsOwnerReply(() => handlers.POST(req));
+    const res = await markSignUp(req, () =>
+      withKeepsOwnerReply(() => handlers.POST(req))
+    );
     return normalizeRateLimitRetryAfter(
       await issueApiKeyForDeviceGrant(req, res, code)
     );

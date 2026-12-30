@@ -6,6 +6,7 @@ import { BillingHistory } from "@/components/billing/billing-history";
 import { PaygSection } from "@/components/billing/payg-section";
 import { Button } from "@/components/ui/button";
 import { PAYG_PLAN_NAME } from "@/lib/billing/plans";
+import { UnpaidSubscription } from "./billing/unpaid-subscription";
 import { UsageMeter } from "./billing/usage-meter";
 import { useBillingSummary } from "./hooks/use-billing-summary";
 import { EmptyState, SectionHeader, SettingsCard, StatTile } from "./section";
@@ -52,7 +53,7 @@ function changePlanLabel(isOwner: boolean, isPaid: boolean): string {
 
 export function BillingSection(): React.ReactElement {
   const { organizationId, isOwner } = useSettingsContext();
-  const { summary, loading } = useBillingSummary();
+  const { summary, loading, refetch } = useBillingSummary();
   const isPaid = summary ? summary.plan !== "free" : false;
   const pending = loading || !summary;
 
@@ -95,6 +96,10 @@ export function BillingSection(): React.ReactElement {
           value={summary?.executionsUsed.toLocaleString() ?? ""}
         />
       </div>
+
+      {isOwner && summary?.hasUnpaidSubscription && (
+        <UnpaidSubscription onEnded={refetch} />
+      )}
 
       <SettingsCard
         description="Resets at the start of each calendar month."

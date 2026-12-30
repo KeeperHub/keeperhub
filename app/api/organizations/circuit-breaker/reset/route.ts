@@ -42,9 +42,11 @@ export const POST = requirePermission(
         return NextResponse.json(
           {
             error:
-              "Only organization admins and owners can reset the circuit breaker",
+              result.reason === "being_deleted"
+                ? "The organization is being deleted now. Its Owner can cancel that."
+                : "Only organization admins and owners can reset the circuit breaker",
           },
-          { status: 403 }
+          { status: result.reason === "being_deleted" ? 409 : 403 }
         );
       }
 

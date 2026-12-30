@@ -34,7 +34,7 @@ describe("revokeMcpGrantsOnViewerDowngrade", () => {
       role: "viewer",
     });
     expect(mockRevoke).toHaveBeenCalledWith("u1", "org-1");
-    expect(mockBumpEpoch).toHaveBeenCalledWith("u1", "org-1");
+    expect(mockBumpEpoch).toHaveBeenCalledWith(["u1"], "org-1");
   });
 
   it.each([

@@ -71,6 +71,15 @@ const records: Record<number, PlatformChainRecord> = {
       httpFallback: url("https://kh-fallback.example.com/key"),
     },
   },
+  250: {
+    chain: {
+      chainId: 250,
+      name: "Fantom",
+      chainType: RpcChainType.EVM,
+      isEnabled: false,
+    },
+    endpoints: { httpPrimary: url("https://kh-fantom.example.com/key") },
+  },
   101: {
     chain: {
       chainId: 101,
@@ -402,6 +411,15 @@ describe("createRpcEngine", () => {
         errors: 0,
       }),
     ]);
+  });
+
+  it("reads a switched-off chain only when asked", async () => {
+    const scope = platformScope(PlatformRpcPurpose.ORGANIZATION_DELETE);
+    await expect(engine.evm(scope, 250)).rejects.toMatchObject({
+      code: RpcRouteErrorCode.CHAIN_UNAVAILABLE,
+    });
+    const client = await engine.evm(scope, 250, { includeSwitchedOff: true });
+    expect(client.route.primary.url.reveal()).toContain("kh-fantom.example");
   });
 
   it("fails for an unknown chain", async () => {
