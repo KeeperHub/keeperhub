@@ -6,6 +6,7 @@ import { db } from "@/lib/db";
 import { twoFactor as twoFactorTable, verifications } from "@/lib/db/schema";
 import { sendVerificationOTP } from "@/lib/email";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
+import { consumeEmailCode } from "@/lib/mfa/consume-email-code";
 import {
   checkDualFactorRateLimit,
   resetDualFactor,
@@ -271,9 +272,14 @@ export async function requireDualFactor(
     };
   }
 
-  // Single-use: consume the row once both factors match. Subsequent
-  // calls for the same (user, action) must mint a new code.
-  await db.delete(verifications).where(eq(verifications.id, row.id));
+  if (!(await consumeEmailCode(row.id))) {
+    return {
+      ok: false,
+      status: 401,
+      error: "Invalid email code",
+      code: "email_code_invalid",
+    };
+  }
   resetDualFactor(userId, action);
   return { ok: true };
 }

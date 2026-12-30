@@ -3,6 +3,7 @@ import type { PlanName } from "@/lib/billing/plans";
 import { db } from "@/lib/db";
 import { chains, explorerConfigs } from "@/lib/db/schema";
 import { resolveActionFeature } from "@/lib/features/action-egress";
+import { requiresCredentialsFor } from "@/lib/integration-helpers";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { synthesizeOutputSchema } from "@/lib/mcp/output-schema";
 import {
@@ -249,8 +250,7 @@ export function transformPluginAction(
     description: action.description,
     category: action.category,
     integration: plugin.type,
-    requiresCredentials:
-      action.requiresCredentials ?? plugin.requiresCredentials ?? false,
+    requiresCredentials: requiresCredentialsFor(action, plugin),
     requiredPlan: gate.requiredPlan,
     featureEnabled: gate.featureEnabled,
     protocolDirectExecution: isDirectExecutionSupported(actionType),

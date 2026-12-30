@@ -15,3 +15,11 @@ export const SQS_QUEUE_URL =
 // Block dispatcher config
 export const RECONCILE_INTERVAL_MS =
   Number(process.env.RECONCILE_INTERVAL_MS) || 30_000;
+
+// New-block subscription probe for chains without an active monitor
+export const WS_PROBE_ENABLED = process.env.WS_PROBE_ENABLED !== "false";
+export const WS_PROBE_INTERVAL_MS =
+  Number(process.env.WS_PROBE_INTERVAL_MS) || 600_000;
+export const WS_PROBE_BLOCKS = Number(process.env.WS_PROBE_BLOCKS) || 2;
+export const WS_PROBE_TIMEOUT_MS =
+  Number(process.env.WS_PROBE_TIMEOUT_MS) || 60_000;

@@ -194,6 +194,20 @@ describe("RPC endpoints section", () => {
     ).toContain("Treasury sweep");
   });
 
+  it("says what turning own RPC only on would stop, not that it fails now", () => {
+    mocks.isAdmin = true;
+    render();
+    expandChain();
+    const text = container.textContent ?? "";
+
+    expect(text).toContain(
+      "Turning this on would stop the steps below. Fix each one first:"
+    );
+    expect(text).toContain("none of your endpoints has a private transaction");
+    expect(text).not.toContain("No private transaction URL.");
+    expect(text).not.toContain("without an endpoint");
+  });
+
   it("gives owners and admins the write controls", () => {
     mocks.isAdmin = true;
     render();

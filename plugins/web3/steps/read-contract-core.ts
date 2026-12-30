@@ -25,6 +25,7 @@ import {
   rpcScopeFromStep,
 } from "@/lib/rpc/engine";
 import type { RpcProviderManager } from "@/lib/rpc/providers";
+import { declaredErrorClass } from "@/lib/rpc/providers/transport-error";
 import {
   describeAmbiguousKey,
   resolveAbiFunction,
@@ -496,7 +497,8 @@ async function readContractInner(
         ),
         getNextBlockSimulation(error)
       ),
-      errorClass: ExecutionErrorType.USER,
+      // The message decides; only an organization endpoint declares its own class.
+      ...declaredErrorClass(error),
     };
   }
 }

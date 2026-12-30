@@ -7,6 +7,8 @@ import {
   filledSlots,
   filterChainGroups,
   formErrorsFrom,
+  gapBreaksNow,
+  gapReason,
   groupChainOptions,
   groupConfigsByChain,
   groupGapsByWorkflow,
@@ -236,6 +238,68 @@ describe("filterChainGroups", () => {
 
   it("counts failed checks and gaps for the summary row", () => {
     expect(chainGroupHealth(groups[0])).toEqual({ failedChecks: 1, gaps: 0 });
+  });
+});
+
+describe("coverage gaps while own RPC only is off", () => {
+  const pinnedToKeeperhub = gap({
+    code: RpcRouteErrorCode.PLATFORM_FORBIDDEN,
+    message: "KeeperHub's endpoints cannot be used.",
+  });
+  const disabledConfig = gap({
+    code: RpcRouteErrorCode.CONFIG_DISABLED,
+    message: "The selected RPC configuration is disabled.",
+  });
+
+  it("counts only gaps that stop a step now in the summary row", () => {
+    const [off] = groupConfigsByChain([config({ id: "a" })], [ethereum], {
+      chains: [
+        {
+          chainId: 1,
+          ownRpcOnly: false,
+          broadcastViaKeeperhub: false,
+          buildersUnderOwnRpcOnly: false,
+          gaps: [pinnedToKeeperhub, disabledConfig],
+        },
+      ],
+    });
+
+    expect(chainGroupHealth(off)).toEqual({ failedChecks: 0, gaps: 1 });
+    expect(
+      filterChainGroups([off], "", RpcChainFilter.NEEDS_ATTENTION)
+    ).toHaveLength(1);
+  });
+
+  it("leaves a chain whose gaps only block the switch out of needs attention", () => {
+    const groups = groupConfigsByChain([config({ id: "a" })], [ethereum], {
+      chains: [
+        {
+          chainId: 1,
+          ownRpcOnly: false,
+          broadcastViaKeeperhub: false,
+          buildersUnderOwnRpcOnly: false,
+          gaps: [pinnedToKeeperhub],
+        },
+      ],
+    });
+
+    expect(chainGroupHealth(groups[0]).gaps).toBe(0);
+    expect(
+      filterChainGroups(groups, "", RpcChainFilter.NEEDS_ATTENTION)
+    ).toEqual([]);
+  });
+
+  it("says what would fail while off, and what fails while on", () => {
+    expect(gapBreaksNow(pinnedToKeeperhub, false)).toBe(false);
+    expect(gapReason(pinnedToKeeperhub, false)).toBe(
+      "it is set to KeeperHub's endpoints. Set its RPC endpoint to one of yours."
+    );
+    expect(gapReason(pinnedToKeeperhub, true)).toBe(pinnedToKeeperhub.message);
+  });
+
+  it("keeps a pinned config's own failure as it is, whatever the setting", () => {
+    expect(gapBreaksNow(disabledConfig, false)).toBe(true);
+    expect(gapReason(disabledConfig, false)).toBe(disabledConfig.message);
   });
 });
 

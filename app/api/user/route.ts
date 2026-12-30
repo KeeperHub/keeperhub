@@ -242,12 +242,27 @@ export async function PATCH(request: Request) {
       }
     }
 
-    await db
-      .update(users)
-      .set(isEmailChange ? { ...updates, emailVerified: true } : updates)
-      .where(eq(users.id, session.user.id));
-    if (newEmailRowId) {
-      await consumeNewEmailCode(session.user.id, newEmailRowId);
+    const applied = await db.transaction(async (tx) => {
+      if (
+        newEmailRowId &&
+        !(await consumeNewEmailCode(session.user.id, newEmailRowId, tx))
+      ) {
+        return false;
+      }
+      await tx
+        .update(users)
+        .set(isEmailChange ? { ...updates, emailVerified: true } : updates)
+        .where(eq(users.id, session.user.id));
+      return true;
+    });
+    if (!applied) {
+      return NextResponse.json(
+        {
+          error: "Invalid or expired code for the new email address",
+          code: "new_email_code_invalid",
+        },
+        { status: 401 }
+      );
     }
 
     if (isEmailChange) {

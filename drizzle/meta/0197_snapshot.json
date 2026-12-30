@@ -1,6 +1,6 @@
 {
-  "id": "a660d4f6-28ee-4e58-bf4d-87627c22c8e6",
-  "prevId": "4355fcc0-84cb-45d1-894a-f2c209cbbbd7",
+  "id": "3acf529b-ee19-4b9f-9849-89a13b984a38",
+  "prevId": "dab7b9bd-1333-4b8e-a3d8-9c2c158de8a9",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -884,6 +884,121 @@
           ]
         }
       },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.builder_bundle_traces": {
+      "name": "builder_bundle_traces",
+      "schema": "",
+      "columns": {
+        "builder": {
+          "name": "builder",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "bundle_hash": {
+          "name": "bundle_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "chain_id": {
+          "name": "chain_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "tx_hash": {
+          "name": "tx_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "target_block": {
+          "name": "target_block",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "sent_at": {
+          "name": "sent_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "checked_at": {
+          "name": "checked_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "attempts": {
+          "name": "attempts",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "error": {
+          "name": "error",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "idx_builder_bundle_traces_pending": {
+          "name": "idx_builder_bundle_traces_pending",
+          "columns": [
+            {
+              "expression": "sent_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"builder_bundle_traces\".\"checked_at\" IS NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "idx_builder_bundle_traces_tx": {
+          "name": "idx_builder_bundle_traces_tx",
+          "columns": [
+            {
+              "expression": "tx_hash",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "builder_bundle_traces_builder_bundle_hash_pk": {
+          "name": "builder_bundle_traces_builder_bundle_hash_pk",
+          "columns": [
+            "builder",
+            "bundle_hash"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
       "isRLSEnabled": false
@@ -4422,12 +4537,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "delete_blocked_at": {
-          "name": "delete_blocked_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": false
-        },
         "enforce_mfa": {
           "name": "enforce_mfa",
           "type": "boolean",
@@ -4630,202 +4739,6 @@
           "nullsNotDistinct": false,
           "columns": [
             "key_hash"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.organization_delete_request": {
-      "name": "organization_delete_request",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "organization_id": {
-          "name": "organization_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "requested_by": {
-          "name": "requested_by",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "requester_name": {
-          "name": "requester_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "status": {
-          "name": "status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'open'"
-        },
-        "emails": {
-          "name": "emails",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "accepted": {
-          "name": "accepted",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "cancel_token_hash": {
-          "name": "cancel_token_hash",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "told_at": {
-          "name": "told_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "delete_after": {
-          "name": "delete_after",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "reminded_at": {
-          "name": "reminded_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "first_tried_at": {
-          "name": "first_tried_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "next_try_at": {
-          "name": "next_try_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "blocked_told_at": {
-          "name": "blocked_told_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "halted_at": {
-          "name": "halted_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "halt_started_at": {
-          "name": "halt_started_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "claimed_until": {
-          "name": "claimed_until",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "ended_at": {
-          "name": "ended_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {
-        "organization_delete_request_one_open": {
-          "name": "organization_delete_request_one_open",
-          "columns": [
-            {
-              "expression": "organization_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"organization_delete_request\".\"status\" = 'open'",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "idx_organization_delete_request_requested_by": {
-          "name": "idx_organization_delete_request_requested_by",
-          "columns": [
-            {
-              "expression": "requested_by",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "organization_delete_request_organization_id_organization_id_fk": {
-          "name": "organization_delete_request_organization_id_organization_id_fk",
-          "tableFrom": "organization_delete_request",
-          "tableTo": "organization",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "organization_delete_request_requested_by_users_id_fk": {
-          "name": "organization_delete_request_requested_by_users_id_fk",
-          "tableFrom": "organization_delete_request",
-          "tableTo": "users",
-          "columnsFrom": [
-            "requested_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "organization_delete_request_cancel_token_hash_unique": {
-          "name": "organization_delete_request_cancel_token_hash_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "cancel_token_hash"
           ]
         }
       },

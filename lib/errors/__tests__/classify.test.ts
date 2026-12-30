@@ -566,6 +566,45 @@ describe("classifyExecutionError", () => {
     });
   });
 
+  describe("on-chain step wrappers around an unreachable RPC", () => {
+    it.each([
+      "Contract call failed: RPC failed on both endpoints. Primary: request timeout. Fallback: request timeout",
+      "Contract call failed: RPC failed on primary endpoint: No available endpoints",
+      "Contract call failed: Timeout after 30000ms",
+      "Token transfer failed: RPC failed on both endpoints. Primary: HTTP 429. Fallback: HTTP 403",
+      "Transaction failed: Timeout after 30000ms",
+    ])("classifies a KeeperHub endpoint failure as provider: %s", (input) => {
+      expect(classifyExecutionError(input)).toEqual({
+        errorCategory: ErrorCategory.NETWORK_RPC,
+        errorType: ExecutionErrorType.PROVIDER,
+        code: "N-0001",
+      });
+    });
+
+    it("classifies an organization endpoint failure as external", () => {
+      expect(
+        classifyExecutionError(
+          "Contract call failed: Organization RPC failed on both endpoints. Primary: request timeout"
+        )
+      ).toEqual({
+        errorCategory: ErrorCategory.NETWORK_RPC,
+        errorType: ExecutionErrorType.EXTERNAL,
+        code: null,
+      });
+    });
+
+    it.each([
+      "Contract call failed: Error(This spell has already been scheduled)",
+      "Contract call failed: execution reverted (no data present; likely require(false) occurred)",
+      "Contract call failed: RPC failed on both endpoints. Primary: insufficient funds for intrinsic transaction cost. Fallback: insufficient funds for intrinsic transaction cost",
+      "Token transfer failed: ERC20: transfer amount exceeds balance",
+    ])("keeps an on-chain failure as user: %s", (input) => {
+      expect(classifyExecutionError(input).errorType).toBe(
+        ExecutionErrorType.USER
+      );
+    });
+  });
+
   describe("provider: KeeperHub-managed RPC failures", () => {
     it("RPC failed on both endpoints: network_rpc + provider", () => {
       const r = classifyExecutionError(

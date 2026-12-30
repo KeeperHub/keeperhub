@@ -5,6 +5,7 @@ import {
   serializeBlockProgress,
 } from "../../block-dispatcher/block-progress.js";
 import { BlockMonitorService } from "../../block-dispatcher/monitor-service.js";
+import { SubscriptionProbe } from "../../block-dispatcher/subscription-probe.js";
 import { RECONCILE_INTERVAL_MS } from "../../lib/config.js";
 import { metrics } from "../../lib/metrics.js";
 import type { BlockWorkflow, ChainConfig } from "../../lib/types.js";
@@ -101,7 +102,10 @@ const { FakeChainMonitor, monitors, startControl } = vi.hoisted(() => {
   };
 });
 
-vi.mock("../../block-dispatcher/chain-monitor.js", () => ({
+vi.mock("../../block-dispatcher/chain-monitor.js", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("../../block-dispatcher/chain-monitor.js")
+  >()),
   ChainMonitor: FakeChainMonitor,
 }));
 
@@ -140,6 +144,7 @@ function serveChain(chain: ChainConfig): void {
       [chain.chainId, { chain, workflows: [makeWorkflow()] }],
     ]),
     routed: new Map(),
+    networks: [],
   });
 }
 
@@ -191,6 +196,7 @@ describe("BlockMonitorService reconcile", () => {
     vi.mocked(fetchBlockWorkflows).mockResolvedValue({
       platform: new Map(),
       routed: new Map(),
+      networks: [],
     });
     await service.start();
     let answer: (
@@ -210,6 +216,7 @@ describe("BlockMonitorService reconcile", () => {
         [chain.chainId, { chain, workflows: [makeWorkflow()] }],
       ]),
       routed: new Map(),
+      networks: [],
     });
     await vi.advanceTimersByTimeAsync(0);
 
@@ -293,12 +300,30 @@ describe("BlockMonitorService reconcile", () => {
     expect(service.getResumeBlocks()).toEqual(new Map([[1, 2_500]]));
   });
 
+  it("hands the probe the network list and the monitored chains", async () => {
+    const update = vi.spyOn(SubscriptionProbe.prototype, "update");
+    const monitored = makeChain();
+    const idle = makeChain({ chainId: 10, name: "Idle Chain" });
+    vi.mocked(fetchBlockWorkflows).mockResolvedValue({
+      platform: new Map([
+        [1, { chain: monitored, workflows: [makeWorkflow()] }],
+      ]),
+      routed: new Map(),
+      networks: [monitored, idle],
+    });
+
+    await service.start();
+
+    expect(update).toHaveBeenCalledWith([monitored, idle], new Set([1]));
+  });
+
   it("drops the resume block of a chain that no longer has workflows", async () => {
     serveChain(makeChain());
     await service.start(new Map([[1, 300]]));
     vi.mocked(fetchBlockWorkflows).mockResolvedValue({
       platform: new Map(),
       routed: new Map(),
+      networks: [],
     });
 
     await nextReconcile();
