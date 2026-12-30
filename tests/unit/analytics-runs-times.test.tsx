@@ -31,7 +31,6 @@ import { useAnalytics } from "@/components/analytics/use-analytics";
 import { normalizeRunsResponse } from "@/lib/analytics/runs-response";
 import type { RunsResponse, UnifiedRun } from "@/lib/analytics/types";
 import {
-  analyticsLoadingAtom,
   analyticsOpenedStepsAtom,
   analyticsRunsAtom,
   analyticsRunsErrorAtom,
@@ -571,7 +570,6 @@ describe("the end of the list with a Startup filter", () => {
 
 describe("a list that took too long", () => {
   it("shows the message with Retry, which asks for the same page", async () => {
-    store.set(analyticsLoadingAtom, false);
     store.set(analyticsRunsAtom, page([run("a")]));
     store.set(analyticsRunsErrorAtom, {
       message: "This took too long.",
@@ -611,7 +609,6 @@ describe("a list that took too long", () => {
 
 describe("a new filter after a list that took too long", () => {
   it("starts at the first page, also for Retry", async () => {
-    store.set(analyticsLoadingAtom, false);
     store.set(analyticsRunsErrorAtom, { message: "Too long", page: 3 });
     await show();
     await act(async () => store.set(analyticsStartupFilterAtom, "over1s"));
@@ -633,12 +630,22 @@ describe("a reload without the total", () => {
   });
 });
 
+/** What the other requests of the page answer, all in one. */
+const EVERYTHING_ELSE = {
+  totalRuns: 1,
+  totalGasWei: "0",
+  buckets: [],
+  summary: {},
+  ownRpcOnlyChains: [],
+  statusCounts: {},
+};
+
 describe("rows that are not finished", () => {
   let streams: { onerror?: () => void }[];
   let rows: UnifiedRun[];
 
   function Page(): null {
-    useAnalytics();
+    useAnalytics(["runs"]);
     return null;
   }
 
@@ -659,7 +666,7 @@ describe("rows that are not finished", () => {
     );
     vi.mocked(fetch).mockImplementation(async (target) => {
       if (!String(target).includes("/runs?")) {
-        return Response.json({});
+        return Response.json(EVERYTHING_ELSE);
       }
       const total = String(target).includes("total=false") ? null : 312;
       return Response.json({ ...page(rows), total });
@@ -692,7 +699,7 @@ describe("rows that are not finished", () => {
 
   it.each([
     ["the rows alone", false, 1],
-    ["everything", true, 6],
+    ["everything", true, 5],
   ])(
     "measure the server's clock from when %s was asked",
     async (_name, streamFailed, count) => {
@@ -707,7 +714,9 @@ describe("rows that are not finished", () => {
         await new Promise((resolve) => {
           setTimeout(resolve, 40_000);
         });
-        const body = String(target).includes("/runs?") ? page([run("a")]) : {};
+        const body = String(target).includes("/runs?")
+          ? page([run("a")])
+          : EVERYTHING_ELSE;
         return Response.json(body, { headers: { date } });
       });
       await act(() => vi.advanceTimersByTimeAsync(50_000));
@@ -747,7 +756,7 @@ describe("rows that are not finished", () => {
     vi.mocked(fetch).mockImplementation(async (target) =>
       String(target).includes("/runs?")
         ? Response.json({ error: "This took too long." }, { status: 503 })
-        : Response.json({})
+        : Response.json(EVERYTHING_ELSE)
     );
     await act(async () => {
       store.set(analyticsStartupFilterAtom, "over1s");
@@ -790,7 +799,7 @@ describe("rows that are not finished", () => {
     await start();
     act(() => streams.at(-1)?.onerror?.());
     await wait();
-    expect(calls()).toHaveLength(6);
+    expect(calls()).toHaveLength(5);
     expect(calls().join()).not.toContain("total=false");
   });
 });

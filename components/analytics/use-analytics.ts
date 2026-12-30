@@ -1,348 +1,408 @@
 "use client";
 
-import { useAtom, useAtomValue, useSetAtom, useStore } from "jotai";
-import { useCallback, useEffect, useRef } from "react";
-import { tooLongMessage } from "@/lib/analytics/error-text";
+import { useAtomValue, useSetAtom, useStore } from "jotai";
+import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
+import { toast } from "sonner";
+import { COUNTS_FAILED } from "@/lib/analytics/error-text";
 import { type LivePoll, startLivePoll } from "@/lib/analytics/live-poll";
+import { loadJson } from "@/lib/analytics/load-json";
+import {
+  type AnalyticsPart,
+  analyticsKeys,
+  notUpdatedText,
+} from "@/lib/analytics/parts";
+import {
+  readFacets,
+  readRpcUsage,
+  readRuns,
+  readSummary,
+  readTimeSeries,
+} from "@/lib/analytics/read-answers";
 import { buildRunsQuery } from "@/lib/analytics/runs-query";
+import type { RunFacets, RunsResponse } from "@/lib/analytics/types";
 import {
-  normalizeRunsResponse,
-  type WireRunsResponse,
-} from "@/lib/analytics/runs-response";
-import type {
-  AnalyticsSummary,
-  NetworkBreakdown,
-  RpcUsageResponse,
-  RunFacets,
-  TimeSeriesResponse,
-} from "@/lib/analytics/types";
-import {
-  analyticsErrorAtom,
+  analyticsCards,
+  analyticsExecutions,
   analyticsFacetStateAtom,
   analyticsFacetsAtom,
-  analyticsLastUpdatedAtom,
-  analyticsLoadingAtom,
-  analyticsNetworksAtom,
+  analyticsGateAtom,
+  analyticsKeysAtom,
   analyticsOpenedStepsAtom,
+  analyticsOrganizationIdAtom,
   analyticsPageLoadingAtom,
-  analyticsRpcUsageAtom,
+  analyticsRpc,
+  analyticsRuns,
   analyticsRunsAtom,
   analyticsRunsErrorAtom,
   analyticsRunsFiltersAtom,
-  analyticsSummaryAtom,
-  analyticsTimeSeriesAtom,
-  analyticsTimeSeriesIntervalAtom,
+  analyticsWaitAtom,
+  type PartAtoms,
+  type PartPatch,
+  type WaitStage,
 } from "@/lib/atoms/analytics";
 import { authClient } from "@/lib/auth-client";
-import { noteServerDate } from "@/lib/server-clock";
 import { fetchSteps, isUnfinished } from "./use-run-steps";
 import { viewerTimeZone } from "./viewer-time-zone";
 
-type UseAnalyticsReturn = {
-  loading: boolean;
-  error: string | null;
-  refetch: () => Promise<void>;
-};
+/** After these waits the page says that it is loading, and then why it takes long. */
+const WAIT_STAGES: [ms: number, stage: WaitStage][] = [
+  [1000, 1],
+  [5000, 2],
+];
+/** From here on, a shorter period may help a request that failed. */
+const SLOW_MS = 5000;
 
-function buildQuery(params: Record<string, string | undefined>): string {
+const UPDATE_TOAST_ID = "analytics-not-updated";
+
+function buildQuery(params: Record<string, string | null | undefined>): string {
   const entries: [string, string][] = [];
   for (const [key, value] of Object.entries(params)) {
-    if (value !== undefined) {
+    if (value !== undefined && value !== null) {
       entries.push([key, value]);
     }
   }
   return new URLSearchParams(entries).toString();
 }
 
-function toErrorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : "Failed to fetch analytics";
-}
-
-type FetchContext = {
-  aborted: boolean;
-  /** Whether a part could not be read. */
-  failed: boolean;
-  onAbort: (message: string) => void;
-  onError: (message: string) => void;
+/** A request on its way. A second one for the same answer waits for it too. */
+type Flight = {
+  id: string;
+  controller: AbortController;
+  done: Promise<Outcome>;
 };
 
-async function processSection<T>(
-  promise: Promise<Response>,
-  label: string,
-  ctx: FetchContext,
-  onSuccess: (data: T) => void,
-  /** Shows the server's message where the reader asked, instead of a toast. */
-  onTooLong?: (message: string) => void
-): Promise<void> {
-  // The request was started for this call.
-  const sentAt = Date.now();
-  if (ctx.aborted) {
-    return;
-  }
-  const res = await promise;
-  if (ctx.aborted) {
-    return;
-  }
-  if (res.status === 401) {
-    ctx.onAbort("AUTH_REQUIRED");
-    return;
-  }
-  // resolveOrganizationId answers 400 "No active organization" when an
-  // authenticated session has no membership yet, and 404 "Organization not
-  // found" when the active org is deactivated or gone. Both mean the
-  // dashboard should show the join-an-org state, not a raw fetch error. A 403
-  // is not mapped here on purpose: for this session-bound hook it cannot mean
-  // a missing org (session callers carry no scope, so requireScope never
-  // denies them) - it would only reach a key caller, and labelling an
-  // insufficient-scope denial as "no organization" would be wrong.
-  if (res.status === 400 || res.status === 404) {
-    const body = (await res.json().catch(() => null)) as {
-      error?: string;
-    } | null;
-    if (
-      body?.error === "No active organization" ||
-      body?.error === "Organization not found"
-    ) {
-      ctx.onAbort("ORG_REQUIRED");
-      return;
-    }
-  }
-  const tooLong = onTooLong ? await tooLongMessage(res) : null;
-  if (tooLong !== null) {
-    ctx.failed = true;
-    if (!ctx.aborted) {
-      onTooLong?.(tooLong);
-    }
-    return;
-  }
-  if (!res.ok) {
-    throw new Error(`${label} fetch failed: ${res.status}`);
-  }
-  noteServerDate(res.headers?.get("date") ?? null, sentAt);
-  const data = (await res.json()) as T;
-  if (!ctx.aborted) {
-    onSuccess(data);
-  }
-}
+/** `kept`: it failed, but the part still shows its earlier data. */
+type Outcome = "ok" | "failed" | "kept";
 
-export function useAnalytics(): UseAnalyticsReturn {
+type FlightName = AnalyticsPart | "statusCounts" | "rows";
+
+type LoadOptions = {
+  page?: number;
+  /** False for an automatic update, which shows nothing while it runs. */
+  byReader: boolean;
+};
+
+type PartRequest<T> = {
+  name: AnalyticsPart;
+  url: string;
+  key: string;
+  atoms: PartAtoms<T>;
+  read: (body: unknown) => T | null;
+  /** Whether an answer still fits what is shown. */
+  isWanted?: () => boolean;
+  onLoaded?: () => void;
+  /** With the server's own words, if any. True when the old data has to go. */
+  onFailed?: (message: string | null) => boolean;
+};
+
+/** @param shownParts the parts on the screen: only these raise a message */
+export function useAnalytics(shownParts: readonly AnalyticsPart[]): {
+  refetch: () => Promise<void>;
+} {
   const { data: activeOrg } = authClient.useActiveOrganization();
   const activeOrgId = activeOrg?.id ?? null;
-
   const filters = useAtomValue(analyticsRunsFiltersAtom);
   const { range, projectId, customStart, customEnd } = filters;
+  const isPageLoading = useAtomValue(analyticsPageLoadingAtom);
+  const setOrganizationId = useSetAtom(analyticsOrganizationIdAtom);
   const store = useStore();
-  const [loading, setLoading] = useAtom(analyticsLoadingAtom);
-  const [error, setError] = useAtom(analyticsErrorAtom);
-
-  const setSummary = useSetAtom(analyticsSummaryAtom);
-  const setTimeSeries = useSetAtom(analyticsTimeSeriesAtom);
-  const setTimeSeriesInterval = useSetAtom(analyticsTimeSeriesIntervalAtom);
-  const setNetworks = useSetAtom(analyticsNetworksAtom);
-  const setRpcUsage = useSetAtom(analyticsRpcUsageAtom);
-  const setRuns = useSetAtom(analyticsRunsAtom);
-  const setRunsError = useSetAtom(analyticsRunsErrorAtom);
-  const setFacets = useSetAtom(analyticsFacetsAtom);
-  const setFacetState = useSetAtom(analyticsFacetStateAtom);
-  const setLastUpdated = useSetAtom(analyticsLastUpdatedAtom);
 
   const eventSourceRef = useRef<EventSource | null>(null);
   const streamFailedRef = useRef(false);
   const signedOutRef = useRef(false);
   const pollRef = useRef<LivePoll | null>(null);
-  const abortControllerRef = useRef<AbortController | null>(null);
+  const flightsRef = useRef(new Map<FlightName, Flight>());
+  const loadCountRef = useRef(0);
+  // Something changed on the server while a load was running.
+  const isStaleRef = useRef(false);
+  const waitRef = useRef<{ period: string; loads: number; stop: () => void }>({
+    period: "",
+    loads: 0,
+    stop: () => undefined,
+  });
+  // Parts whose failed update the reader was told about.
+  const toldRef = useRef(new Set<AnalyticsPart>());
+  const updateIfStaleRef = useRef<() => void>(() => undefined);
+  const shownPartsRef = useRef(shownParts);
+  useEffect(() => {
+    shownPartsRef.current = shownParts;
+  });
 
-  // Loads everything; false when a part of it could not be read.
-  const loadAll = useCallback(
-    async (page = 1): Promise<boolean> => {
-      if (!activeOrgId) {
-        return true;
+  // Before the browser paints, so no number is seen under another organization.
+  useLayoutEffect(
+    () => setOrganizationId(activeOrgId),
+    [activeOrgId, setOrganizationId]
+  );
+
+  const abortAll = useCallback((): void => {
+    for (const flight of flightsRef.current.values()) {
+      flight.controller.abort();
+    }
+    flightsRef.current.clear();
+  }, []);
+
+  const showGate = useCallback(
+    (gate: "AUTH_REQUIRED" | "ORG_REQUIRED"): void => {
+      signedOutRef.current = true;
+      // The stream ends here, so after a new sign-in the timer takes over.
+      streamFailedRef.current = true;
+      isStaleRef.current = false;
+      abortAll();
+      eventSourceRef.current?.close();
+      eventSourceRef.current = null;
+      store.set(analyticsGateAtom, gate);
+    },
+    [store, abortAll]
+  );
+
+  /** Joins the request for the same answer, or replaces the one for another. */
+  const fly = useCallback(
+    (
+      name: FlightName,
+      id: string,
+      run: (signal: AbortSignal, isCurrent: () => boolean) => Promise<Outcome>
+    ): Promise<Outcome> => {
+      const flights = flightsRef.current;
+      const running = flights.get(name);
+      if (running?.id === id) {
+        return running.done;
       }
-
-      abortControllerRef.current?.abort();
+      running?.controller.abort();
       const controller = new AbortController();
-      abortControllerRef.current = controller;
-
-      setLoading(true);
-      setError(null);
-
-      const baseQuery = buildQuery({
-        range,
-        projectId: projectId ?? undefined,
-        customStart: customStart ?? undefined,
-        customEnd: customEnd ?? undefined,
-        // The server truncates the chart buckets in this zone, so a day on the
-        // axis is the viewer's day rather than the server's.
-        tz: viewerTimeZone(),
+      const isCurrent = (): boolean =>
+        flights.get(name)?.controller === controller;
+      const done = run(controller.signal, isCurrent).finally(() => {
+        if (isCurrent()) {
+          flights.delete(name);
+        }
       });
-      const runsQuery = buildRunsQuery({ ...filters, page });
+      flights.set(name, { id, controller, done });
+      return done;
+    },
+    []
+  );
+
+  const loadPart = useCallback(
+    <T>(request: PartRequest<T>, byReader: boolean): Promise<Outcome> => {
+      const { name, url, key, atoms, read } = request;
+      const update = (patch: PartPatch<T>): void =>
+        store.set(atoms.update, key, patch);
+      if (byReader) {
+        update({ pending: true });
+      }
+      return fly(name, `${key} ${url}`, async (signal, isCurrent) => {
+        const sentAt = Date.now();
+        const result = await loadJson(url, signal, read);
+        if (result.status === "aborted" || !isCurrent()) {
+          return "ok";
+        }
+        if (result.status === "gate") {
+          showGate(result.gate);
+          return "ok";
+        }
+        if (result.status === "loaded") {
+          signedOutRef.current = false;
+          store.set(analyticsGateAtom, null);
+          toldRef.current.delete(name);
+          update({ pending: false, failure: null });
+          if (request.isWanted?.() !== false) {
+            update({ data: result.data, filters, loadedAt: Date.now() });
+            request.onLoaded?.();
+          }
+          return "ok";
+        }
+        const slow = Date.now() - sentAt >= SLOW_MS;
+        update({
+          pending: false,
+          failure: { kind: result.kind, slow },
+          ...(request.onFailed?.(result.message) ? { data: null } : {}),
+        });
+        return store.get(atoms.view).data === null ? "failed" : "kept";
+      });
+    },
+    [store, filters, fly, showGate]
+  );
+
+  const loadStatusCounts = useCallback(
+    (key: string): Promise<Outcome> => {
       // The status counts sit under every filter except status itself, so the
       // facets request carries the same query with that one dimension lifted.
       // Status only. The network and gas counts read the step logs, and this
       // request repeats every poll for every open dashboard, so they are fetched
       // when their dropdown opens instead.
-      const facetsQuery = buildRunsQuery({
+      const query = buildRunsQuery({
         ...filters,
         omitStatus: true,
         dimensions: ["status"],
       });
-
-      const { signal } = controller;
-
-      // Fire all fetches in parallel
-      const summaryPromise = fetch(`/api/analytics/summary?${baseQuery}`, {
-        signal,
-      });
-      const timeSeriesPromise = fetch(
-        `/api/analytics/time-series?${baseQuery}`,
-        {
-          signal,
+      const url = `/api/analytics/facets?${query}`;
+      return fly("statusCounts", `${key} ${url}`, async (signal, isCurrent) => {
+        const result = await loadJson(url, signal, readFacets);
+        const isShown = store.get(analyticsKeysAtom).facets.status === key;
+        if (result.status === "aborted" || !(isCurrent() && isShown)) {
+          return "ok";
         }
-      );
-      const networksPromise = fetch(`/api/analytics/networks?${baseQuery}`, {
-        signal,
-      });
-      const rpcUsagePromise = fetch(`/api/analytics/rpc-usage?${baseQuery}`, {
-        signal,
-      });
-      const runsPromise = fetch(`/api/analytics/runs?${runsQuery}`, { signal });
-      const facetsPromise = fetch(`/api/analytics/facets?${facetsQuery}`, {
-        signal,
-      });
-
-      let pendingCount = 6;
-      signedOutRef.current = false;
-      const ctx: FetchContext = {
-        aborted: false,
-        failed: false,
-        onAbort: (message: string): void => {
-          ctx.aborted = true;
-          setError(message);
-          setLoading(false);
-          signedOutRef.current = true;
-          eventSourceRef.current?.close();
-          eventSourceRef.current = null;
-        },
-        onError: (message: string): void => {
-          ctx.failed = true;
-          if (!ctx.aborted) {
-            setError(message);
-          }
-        },
-      };
-
-      const onSectionDone = (): void => {
-        pendingCount -= 1;
-        if (pendingCount === 0) {
-          setLoading(false);
+        if (result.status === "gate") {
+          showGate(result.gate);
+          return "ok";
         }
-      };
+        // Take the status counts alone. The response still carries the other
+        // keys, empty, because they were not computed - spreading the whole
+        // object would blank whichever step-log counts a dropdown had already
+        // loaded, on every poll tick.
+        const isLoaded = result.status === "loaded";
+        const statusCounts: RunFacets["statusCounts"] = isLoaded
+          ? result.data.statusCounts
+          : {};
+        store.set(analyticsFacetsAtom, (current) => ({
+          ...current,
+          statusCounts,
+        }));
+        store.set(analyticsFacetStateAtom, {
+          status: {
+            loaded: isLoaded,
+            error: isLoaded ? null : (result.message ?? COUNTS_FAILED),
+          },
+        });
+        return isLoaded ? "ok" : "failed";
+      });
+    },
+    [store, filters, fly, showGate]
+  );
 
-      const wrapSection = async (task: Promise<void>): Promise<void> => {
-        try {
-          await task;
-        } catch (err: unknown) {
-          if (signal.aborted) {
-            return;
-          }
-          ctx.onError(toErrorMessage(err));
-        } finally {
-          if (!signal.aborted) {
-            onSectionDone();
-          }
+  /** Times how long the reader waits; a second load for the same period joins. */
+  const startWait = useCallback(
+    (period: string): (() => void) => {
+      let wait = waitRef.current;
+      if (wait.period !== period || wait.loads === 0) {
+        wait.stop();
+        store.set(analyticsWaitAtom, { period, stage: 0 });
+        const timers = WAIT_STAGES.map(([ms, stage]) =>
+          setTimeout(() => store.set(analyticsWaitAtom, { period, stage }), ms)
+        );
+        wait = {
+          period,
+          loads: 0,
+          stop: () => {
+            for (const timer of timers) {
+              clearTimeout(timer);
+            }
+          },
+        };
+        waitRef.current = wait;
+      }
+      wait.loads += 1;
+      return (): void => {
+        wait.loads -= 1;
+        if (wait.loads === 0) {
+          wait.stop();
         }
       };
+    },
+    [store]
+  );
 
-      // Process each fetch independently so atoms update as data arrives
-      await Promise.all([
-        wrapSection(
-          processSection<AnalyticsSummary>(
-            summaryPromise,
-            "Summary",
-            ctx,
-            (data) => {
-              setSummary(data);
-              setLastUpdated(new Date());
-            }
-          )
-        ),
-        wrapSection(
-          processSection<TimeSeriesResponse>(
-            timeSeriesPromise,
-            "Time series",
-            ctx,
-            (data) => {
-              setTimeSeries(data.buckets);
-              setTimeSeriesInterval(data.intervalMs);
-            }
-          )
-        ),
-        wrapSection(
-          processSection<{ networks: NetworkBreakdown[] }>(
-            networksPromise,
-            "Networks",
-            ctx,
-            (data) => {
-              setNetworks(data.networks);
-            }
-          )
-        ),
-        wrapSection(
-          processSection<RpcUsageResponse>(
-            rpcUsagePromise,
-            "RPC usage",
-            ctx,
-            (data) => {
-              setRpcUsage(data);
-            }
-          )
-        ),
-        wrapSection(
-          processSection<WireRunsResponse>(
-            runsPromise,
-            "Runs",
-            ctx,
-            (data) => {
-              setRuns(normalizeRunsResponse(data));
-              setRunsError(null);
+  // Loads everything; false when a part of it could not be read.
+  const loadAll = useCallback(
+    async ({ page = 1, byReader }: LoadOptions): Promise<boolean> => {
+      if (!activeOrgId) {
+        return true;
+      }
+      const keys = analyticsKeys(activeOrgId, filters);
+      const period = {
+        range,
+        customStart,
+        customEnd,
+        // The server truncates the chart buckets in this zone, so a day on the
+        // axis is the viewer's day rather than the server's.
+        tz: viewerTimeZone(),
+      };
+      const baseQuery = buildQuery({ ...period, projectId });
+      const shownPage = store.get(analyticsRunsAtom)?.page;
+      const showsError = store.get(analyticsRunsErrorAtom) !== null;
+      const showsTheseFilters =
+        !showsError && store.get(analyticsRuns.view).filters === filters;
+      flightsRef.current.get("rows")?.controller.abort();
+
+      loadCountRef.current += 1;
+      const endWait = byReader ? startWait(keys.period) : null;
+      const names = ["cards", "executions", "rpc", "runs"] as const;
+      try {
+        const [counts, ...outcomes] = await Promise.all([
+          loadStatusCounts(keys.facets.status),
+          loadPart(
+            {
+              name: "cards",
+              url: `/api/analytics/summary?${baseQuery}`,
+              key: keys.period,
+              atoms: analyticsCards,
+              read: readSummary,
             },
-            (message) => {
-              // The old list's page and total are not this request's.
-              setRuns(null);
-              setRunsError({ message, page });
-            }
-          )
-        ),
-        wrapSection(
-          processSection<RunFacets>(
-            facetsPromise,
-            "Facets",
-            ctx,
-            (data) => {
-              // Take the status counts alone. The response still carries the other
-              // keys, empty, because they were not computed - spreading the whole
-              // object would blank whichever step-log counts a dropdown had
-              // already loaded, on every poll tick.
-              setFacets((current) => ({
-                ...current,
-                statusCounts: data.statusCounts,
-              }));
-              setFacetState((current) => ({
-                ...current,
-                status: { loaded: true, error: null },
-              }));
+            byReader
+          ),
+          loadPart(
+            {
+              name: "executions",
+              url: `/api/analytics/time-series?${baseQuery}`,
+              key: keys.period,
+              atoms: analyticsExecutions,
+              read: readTimeSeries,
             },
-            (message) => {
-              setFacets((current) => ({ ...current, statusCounts: {} }));
-              setFacetState((current) => ({
-                ...current,
-                status: { loaded: false, error: message },
-              }));
-            }
-          )
-        ),
-      ]);
-      return !ctx.failed;
+            byReader
+          ),
+          loadPart(
+            {
+              name: "rpc",
+              url: `/api/analytics/rpc-usage?${buildQuery(period)}`,
+              key: keys.rpcPeriod,
+              atoms: analyticsRpc,
+              read: readRpcUsage,
+            },
+            byReader
+          ),
+          loadPart<RunsResponse>(
+            {
+              name: "runs",
+              url: `/api/analytics/runs?${buildRunsQuery({ ...filters, page })}`,
+              key: keys.period,
+              atoms: analyticsRuns,
+              read: (body) => readRuns(body),
+              // The reader may have turned the page meanwhile.
+              isWanted: () => store.get(analyticsRunsAtom)?.page === shownPage,
+              onLoaded: () => store.set(analyticsRunsErrorAtom, null),
+              onFailed: (message) => {
+                if (showsTheseFilters || (message === null && !showsError)) {
+                  return false;
+                }
+                // The old list's page and total are not this request's.
+                store.set(
+                  analyticsRunsErrorAtom,
+                  message === null ? null : { message, page }
+                );
+                return true;
+              },
+            },
+            byReader
+          ),
+        ]);
+        const kept = names.filter(
+          (name, index) =>
+            outcomes[index] === "kept" &&
+            shownPartsRef.current.includes(name) &&
+            (byReader || !toldRef.current.has(name))
+        );
+        if (kept.length > 0) {
+          for (const name of kept) {
+            toldRef.current.add(name);
+          }
+          toast.error(notUpdatedText(kept), { id: UPDATE_TOAST_ID });
+        }
+        return [counts, ...outcomes].every((outcome) => outcome === "ok");
+      } finally {
+        endWait?.();
+        loadCountRef.current -= 1;
+        updateIfStaleRef.current();
+      }
     },
     [
       activeOrgId,
@@ -351,27 +411,19 @@ export function useAnalytics(): UseAnalyticsReturn {
       projectId,
       customStart,
       customEnd,
-      setLoading,
-      setError,
-      setSummary,
-      setTimeSeries,
-      setTimeSeriesInterval,
-      setNetworks,
-      setRpcUsage,
-      setRuns,
-      setRunsError,
-      setFacets,
-      setFacetState,
-      setLastUpdated,
+      store,
+      startWait,
+      loadPart,
+      loadStatusCounts,
     ]
   );
 
   // The timer waits for every load, also one the reader asked for.
-  const fetchData = useCallback(
-    async (): Promise<void> =>
+  const load = useCallback(
+    async (options: LoadOptions): Promise<void> =>
       pollRef.current
-        ? pollRef.current.track(loadAll)
-        : loadAll().then(() => undefined),
+        ? pollRef.current.track(() => loadAll(options))
+        : loadAll(options).then(() => undefined),
     [loadAll]
   );
 
@@ -411,26 +463,39 @@ export function useAnalytics(): UseAnalyticsReturn {
       page: shown.page,
       withoutTotal: true,
     });
-    const signal = abortControllerRef.current?.signal;
-    const sentAt = Date.now();
-    try {
-      const response = await fetch(`/api/analytics/runs?${query}`, { signal });
-      if (!response.ok) {
-        return false;
+    const url = `/api/analytics/runs?${query}`;
+    const outcome = await fly("rows", url, async (signal) => {
+      const result = await loadJson(url, signal, (body) =>
+        readRuns(body, shown.total)
+      );
+      if (result.status === "failed") {
+        return "failed";
       }
-      noteServerDate(response.headers?.get("date") ?? null, sentAt);
-      const rows = (await response.json()) as WireRunsResponse;
       // Another page or filter was chosen meanwhile: this answer is not its.
-      if (store.get(analyticsRunsAtom) !== shown || signal?.aborted) {
-        return true;
+      if (
+        result.status === "loaded" &&
+        store.get(analyticsRunsAtom) === shown
+      ) {
+        store.set(analyticsRunsAtom, result.data);
+        await reloadOpenedSteps();
       }
-      store.set(analyticsRunsAtom, normalizeRunsResponse(rows, shown.total));
+      return "ok";
+    });
+    return outcome === "ok";
+  }, [store, fly, reloadOpenedSteps]);
+
+  // Loads everything again without a sign of it, on the page that is shown.
+  // After an error there may be no list, only the page that was asked for.
+  const updateAll = async (): Promise<boolean> => {
+    const page =
+      store.get(analyticsRunsErrorAtom)?.page ??
+      store.get(analyticsRunsAtom)?.page;
+    const isLoaded = await loadAll({ page, byReader: false });
+    if (isLoaded) {
       await reloadOpenedSteps();
-      return true;
-    } catch {
-      return signal?.aborted ?? false;
     }
-  }, [store, reloadOpenedSteps]);
+    return isLoaded;
+  };
 
   // What the timer asks: everything without the stream, else unfinished rows.
   const nextRequest = (): (() => Promise<boolean>) | null => {
@@ -438,17 +503,7 @@ export function useAnalytics(): UseAnalyticsReturn {
       return null;
     }
     if (streamFailedRef.current) {
-      // After an error there may be no list, only the page that was asked for.
-      const page =
-        store.get(analyticsRunsErrorAtom)?.page ??
-        store.get(analyticsRunsAtom)?.page;
-      return async () => {
-        const isLoaded = await loadAll(page);
-        if (isLoaded) {
-          await reloadOpenedSteps();
-        }
-        return isLoaded;
-      };
+      return updateAll;
     }
     const hasUnfinished =
       store.get(analyticsRunsErrorAtom) === null &&
@@ -459,8 +514,22 @@ export function useAnalytics(): UseAnalyticsReturn {
     return hasUnfinished ? reloadRows : null;
   };
   const nextRequestRef = useRef(nextRequest);
+
+  // A change on the server never stops a load that is running: it only marks
+  // its answers as old, and one more load follows when it has ended.
+  const updateIfStale = (): void => {
+    const isBusy =
+      loadCountRef.current > 0 || store.get(analyticsPageLoadingAtom);
+    if (isStaleRef.current && !isBusy && !signedOutRef.current) {
+      isStaleRef.current = false;
+      pollRef.current?.track(updateAll).catch(() => {
+        /* counted as an error in track */
+      });
+    }
+  };
   useEffect(() => {
     nextRequestRef.current = nextRequest;
+    updateIfStaleRef.current = updateIfStale;
   });
 
   // Before the first load, so that the timer knows about it.
@@ -470,8 +539,11 @@ export function useAnalytics(): UseAnalyticsReturn {
     return (): void => {
       poll.stop();
       pollRef.current = null;
+      waitRef.current.stop();
+      waitRef.current = { period: "", loads: 0, stop: () => undefined };
+      abortAll();
     };
-  }, []);
+  }, [abortAll]);
 
   const cleanupSSE = useCallback((): void => {
     if (eventSourceRef.current) {
@@ -484,12 +556,8 @@ export function useAnalytics(): UseAnalyticsReturn {
     cleanupSSE();
     streamFailedRef.current = false;
 
-    const query = buildQuery({
-      range,
-      projectId: projectId ?? undefined,
-      customStart: customStart ?? undefined,
-      customEnd: customEnd ?? undefined,
-    });
+    const { period } = analyticsKeys(activeOrgId, filters);
+    const query = buildQuery({ range, projectId, customStart, customEnd });
     const source = new EventSource(`/api/analytics/stream?${query}`);
 
     source.onmessage = (event: MessageEvent): void => {
@@ -500,12 +568,18 @@ export function useAnalytics(): UseAnalyticsReturn {
         };
 
         if (parsed.type === "summary") {
-          setSummary(parsed.data as AnalyticsSummary);
-          setLastUpdated(new Date());
+          const data = readSummary(parsed.data);
+          if (data) {
+            store.set(analyticsCards.update, period, {
+              data,
+              loadedAt: Date.now(),
+              failure: null,
+              pending: false,
+            });
+          }
         } else if (parsed.type === "new-run" || parsed.type === "run-updated") {
-          fetchData().catch(() => {
-            /* SSE-triggered refresh errors handled in fetchData */
-          });
+          isStaleRef.current = true;
+          updateIfStaleRef.current();
         }
       } catch {
         // Ignore malformed SSE messages
@@ -519,39 +593,29 @@ export function useAnalytics(): UseAnalyticsReturn {
 
     eventSourceRef.current = source;
   }, [
+    activeOrgId,
+    filters,
     range,
     projectId,
     customStart,
     customEnd,
     cleanupSSE,
-    setSummary,
-    setLastUpdated,
-    fetchData,
+    store,
   ]);
 
-  // Fetch on mount and when range/filters change
+  // On mount, and when the range, a filter or the organization changes
   useEffect(() => {
-    fetchData().catch(() => {
-      /* initial fetch errors handled in fetchData */
+    load({ byReader: true }).catch(() => {
+      /* failures are kept with each part */
     });
+  }, [load]);
 
-    return (): void => {
-      abortControllerRef.current?.abort();
-      abortControllerRef.current = null;
-    };
-  }, [fetchData]);
-
-  // Re-fetch when org switches
-  const prevOrgIdRef = useRef(activeOrgId);
+  // A page the reader turned to holds an update back until it is there.
   useEffect(() => {
-    if (prevOrgIdRef.current === activeOrgId) {
-      return;
+    if (!isPageLoading) {
+      updateIfStaleRef.current();
     }
-    prevOrgIdRef.current = activeOrgId;
-    fetchData().catch(() => {
-      /* org-switch refetch errors handled in fetchData */
-    });
-  }, [activeOrgId, fetchData]);
+  }, [isPageLoading]);
 
   // SSE for real-time updates; without it the timer reloads everything
   useEffect(() => {
@@ -560,5 +624,9 @@ export function useAnalytics(): UseAnalyticsReturn {
     return cleanupSSE;
   }, [startSSE, cleanupSSE]);
 
-  return { loading, error, refetch: fetchData };
+  const refetch = useCallback(
+    (): Promise<void> => load({ byReader: true }),
+    [load]
+  );
+  return { refetch };
 }

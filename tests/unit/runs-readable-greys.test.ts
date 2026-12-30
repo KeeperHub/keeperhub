@@ -26,7 +26,6 @@ const FILES = [
   "components/analytics/filter-popover.tsx",
   "components/analytics/runs-filters.tsx",
   "components/analytics/time-series-chart.tsx",
-  "components/analytics/gas-breakdown-chart.tsx",
   "components/analytics/rpc-usage-view.tsx",
   "components/rpc/step-rpc-endpoint.tsx",
   "lib/analytics/status-display.ts",

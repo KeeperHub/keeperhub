@@ -1,4 +1,9 @@
-import { atom } from "jotai";
+import { type Atom, atom, type PrimitiveAtom, type WritableAtom } from "jotai";
+import {
+  type AnalyticsKeys,
+  analyticsKeys,
+  type PartFailure,
+} from "@/lib/analytics/parts";
 import type {
   ExecutionPresetId,
   StartupPresetId,
@@ -8,7 +13,6 @@ import type {
   AnalyticsSummary,
   FacetDimension,
   GasSpend,
-  NetworkBreakdown,
   NormalizedStatus,
   RunSource,
   RunsResponse,
@@ -16,7 +20,7 @@ import type {
   RpcUsageResponse,
   StepLog,
   TimeRange,
-  TimeSeriesBucket,
+  TimeSeriesResponse,
 } from "@/lib/analytics/types";
 
 export const analyticsRangeAtom = atom<TimeRange>("24h");
@@ -24,18 +28,10 @@ export const analyticsRangeAtom = atom<TimeRange>("24h");
 export const analyticsCustomStartAtom = atom<string | null>(null);
 export const analyticsCustomEndAtom = atom<string | null>(null);
 
-export const analyticsSummaryAtom = atom<AnalyticsSummary | null>(null);
-export const analyticsTimeSeriesAtom = atom<TimeSeriesBucket[]>([]);
-// Width of one chart bucket, chosen server-side from how wide the window is.
-// The axis labels read from this rather than from the range name, which says
-// nothing about granularity once the range is a hand-picked one.
-export const analyticsTimeSeriesIntervalAtom = atom<number>(60 * 60 * 1000);
-export const analyticsNetworksAtom = atom<NetworkBreakdown[]>([]);
-export const analyticsRpcUsageAtom = atom<RpcUsageResponse | null>(null);
-export const analyticsRunsAtom = atom<RunsResponse | null>(null);
-
-export const analyticsLoadingAtom = atom<boolean>(true);
-export const analyticsErrorAtom = atom<string | null>(null);
+/** The screen to show instead of the numbers, when the server names one. */
+export const analyticsGateAtom = atom<"AUTH_REQUIRED" | "ORG_REQUIRED" | null>(
+  null
+);
 
 // Every run filter is a set: an empty array means the dimension is not
 // narrowing anything, and several values inside one dimension are a union.
@@ -61,11 +57,6 @@ export const analyticsFacetsAtom = atom<RunFacets>({
   startTypeCounts: {},
   lowLatencyMissedCount: 0,
 });
-
-// Per filter: whether its counts are current, and the message when they failed.
-export const analyticsFacetStateAtom = atom<
-  Partial<Record<FacetDimension, { loaded: boolean; error: string | null }>>
->({});
 
 export const analyticsSearchAtom = atom("");
 
@@ -119,12 +110,6 @@ export const analyticsClearRunFiltersAtom = atom(null, (_get, set) => {
   set(analyticsSearchAtom, "");
 });
 
-/** Set when the list could not be read in time; Retry asks for `page` again. */
-export const analyticsRunsErrorAtom = atom<{
-  message: string;
-  page: number;
-} | null>(null);
-
 /** True while the reader waits for another page. */
 export const analyticsPageLoadingAtom = atom(false);
 
@@ -137,4 +122,165 @@ export const analyticsOpenedStepsAtom = atom<Record<string, OpenedRunSteps>>(
 /** Counts the presses of Refresh, which also reloads the run times graphs. */
 export const analyticsRefreshCountAtom = atom(0);
 
-export const analyticsLastUpdatedAtom = atom<Date | null>(null);
+export const analyticsOrganizationIdAtom = atom<string | null>(null);
+
+/** What an answer has to be for, to be shown now. */
+export const analyticsKeysAtom = atom<AnalyticsKeys>((get) =>
+  analyticsKeys(get(analyticsOrganizationIdAtom), get(analyticsRunsFiltersAtom))
+);
+
+type PartRecord<T> = {
+  /** What it was asked for; an answer for anything else is not shown. */
+  key: string;
+  data: T | null;
+  loadedAt: number | null;
+  /** Why the last request failed; the data of an earlier one may still stand. */
+  failure: PartFailure | null;
+  /** Whether the reader waits for an answer; an automatic update does not count. */
+  pending: boolean;
+  /** The filters the data was asked with. */
+  filters: RunsQueryInput | null;
+};
+
+export type PartView<T> = Omit<PartRecord<T>, "key"> & {
+  state: "loading" | "loaded" | "failed";
+};
+
+export type PartPatch<T> = Partial<Omit<PartRecord<T>, "key">>;
+
+export type PartAtoms<T> = {
+  view: Atom<PartView<T>>;
+  data: WritableAtom<T | null, [T | null], void>;
+  /** Changes nothing when `key` is no longer the one shown. */
+  update: WritableAtom<null, [key: string, patch: PartPatch<T>], void>;
+};
+
+const NOTHING_YET = {
+  data: null,
+  loadedAt: null,
+  failure: null,
+  pending: false,
+  filters: null,
+};
+
+/** One part of the page: its answer together with what it was asked for. */
+function partAtoms<T>(name: "period" | "rpcPeriod"): PartAtoms<T> {
+  const stored: PrimitiveAtom<PartRecord<T> | null> =
+    atom<PartRecord<T> | null>(null);
+  const current = atom<PartRecord<T>>((get) => {
+    const key = get(analyticsKeysAtom)[name];
+    const record = get(stored);
+    return record?.key === key ? record : { ...NOTHING_YET, key };
+  });
+  const update = atom(
+    null,
+    (get, set, key: string, patch: PartPatch<T>): void => {
+      const record = get(current);
+      if (record.key === key) {
+        set(stored, { ...record, ...patch });
+      }
+    }
+  );
+  return {
+    update,
+    view: atom((get): PartView<T> => {
+      const { key: _key, ...record } = get(current);
+      if (record.data !== null) {
+        return { ...record, state: "loaded" };
+      }
+      const hasFailed = record.failure !== null && !record.pending;
+      return { ...record, state: hasFailed ? "failed" : "loading" };
+    }),
+    data: atom(
+      (get) => get(current).data,
+      (get, set, data: T | null): void => {
+        const { key } = get(current);
+        const filters = get(analyticsRunsFiltersAtom);
+        const loadedAt = data === null ? null : Date.now();
+        set(update, key, { ...NOTHING_YET, data, filters, loadedAt });
+      }
+    ),
+  };
+}
+
+export const analyticsCards = partAtoms<AnalyticsSummary>("period");
+export const analyticsExecutions = partAtoms<TimeSeriesResponse>("period");
+/** RPC usage is not split by project, so a new project keeps it. */
+export const analyticsRpc = partAtoms<RpcUsageResponse>("rpcPeriod");
+export const analyticsRuns = partAtoms<RunsResponse>("period");
+
+export const analyticsSummaryAtom = analyticsCards.data;
+export const analyticsRpcUsageAtom = analyticsRpc.data;
+export const analyticsRunsAtom = analyticsRuns.data;
+
+type RunsError = { message: string; page: number };
+type RunsErrorUpdate =
+  | RunsError
+  | null
+  | ((current: RunsError | null) => RunsError | null);
+
+const storedRunsErrorAtom = atom<{ key: string; error: RunsError } | null>(
+  null
+);
+/** Set when the list could not be read in time; Retry asks for `page` again. */
+export const analyticsRunsErrorAtom = atom(
+  (get) => {
+    const stored = get(storedRunsErrorAtom);
+    return stored?.key === get(analyticsKeysAtom).period ? stored.error : null;
+  },
+  (get, set, next: RunsErrorUpdate): void => {
+    const error =
+      typeof next === "function" ? next(get(analyticsRunsErrorAtom)) : next;
+    const { period } = get(analyticsKeysAtom);
+    set(storedRunsErrorAtom, error ? { key: period, error } : null);
+  }
+);
+
+/** The runs list's state, with a page that took too long as failed. */
+export const analyticsRunsStateAtom = atom((get): PartView<unknown>["state"] => {
+  const { state, pending } = get(analyticsRuns.view);
+  if (get(analyticsRunsErrorAtom) === null) {
+    return state;
+  }
+  return pending ? "loading" : "failed";
+});
+
+type FacetState = { loaded: boolean; error: string | null };
+type FacetStates = Partial<Record<FacetDimension, FacetState>>;
+
+const storedFacetStateAtom = atom<
+  Partial<Record<FacetDimension, FacetState & { key: string }>>
+>({});
+/** Per filter: whether its counts are current, and the message when they failed. */
+export const analyticsFacetStateAtom = atom(
+  (get): FacetStates => {
+    const { facets } = get(analyticsKeysAtom);
+    return Object.fromEntries(
+      Object.entries(get(storedFacetStateAtom)).filter(
+        ([dimension, state]) => state.key === facets[dimension as FacetDimension]
+      )
+    );
+  },
+  (get, set, changed: FacetStates): void => {
+    const { facets } = get(analyticsKeysAtom);
+    const next = { ...get(storedFacetStateAtom) };
+    for (const dimension of Object.keys(changed) as FacetDimension[]) {
+      const state = changed[dimension];
+      if (state) {
+        next[dimension] = { ...state, key: facets[dimension] };
+      }
+    }
+    set(storedFacetStateAtom, next);
+  }
+);
+
+/** How long the reader has waited: 1 from a second on, 2 from five seconds on. */
+export type WaitStage = 0 | 1 | 2;
+export const analyticsWaitAtom = atom<{ period: string; stage: WaitStage }>({
+  period: "",
+  stage: 0,
+});
+export const analyticsWaitStageAtom = atom((get): WaitStage => {
+  const wait = get(analyticsWaitAtom);
+  return wait.period === get(analyticsKeysAtom).period ? wait.stage : 0;
+});

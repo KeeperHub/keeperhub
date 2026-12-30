@@ -1,13 +1,16 @@
 "use client";
 
-import { useAtomValue, useSetAtom } from "jotai";
+import { useAtomValue, useSetAtom, useStore } from "jotai";
 import { useCallback, useRef } from "react";
-import { tooLongMessage } from "@/lib/analytics/error-text";
+import { COUNTS_FAILED } from "@/lib/analytics/error-text";
+import { loadJson } from "@/lib/analytics/load-json";
+import { readFacets } from "@/lib/analytics/read-answers";
 import { buildRunsQuery } from "@/lib/analytics/runs-query";
 import type { FacetDimension, RunFacets } from "@/lib/analytics/types";
 import {
   analyticsFacetStateAtom,
   analyticsFacetsAtom,
+  analyticsKeysAtom,
   analyticsRunsFiltersAtom,
 } from "@/lib/atoms/analytics";
 
@@ -43,6 +46,7 @@ export function useLazyFacet(dimension: FacetDimension): () => void {
   const setFacets = useSetAtom(analyticsFacetsAtom);
   const setFacetState = useSetAtom(analyticsFacetStateAtom);
   const filters = useAtomValue(analyticsRunsFiltersAtom);
+  const store = useStore();
   const lastQuery = useRef<string | null>(null);
   const inFlight = useRef<AbortController | null>(null);
 
@@ -59,52 +63,52 @@ export function useLazyFacet(dimension: FacetDimension): () => void {
       dimensions: [dimension],
     });
     // Opening the same dropdown twice over unchanged filters asks nothing.
-    if (lastQuery.current === query) {
+    const key = store.get(analyticsKeysAtom).facets[dimension];
+    const asked = `${key} ${query}`;
+    if (lastQuery.current === asked) {
       return;
     }
-    lastQuery.current = query;
+    lastQuery.current = asked;
 
     // One request at a time per dimension: reopening after the window moved
     // must not let the older response land last and win.
     inFlight.current?.abort();
     const controller = new AbortController();
     inFlight.current = controller;
-    const settle = (loaded: boolean, error: string | null): void =>
-      setFacetState((current) => ({
-        ...current,
-        [dimension]: { loaded, error },
-      }));
-    settle(false, null);
-    let tooLong: string | null = null;
+    const settle = (counts: Partial<RunFacets>, error: string | null): void => {
+      setFacets((current) => ({ ...current, ...counts }));
+      setFacetState({ [dimension]: { loaded: error === null, error } });
+    };
+    setFacetState({ [dimension]: { loaded: false, error: null } });
 
-    fetch(`/api/analytics/facets?${query}`, { signal: controller.signal })
-      .then(async (res) => {
-        if (!res.ok) {
-          tooLong = await tooLongMessage(res);
-          throw new Error(`Facets fetch failed: ${res.status}`);
-        }
-        return res.json() as Promise<RunFacets>;
-      })
-      .then((data) => {
+    const load = async (): Promise<void> => {
+      const result = await loadJson(
+        `/api/analytics/facets?${query}`,
+        controller.signal,
+        readFacets
+      );
+      // An abort is not a failure: the newer request owns `lastQuery` now.
+      if (
+        result.status === "aborted" ||
+        store.get(analyticsKeysAtom).facets[dimension] !== key
+      ) {
+        return;
+      }
+      if (result.status === "loaded") {
         // Take this dimension's key alone. The response fills the dimensions it
         // was not asked to compute with {}, so merging the whole object would
         // blank the counts another dropdown, or the poll, had already loaded.
-        setFacets((current) => ({
-          ...current,
-          ...ownCounts(dimension, data),
-        }));
-        settle(true, null);
-      })
-      .catch(() => {
-        // An abort is not a failure: the newer request owns `lastQuery` now.
-        if (controller.signal.aborted) {
-          return;
-        }
-        // Counts left from an earlier filter set would read as this one's, so
-        // the options go unlabelled instead; the filter still works.
-        lastQuery.current = null;
-        setFacets((current) => ({ ...current, ...CLEARED_COUNTS[dimension] }));
-        settle(false, tooLong);
-      });
-  }, [dimension, filters, setFacets, setFacetState]);
+        settle(ownCounts(dimension, result.data), null);
+        return;
+      }
+      // Counts left from an earlier filter set would read as this one's, so
+      // the options go unlabelled instead; the filter still works.
+      lastQuery.current = null;
+      const message = result.status === "failed" ? result.message : null;
+      settle(CLEARED_COUNTS[dimension], message ?? COUNTS_FAILED);
+    };
+    load().catch(() => {
+      /* loadJson never throws */
+    });
+  }, [dimension, filters, store, setFacets, setFacetState]);
 }

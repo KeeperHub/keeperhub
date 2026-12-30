@@ -1,6 +1,6 @@
 "use client";
 
-import { useAtom, useAtomValue } from "jotai";
+import { useAtom, useAtomValue, useStore } from "jotai";
 import { Bell, ChevronLeft, ChevronRight, ExternalLink } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import type { ReactNode } from "react";
@@ -16,17 +16,15 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { GroupArrow } from "@/components/workflow/group-heading";
-import { tooLongMessage } from "@/lib/analytics/error-text";
 import { FAILURE_KINDS } from "@/lib/analytics/failure-kinds";
+import { loadJson } from "@/lib/analytics/load-json";
+import type { PartFailure } from "@/lib/analytics/parts";
+import { readRuns } from "@/lib/analytics/read-answers";
 import {
   buildRunsQuery,
   runsPageCount,
   STARTUP_FILTER_MAX_RUNS,
 } from "@/lib/analytics/runs-query";
-import {
-  normalizeRunsResponse,
-  type WireRunsResponse,
-} from "@/lib/analytics/runs-response";
 import {
   failureKindDescription,
   STATUS_DISPLAY,
@@ -38,11 +36,13 @@ import type {
   UnifiedRun,
 } from "@/lib/analytics/types";
 import {
-  analyticsLoadingAtom,
+  analyticsKeysAtom,
   analyticsPageLoadingAtom,
+  analyticsRuns,
   analyticsRunsAtom,
   analyticsRunsErrorAtom,
   analyticsRunsFiltersAtom,
+  analyticsRunsStateAtom,
 } from "@/lib/atoms/analytics";
 import { authClient } from "@/lib/auth-client";
 import {
@@ -78,6 +78,7 @@ import {
   STEP_LOGS_EXPIRED_MESSAGE,
   stepLogsExpired,
 } from "./opened-run";
+import { FailedNote, LoadingNote } from "./part-state";
 import { ProjectDrawer } from "./project-drawer";
 import { ExecutionCell, NO_VALUE, StartupCell } from "./run-time-cells";
 import { fetchSteps, useRunSteps } from "./use-run-steps";
@@ -663,7 +664,10 @@ function TableSkeleton(): ReactNode {
   return (
     <div className="space-y-2">
       {Array.from({ length: 5 }, (_, i) => `skeleton-row-${i}`).map((key) => (
-        <div className="h-12 w-full animate-pulse rounded bg-muted" key={key} />
+        <div
+          className="h-12 w-full animate-pulse rounded bg-muted motion-reduce:animate-none"
+          key={key}
+        />
       ))}
     </div>
   );
@@ -731,13 +735,11 @@ export function Pagination({
 
 // Exported for the unit test of waiting-run grouping.
 export function RunsTableContent({
-  loading,
   isEmpty,
   retentionCutoff,
   runs,
   pageLoading,
 }: {
-  loading: boolean;
   isEmpty: boolean;
   retentionCutoff?: string | null;
   runs: UnifiedRun[];
@@ -759,10 +761,6 @@ export function RunsTableContent({
     });
   }, []);
   const entries = useMemo(() => groupWaitingRuns(runs, runs.length), [runs]);
-
-  if (loading && isEmpty) {
-    return <TableSkeleton />;
-  }
 
   if (isEmpty) {
     return (
@@ -821,6 +819,33 @@ export function RunsTableContent({
   );
 }
 
+/** The rows' place while the first of them load, or when they could not. */
+function RunsPlaceholder({
+  failure,
+  explains,
+}: {
+  /** Null while they load. */
+  failure: PartFailure | null;
+  explains: boolean;
+}): ReactNode {
+  return (
+    <div className="relative">
+      <div className={cn(failure && "invisible")}>
+        <TableSkeleton />
+      </div>
+      {failure ? (
+        <FailedNote failure={failure} part="runs" />
+      ) : (
+        <LoadingNote
+          className="rounded-lg border bg-card px-6 py-4"
+          explains={explains}
+          what="runs"
+        />
+      )}
+    </div>
+  );
+}
+
 /** Shown in place of the rows when the server had to give up. */
 function RunsError({
   message,
@@ -841,9 +866,16 @@ function RunsError({
   );
 }
 
-export function RunsTable(): ReactNode {
+export function RunsTable({
+  isChartLoading = false,
+}: {
+  /** Then the chart explains a long wait, and the list does not. */
+  isChartLoading?: boolean;
+}): ReactNode {
   const [runsData, setRunsData] = useAtom(analyticsRunsAtom);
-  const loading = useAtomValue(analyticsLoadingAtom);
+  const { failure, pending } = useAtomValue(analyticsRuns.view);
+  const state = useAtomValue(analyticsRunsStateAtom);
+  const store = useStore();
   const filters = useAtomValue(analyticsRunsFiltersAtom);
   const [runsError, setRunsError] = useAtom(analyticsRunsErrorAtom);
   const router = useRouter();
@@ -866,29 +898,31 @@ export function RunsTable(): ReactNode {
       }
       router.replace(url.pathname + url.search, { scroll: false });
 
-      try {
-        const query = buildRunsQuery({ ...filters, page: newPage });
-
-        const response = await fetch(`/api/analytics/runs?${query}`);
-        if (response.ok) {
-          const data = (await response.json()) as WireRunsResponse;
-          setRunsData(normalizeRunsResponse(data));
-          setRunsError(null);
-          return;
-        }
-        const message = await tooLongMessage(response);
-        if (message === null) {
-          toast.error("Failed to load runs");
-        } else {
-          setRunsError({ message, page: newPage });
-        }
-      } catch {
+      const { period } = store.get(analyticsKeysAtom);
+      const query = buildRunsQuery({ ...filters, page: newPage });
+      const result = await loadJson(
+        `/api/analytics/runs?${query}`,
+        new AbortController().signal,
+        (body) => readRuns(body)
+      );
+      setPageLoading(false);
+      // Another period or filter was chosen meanwhile: this answer is not its.
+      if (
+        store.get(analyticsKeysAtom).period !== period ||
+        store.get(analyticsRunsFiltersAtom) !== filters
+      ) {
+        return;
+      }
+      if (result.status === "loaded") {
+        setRunsData(result.data);
+        setRunsError(null);
+      } else if (result.status === "failed" && result.message !== null) {
+        setRunsError({ message: result.message, page: newPage });
+      } else {
         toast.error("Failed to load runs");
-      } finally {
-        setPageLoading(false);
       }
     },
-    [filters, setRunsData, setRunsError, setPageLoading, router]
+    [filters, store, setRunsData, setRunsError, setPageLoading, router]
   );
 
   // A changed filter set restarts the listing at page 1 - useAnalytics refetches
@@ -938,13 +972,14 @@ export function RunsTable(): ReactNode {
     currentPage >= runsPageCount(total, pageSize, true);
 
   const isEmpty = runs.length === 0;
-  const isReady = !(loading && isEmpty);
+  const showsError = runsError !== null && state === "failed";
 
   return (
     <ChainDisplayProvider>
       <div
         className="flex gap-0 overflow-hidden rounded-xl border"
-        data-ready={String(isReady)}
+        data-ready={String(state === "loaded")}
+        data-state={state}
         data-testid="runs-table"
       >
         <ProjectDrawer />
@@ -955,7 +990,7 @@ export function RunsTable(): ReactNode {
                 tablet with the sidebar flyout and Projects open), the count
                 moves under the title rather than both squeezing, and the
                 arrows stay together. */}
-            <CardTitle className="flex flex-wrap items-center justify-between gap-y-2">
+            <CardTitle className="flex min-h-7 flex-wrap items-center justify-between gap-y-2">
               <span>Workflow Runs</span>
               <Pagination
                 loading={pageLoading}
@@ -972,9 +1007,9 @@ export function RunsTable(): ReactNode {
             </CardTitle>
           </CardHeader>
           <CardContent>
-            {runsError ? (
+            {showsError ? (
               <RunsError
-                loading={pageLoading || loading}
+                loading={pageLoading || pending}
                 message={runsError.message}
                 onRetry={() => {
                   handlePageChange(runsError.page).catch(() => {
@@ -982,17 +1017,23 @@ export function RunsTable(): ReactNode {
                   });
                 }}
               />
-            ) : (
+            ) : null}
+            {state !== "loaded" && !showsError ? (
+              <RunsPlaceholder
+                explains={!isChartLoading}
+                failure={state === "failed" ? failure : null}
+              />
+            ) : null}
+            {state === "loaded" ? (
               <RunsTableContent
                 isEmpty={isEmpty}
                 key={currentPage}
-                loading={loading}
                 pageLoading={pageLoading}
                 retentionCutoff={runsData?.stepLogRetentionCutoff}
                 runs={runs}
               />
-            )}
-            {isLastStartupPage && !runsError ? (
+            ) : null}
+            {isLastStartupPage && state === "loaded" ? (
               <p className="pt-4 text-center text-foreground/70 text-xs">
                 Showing the newest{" "}
                 {STARTUP_FILTER_MAX_RUNS.toLocaleString("en-US")} runs. Choose a

@@ -118,7 +118,6 @@ async function render(runs: UnifiedRun[]): Promise<void> {
     root.render(
       <RunsTableContent
         isEmpty={runs.length === 0}
-        loading={false}
         pageLoading={false}
         runs={runs}
       />

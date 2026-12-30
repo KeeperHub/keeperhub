@@ -2,20 +2,34 @@
 
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { RefreshCw } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from "react";
 import { Button } from "@/components/ui/button";
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import type { AnalyticsPart } from "@/lib/analytics/parts";
 import type { TimeRange } from "@/lib/analytics/types";
 import {
+  analyticsCards,
   analyticsCustomEndAtom,
   analyticsCustomStartAtom,
-  analyticsLastUpdatedAtom,
+  analyticsExecutions,
   analyticsRangeAtom,
   analyticsRefreshCountAtom,
+  analyticsRpc,
+  analyticsRuns,
+  analyticsRunsStateAtom,
+  analyticsWaitStageAtom,
+  type WaitStage,
 } from "@/lib/atoms/analytics";
 import { cn } from "@/lib/utils";
 import { DateRangeFilter } from "./date-range-filter";
@@ -27,8 +41,14 @@ const RANGE_OPTIONS: Array<{ value: TimeRange; label: string }> = [
   { value: "30d", label: "30d" },
 ];
 
-function formatTimeAgo(date: Date): string {
-  const seconds = Math.floor((Date.now() - date.getTime()) / 1000);
+const LOADING_NOTES: Record<WaitStage, string | null> = {
+  0: null,
+  1: "Loading...",
+  2: "Still loading...",
+};
+
+function formatTimeAgo(loadedAt: number): string {
+  const seconds = Math.floor((Date.now() - loadedAt) / 1000);
 
   if (seconds < 5) {
     return "just now";
@@ -47,41 +67,101 @@ function formatTimeAgo(date: Date): string {
 }
 
 type AnalyticsHeaderProps = {
-  onRefetch?: () => Promise<void>;
+  onRefetch: () => Promise<void>;
+  /** The parts on the screen, which the text beside Refresh is about. */
+  shownParts: readonly AnalyticsPart[];
 };
+
+/** The state of the page as a whole, from the parts on the screen. */
+function useShownParts(shownParts: readonly AnalyticsPart[]): {
+  isLoading: boolean;
+  /** In place of the age, while something is missing. */
+  note: string | null;
+  /** When the oldest part was loaded. */
+  loadedAt: number | null;
+} {
+  const waitStage = useAtomValue(analyticsWaitStageAtom);
+  const cards = useAtomValue(analyticsCards.view);
+  const executions = useAtomValue(analyticsExecutions.view);
+  const rpc = useAtomValue(analyticsRpc.view);
+  const runs = useAtomValue(analyticsRuns.view);
+  const runsState = useAtomValue(analyticsRunsStateAtom);
+  const views = { cards, executions, rpc, runs: { ...runs, state: runsState } };
+  const shown = shownParts.map((part) => views[part]);
+
+  const failedCount = shown.filter((view) => view.state === "failed").length;
+  const isLoading = shown.some((view) => view.state === "loading");
+  let note: string | null = null;
+  if (isLoading) {
+    note = LOADING_NOTES[waitStage];
+  } else if (failedCount > 0) {
+    note = failedCount === shown.length ? "Not loaded" : "Not all loaded";
+  }
+  const times = shown.map((view) => view.loadedAt ?? Number.POSITIVE_INFINITY);
+  const oldest = Math.min(...times);
+  return {
+    isLoading,
+    note,
+    loadedAt: Number.isFinite(oldest) ? oldest : null,
+  };
+}
+
+/** What a screen reader hears of a load the reader waits for. */
+function LoadStatus({
+  isBusy,
+  note,
+}: {
+  isBusy: boolean;
+  note: string | null;
+}): React.ReactNode {
+  const isLong = useAtomValue(analyticsWaitStageAtom) === 2;
+  const wasBusy = useRef(false);
+  const [message, setMessage] = useState("");
+
+  useEffect(() => {
+    if (isBusy) {
+      wasBusy.current = true;
+      setMessage(
+        isLong
+          ? "Still loading. A lot of data can take longer to load."
+          : "Loading analytics."
+      );
+    } else if (wasBusy.current) {
+      wasBusy.current = false;
+      setMessage(note ? `${note}.` : "Loading finished.");
+    }
+  }, [isBusy, isLong, note]);
+
+  return (
+    <span className="sr-only" data-testid="analytics-status" role="status">
+      {message}
+    </span>
+  );
+}
 
 export function AnalyticsHeader({
   onRefetch,
+  shownParts,
 }: AnalyticsHeaderProps): React.ReactNode {
   const [range, setRange] = useAtom(analyticsRangeAtom);
   const setCustomStart = useSetAtom(analyticsCustomStartAtom);
   const setCustomEnd = useSetAtom(analyticsCustomEndAtom);
-  const lastUpdated = useAtomValue(analyticsLastUpdatedAtom);
   const countRefresh = useSetAtom(analyticsRefreshCountAtom);
-  const [timeAgo, setTimeAgo] = useState<string>("");
   const [refreshing, setRefreshing] = useState(false);
+  const { isLoading, note, loadedAt } = useShownParts(shownParts);
+  const waitStage = useAtomValue(analyticsWaitStageAtom);
+  const [, tick] = useReducer((count: number) => count + 1, 0);
   // State rather than a ref so the Custom popover re-renders once it exists.
   const [rangeNav, setRangeNav] = useState<HTMLElement | null>(null);
 
   // Update the "time ago" display every 5 seconds
   useEffect(() => {
-    if (!lastUpdated) {
-      return;
-    }
-
-    setTimeAgo(formatTimeAgo(lastUpdated));
-
-    const interval = setInterval(() => {
-      setTimeAgo(formatTimeAgo(lastUpdated));
-    }, 5000);
-
-    return (): void => {
-      clearInterval(interval);
-    };
-  }, [lastUpdated]);
+    const interval = setInterval(tick, 5000);
+    return (): void => clearInterval(interval);
+  }, []);
 
   const handleRefresh = useCallback(async (): Promise<void> => {
-    if (!onRefetch) {
+    if (refreshing) {
       return;
     }
     setRefreshing(true);
@@ -91,7 +171,7 @@ export function AnalyticsHeader({
     } finally {
       setRefreshing(false);
     }
-  }, [onRefetch, countRefresh]);
+  }, [refreshing, onRefetch, countRefresh]);
 
   const handleRangeChange = useCallback(
     (value: TimeRange): void => {
@@ -146,36 +226,45 @@ export function AnalyticsHeader({
         </nav>
 
         <div className="flex items-center gap-3">
-          {onRefetch ? (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  aria-label="Refresh data"
-                  disabled={refreshing}
-                  onClick={() => {
-                    handleRefresh().catch(() => {
-                      /* errors handled in handleRefresh */
-                    });
-                  }}
-                  size="icon-sm"
-                  variant="outline"
-                >
-                  <RefreshCw
-                    className={cn("size-4", refreshing && "animate-spin")}
-                  />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>Load the latest numbers</TooltipContent>
-            </Tooltip>
-          ) : null}
+          <Tooltip>
+            <TooltipTrigger asChild>
+              {/* Not disabled while it loads: that would take the focus away. */}
+              <Button
+                aria-disabled={refreshing}
+                aria-label="Refresh data"
+                className={cn(refreshing && "opacity-50")}
+                onClick={() => {
+                  handleRefresh().catch(() => {
+                    /* failures are kept with each part */
+                  });
+                }}
+                size="icon-sm"
+                variant="outline"
+              >
+                <RefreshCw
+                  className={cn(
+                    "size-4 motion-reduce:animate-none",
+                    (refreshing || (isLoading && waitStage > 0)) &&
+                      "animate-spin"
+                  )}
+                />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>Load the latest numbers</TooltipContent>
+          </Tooltip>
 
           {/* As wide as its longest wording, so ticking from "just now" to
             "59m ago" never moves refresh to another row and back. */}
-          {lastUpdated ? (
-            <span className="min-w-24 whitespace-nowrap text-xs text-muted-foreground tabular-nums">
-              Updated {timeAgo}
-            </span>
-          ) : null}
+          <span
+            className="min-w-24 whitespace-nowrap text-muted-foreground text-xs tabular-nums"
+            data-testid="analytics-updated"
+          >
+            {note ??
+              (loadedAt === null || isLoading
+                ? null
+                : `Updated ${formatTimeAgo(loadedAt)}`)}
+          </span>
+          <LoadStatus isBusy={isLoading || refreshing} note={note} />
         </div>
       </div>
     </header>
