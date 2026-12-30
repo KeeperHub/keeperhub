@@ -4,6 +4,7 @@ import { Provider } from "jotai";
 import { cookies } from "next/headers";
 import Script from "next/script";
 import type { ReactNode } from "react";
+import { ActiveOrgFollower } from "@/components/active-org-follower";
 import { AppBanner } from "@/components/app-banner";
 import { AuthProvider } from "@/components/auth/provider";
 import { KeeperHubExtensionLoader } from "@/components/extension-loader";
@@ -152,6 +153,7 @@ const RootLayout = async ({ children }: RootLayoutProps) => {
             <Provider>
               <AuthProvider>
                 <OrgDataSync />
+                <ActiveOrgFollower />
                 <FeatureSessionInvalidator />
                 <PendingTemplateRunner />
                 <PendingScanRunner />
