@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { createStore, Provider } from "jotai";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -10,14 +11,15 @@ import { shownAverage } from "@/lib/analytics/run-times-view";
 import type { AnalyticsSummary } from "@/lib/analytics/types";
 import { analyticsSummaryAtom } from "@/lib/atoms/analytics";
 
-const TAG = /<[^>]+>/g;
+/** What a reader sees of it. */
+function textOf(element: React.ReactElement): string {
+  const page = document.createElement("div");
+  page.innerHTML = renderToStaticMarkup(element);
+  return page.textContent ?? "";
+}
 
 function shown(current: number, previous: number): string {
-  return renderToStaticMarkup(
-    <DeltaDisplay delta={computeDelta(current, previous)} />
-  )
-    .replace(TAG, "")
-    .replace("&lt;", "<");
+  return textOf(<DeltaDisplay delta={computeDelta(current, previous)} />);
 }
 
 describe("the change against the previous period", () => {
@@ -66,11 +68,11 @@ describe("the number cards", () => {
         ...before,
       },
     } as unknown as AnalyticsSummary);
-    return renderToStaticMarkup(
+    return textOf(
       <Provider store={store}>
         <KpiCards />
       </Provider>
-    ).replace(TAG, "");
+    );
   }
 
   it("compare the average Execution as it is written", () => {
