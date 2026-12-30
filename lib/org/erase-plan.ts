@@ -108,6 +108,8 @@ export const NOT_OF_AN_ORGANIZATION = [
   "alert_heartbeat",
   "api_keys",
   "beta_access_requests",
+  // Has no organization and is deleted after days, long before an erase.
+  "builder_bundle_traces",
   "builder_coverage",
   "chains",
   "device_code",
