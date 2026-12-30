@@ -12,3 +12,9 @@ export const deleteLimiter = createSlidingWindowLimiter({
   limit: 30,
   windowMs: 15 * MINUTE_MS,
 });
+
+/** The link in the email, per network address: it needs no sign-in. */
+export const cancelLinkLimiter = createSlidingWindowLimiter({
+  limit: 30,
+  windowMs: 15 * MINUTE_MS,
+});

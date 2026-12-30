@@ -71,3 +71,24 @@ it("keeps the address before each change in the audit log", async () => {
     ["step_up_email.removed", NEW, null],
   ]);
 });
+
+it("changes neither while they asked for a delete", async () => {
+  const org = "test-step-up-audit-org";
+  await sql`UPDATE users SET step_up_email = ${OLD} WHERE id = ${USER}`;
+  await sql`INSERT INTO organization (id, name, slug, created_at) VALUES (${org}, 'Acme', ${org}, now())`;
+  try {
+    await sql`INSERT INTO organization_delete_request (id, organization_id, requested_by, requester_name, emails, accepted, cancel_token_hash, delete_after)
+      VALUES (${org}, ${org}, ${USER}, 'x', '[]', '[]', ${org}, now())`;
+    sendVerificationOTP.mockClear();
+    for (const answer of [
+      await POST(request("POST", { email: NEW })),
+      await DELETE(request("DELETE", {})),
+    ]) {
+      expect(answer.status).toBe(409);
+      expect((await answer.json()).code).toBe("organization_delete_open");
+    }
+    expect(sendVerificationOTP).not.toHaveBeenCalled();
+  } finally {
+    await sql`DELETE FROM organization WHERE id = ${org}`;
+  }
+});

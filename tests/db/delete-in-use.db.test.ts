@@ -67,6 +67,7 @@ const mine = `${PREFIX}%`;
 
 const EMPTY: DeleteContents = {
   money: [],
+  leftovers: [],
   unreadableNetworks: [],
   switchedOffNetworks: [],
   tooManyTokens: [],
@@ -93,6 +94,7 @@ const MONEY: DeleteContents = {
       address: "0x1",
       symbol: "ETH",
       amount: "1",
+      raw: "1000",
     },
   ],
 };
@@ -449,13 +451,10 @@ describe("deleting an organization that is in use", () => {
     expect(await state(ORG)).toEqual(before);
   });
 
-  it("does not delete once an Admin took the stop off", async () => {
+  it("does not delete once somebody took the stop off", async () => {
     await addRun("running", "running");
     const { stop } = (await step()) as { stop: DeleteStop };
-    await resetOrgCircuitBreaker({
-      organizationId: ORG,
-      requestedByUserId: ADMIN,
-    });
+    await sql`UPDATE organization SET halted_at = NULL, halted_by = NULL WHERE id = ${ORG}`;
     const before = await state(ORG);
     expect(await step(stop)).toEqual({ state: "changed" });
     expect(await state(ORG)).toEqual(before);
@@ -465,10 +464,7 @@ describe("deleting an organization that is in use", () => {
     readContents
       .mockResolvedValueOnce(EMPTY)
       .mockImplementationOnce(async () => {
-        await resetOrgCircuitBreaker({
-          organizationId: ORG,
-          requestedByUserId: ADMIN,
-        });
+        await sql`UPDATE organization SET halted_at = NULL, halted_by = NULL WHERE id = ${ORG}`;
         return EMPTY;
       });
     const before = await state(ORG);

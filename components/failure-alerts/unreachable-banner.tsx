@@ -7,9 +7,12 @@ import { AppBannerSlot } from "@/components/app-banner-slot";
 /** Top-of-app warning that nobody can be told of a failure; not dismissible, as fixing it is the only way out. Every member sees it. */
 export function FailureAlertsUnreachableBanner({
   organizationId,
+  row,
   canManage,
 }: {
   organizationId: string;
+  /** Strips above it. */
+  row: number;
   /** Owners and admins fix it; members can only look. */
   canManage: boolean;
 }): React.ReactElement {
@@ -18,6 +21,7 @@ export function FailureAlertsUnreachableBanner({
       className="border-destructive/50 bg-destructive/25 px-4 text-foreground sm:px-12"
       data-testid="failure-alerts-unreachable-banner"
       role="status"
+      row={row}
     >
       <p className="flex min-w-0 items-center gap-2">
         <AlertTriangle

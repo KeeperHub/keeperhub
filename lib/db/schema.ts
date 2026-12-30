@@ -349,6 +349,8 @@ export const organization = pgTable(
     deletedAt: timestamp("deleted_at"),
     // Set when the data of a deleted organization was erased.
     erasedAt: timestamp("erased_at"),
+    // Set by support: nobody can start a delete until support allows it again.
+    deleteBlockedAt: timestamp("delete_blocked_at"),
     // Owner-set switch requiring every member to carry a second factor while this
     // org is their active context. Email/TOTP members already enforce dual-factor
     // globally; this is what makes the gate bite for wallet (SIWE) members, who
@@ -449,6 +451,64 @@ export const ownershipTransferRequest = pgTable("ownership_transfer_request", {
   sentAt: timestamp("sent_at").notNull().defaultNow(),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
+
+/** Money the Owner accepted to leave behind, up to this raw amount. */
+export type AcceptedRest = {
+  chainId: number;
+  address: string;
+  /** Absent for the network's own coin. */
+  tokenAddress?: string;
+  raw: string;
+};
+
+// A delete the Owner asked for. It waits until `delete_after`, then a job runs
+// it in steps. At most one is open per organization; while it is, two triggers
+// keep its Owner and the Owner's email address as they are (migration 0197).
+export const organizationDeleteRequest = pgTable(
+  "organization_delete_request",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => generateId()),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    requestedBy: text("requested_by")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    requesterName: text("requester_name").notNull(),
+    status: text("status")
+      .$type<"open" | "cancelled" | "given_up" | "ended" | "deleted">()
+      .notNull()
+      .default("open"),
+    // Where the Owner is told: the address at the start, and one it replaced
+    // shortly before.
+    emails: jsonb("emails").$type<string[]>().notNull(),
+    accepted: jsonb("accepted").$type<AcceptedRest[]>().notNull(),
+    cancelTokenHash: text("cancel_token_hash").notNull().unique(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    // Null until the first email went out; the wait counts only from then.
+    toldAt: timestamp("told_at"),
+    deleteAfter: timestamp("delete_after").notNull(),
+    remindedAt: timestamp("reminded_at"),
+    firstTriedAt: timestamp("first_tried_at"),
+    nextTryAt: timestamp("next_try_at"),
+    // Told once what stands in the way.
+    blockedToldAt: timestamp("blocked_told_at"),
+    // The step a try is at, so the next job continues there.
+    haltedAt: timestamp("halted_at"),
+    haltStartedAt: timestamp("halt_started_at"),
+    // One job at a time; past this time another one takes over.
+    claimedUntil: timestamp("claimed_until"),
+    endedAt: timestamp("ended_at"),
+  },
+  (table) => [
+    uniqueIndex("organization_delete_request_one_open")
+      .on(table.organizationId)
+      .where(sql`${table.status} = 'open'`),
+    index("idx_organization_delete_request_requested_by").on(table.requestedBy),
+  ]
+);
 
 export const addressBookEntry = pgTable(
   "address_book_entry",

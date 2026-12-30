@@ -25,6 +25,7 @@ export const ERASED_BY_ORGANIZATION = [
   "member",
   "org_value_reservations",
   "organization_api_keys",
+  "organization_delete_request",
   "organization_rpc_chain_policy",
   "organization_rpc_configs",
   "organization_rpc_usage_hourly",

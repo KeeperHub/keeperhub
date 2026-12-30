@@ -298,9 +298,10 @@ export function redactQueryString(query: string): string {
   return `${mark}${redactQuery(query.slice(mark.length))}`;
 }
 
-// An ownership-transfer link carries its token in the path, also in relative
-// paths (breadcrumbs, transaction names).
-const OWNERSHIP_LINK_RE = /(\/ownership-transfers?\/)[A-Za-z0-9_-]{16,}/g;
+// The links in ownership and deletion emails carry their token in the path,
+// also in relative paths (breadcrumbs, transaction names).
+const OWNERSHIP_LINK_RE =
+  /(\/(?:ownership-transfers?|organization-deletions?)\/)[A-Za-z0-9_-]{16,}/g;
 const URL_RE = /\bhttps?:\/\/[^\s)'"<>]+|wss?:\/\/[^\s)'"<>]+/gi;
 // Chat webhook URLs carry their secret in the path.
 const CHAT_WEBHOOK_URL =

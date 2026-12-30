@@ -58,7 +58,7 @@ function judge(
     usd = coinUsd;
     verdict = judgeCoin(holding, network.fees.coin);
   }
-  if (verdict === "accepted") {
+  if (raw === BigInt(0)) {
     return null;
   }
   return {
@@ -72,6 +72,7 @@ function judge(
     ...(tokenAddress ? { tokenAddress } : {}),
     symbol: holding.symbol,
     amount: amountText(raw, decimals),
+    raw: raw.toString(),
     ...(usd === undefined ? {} : { usd: amountOf(raw, decimals) * usd }),
   };
 }
@@ -164,12 +165,13 @@ export async function readContents(
       tokenAddress ? [{ chainId, tokenAddress }] : []
     ),
   ]);
-  const money = holdings.networks
+  const found = holdings.networks
     .flatMap((network) =>
       network.holdings.map((holding) => judge(network, holding, answer))
     )
     .filter((item) => item !== null)
     .sort((a, b) => step(a) - step(b));
+  const money = found.filter(({ verdict }) => verdict !== "accepted");
   const names = await networkNames([
     ...new Set([
       ...payments.open.flatMap(({ chainId }) => chainId ?? []),
@@ -183,6 +185,7 @@ export async function readContents(
 
   return {
     money,
+    leftovers: found.filter(({ verdict }) => verdict === "accepted"),
     unreadableNetworks: [
       ...new Set([
         ...holdings.unreadable.map(({ name }) => name),

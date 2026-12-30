@@ -43,6 +43,7 @@ import { recordAuditEvent } from "@/lib/security/audit-log";
 
 export type DeleteRefusal =
   | "NOT_OWNER"
+  | "HAS_MEMBERS"
   | "HAS_RECORDS"
   | "HAS_WALLET"
   | "HAS_PLAN"
@@ -186,13 +187,39 @@ async function checkPlan(organizationId: string): Promise<PlanCheck> {
 }
 
 /** What refuses a delete now, read only. The caller has checked the role. */
-export async function findDeleteRefusal(
+async function findDeleteRefusal(
   organizationId: string
 ): Promise<DeleteRefusal | null> {
   return (
     (await contentRefusal(db, organizationId)) ??
     (await checkPlan(organizationId)).refusal
   );
+}
+
+/**
+ * Never used, empty and with nobody else in it: such an organization is
+ * deleted at once. Every other one waits first.
+ */
+export async function canDeleteAtOnce(
+  organizationId: string
+): Promise<boolean> {
+  return (
+    !(await hasOtherMembers(db, organizationId)) &&
+    (await findDeleteRefusal(organizationId)) === null
+  );
+}
+
+// More than the Owner, who is always one of them.
+async function hasOtherMembers(
+  executor: typeof db | Tx,
+  organizationId: string
+): Promise<boolean> {
+  const members = await executor
+    .select({ id: member.id })
+    .from(member)
+    .where(eq(member.organizationId, organizationId))
+    .limit(2);
+  return members.length > 1;
 }
 
 type DeleteParams = {
@@ -248,6 +275,10 @@ async function deleteLocked(
   const org = await lockAsOwner(tx, params);
   if (!org) {
     return "NOT_OWNER";
+  }
+  // Counted again: somebody may have joined since the first look.
+  if (await hasOtherMembers(tx, organizationId)) {
+    return "HAS_MEMBERS";
   }
   // Locked before the checks, as a checkout changes only this row.
   const [stored] = await tx

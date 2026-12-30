@@ -623,7 +623,7 @@ KeeperHub - Blockchain Workflow Automation
 // Line breaks would let a crafted name add lines to the subject.
 const SUBJECT_LINE_BREAKS = /[\r\n]+/g;
 
-type NoticeEmail = {
+export type NoticeEmail = {
   email: string;
   subject: string;
   title: string;
@@ -635,7 +635,7 @@ type NoticeEmail = {
 };
 
 // Paragraphs and footer are plain text; they are escaped for the HTML part.
-async function sendNoticeEmail(mail: NoticeEmail): Promise<boolean> {
+export async function sendNoticeEmail(mail: NoticeEmail): Promise<boolean> {
   const subject = mail.subject.replace(SUBJECT_LINE_BREAKS, " ");
   const text = [
     "Hi,",
@@ -645,7 +645,10 @@ async function sendNoticeEmail(mail: NoticeEmail): Promise<boolean> {
     "---\nKeeperHub - Blockchain Workflow Automation",
   ].join("\n\n");
   const body = [
-    ...mail.paragraphs.map((line) => `<p>${escapeHtml(line)}</p>`),
+    // Wallet addresses would run out of the card on a phone.
+    ...mail.paragraphs.map(
+      (line) => `<p style="overflow-wrap:anywhere">${escapeHtml(line)}</p>`
+    ),
     ...(mail.link && mail.linkLabel
       ? [`<p>${emailButton(mail.link, mail.linkLabel)}</p>`]
       : []),
@@ -821,6 +824,8 @@ export function sendOrganizationDeletedEmail(data: {
   organizationName: string;
   deletedAt: Date;
   restorableUntil: Date;
+  /** Only for the Owner: more about what was left behind. */
+  more?: string[];
 }): Promise<boolean> {
   const { organizationName: org } = data;
   return sendNoticeEmail({
@@ -830,6 +835,7 @@ export function sendOrganizationDeletedEmail(data: {
     paragraphs: [
       `${org} was deleted on ${requestExpiry(data.deletedAt)}. Its workflows have stopped and its API keys no longer work.`,
       `If this is a mistake, write to ${SUPPORT_EMAIL} before ${requestExpiry(data.restorableUntil)}. After that it cannot be restored. Its data is erased then, or once the last bill is settled if that is later.`,
+      ...(data.more ?? []),
     ],
     footer: `You get this because you were a member of ${org}.`,
     failure: "organization deleted notice",

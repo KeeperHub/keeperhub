@@ -1,6 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
+const { openDeleteRequest, hasOpenDeleteRequest } = vi.hoisted(() => ({
+  openDeleteRequest: vi.fn(),
+  hasOpenDeleteRequest: vi.fn(),
+}));
+vi.mock("@/lib/org/delete-request", () => ({
+  openDeleteRequest,
+  hasOpenDeleteRequest,
+}));
 
 const USER_ID = "user-1";
 
@@ -149,6 +157,22 @@ describe("POST /api/user/delete -- an Owner with others in the organization", ()
     expect(mockAuthorizeAction).not.toHaveBeenCalled();
     expect(txUpdateCalls).toHaveLength(0);
     expect(txDeleteCalls).toHaveLength(0);
+  });
+
+  it("refuses while they asked for a delete: before the step-up, and again under lock", async () => {
+    hasOpenDeleteRequest.mockResolvedValueOnce(true);
+    const early = await POST(buildRequest({ confirmation: "DEACTIVATE" }));
+    expect(early.status).toBe(409);
+    expect((await early.json()).code).toBe("organization_delete_open");
+    expect(mockAuthorizeAction).not.toHaveBeenCalled();
+
+    hasOpenDeleteRequest.mockResolvedValueOnce(false).mockResolvedValue(true);
+    const late = await POST(buildRequest({ confirmation: "DEACTIVATE" }));
+    expect(late.status).toBe(409);
+    expect((await late.json()).code).toBe("organization_delete_open");
+    expect(hasOpenDeleteRequest).toHaveBeenLastCalledWith(USER_ID, txStub);
+    expect(txDeleteCalls).toHaveLength(0);
+    hasOpenDeleteRequest.mockReset();
   });
 
   it("refuses when an accept made them Owner after the first check", async () => {

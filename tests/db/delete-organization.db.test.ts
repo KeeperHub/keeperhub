@@ -25,7 +25,10 @@ const {
   alertHighRiskAudit: vi.fn(),
 }));
 vi.mock("@/lib/billing/providers", () => ({
-  getBillingProvider: () => ({ getSubscriptionDetails }),
+  getBillingProvider: () => ({
+    getSubscriptionDetails,
+    listOpenInvoices: async () => [],
+  }),
 }));
 vi.mock("@/lib/auth", () => ({ auth: { api: { getSession } } }));
 vi.mock("@/lib/security/audit-alerts", () => ({ alertHighRiskAudit }));
@@ -123,12 +126,14 @@ describe("deleting an organization", () => {
       await sql`INSERT INTO sessions (id, user_id, token, active_organization_id, expires_at, created_at, updated_at)
         VALUES (${`${id}-se`}, ${OWNER}, ${`${id}-se`}, ${id}, now() + interval '1 day', now(), now())`;
     }
-    await sql`INSERT INTO member (id, organization_id, user_id, role, created_at) VALUES (${`${ORG}-m2`}, ${ORG}, ${ADMIN}, 'admin', now())`;
     await sql`INSERT INTO invitation (id, organization_id, email, role, status, expires_at, inviter_id)
       VALUES (${`${ORG}-i`}, ${ORG}, 'guest@delete.test', 'member', 'pending', now() + interval '1 day', ${OWNER})`;
     await sql`INSERT INTO mcp_oauth_auth_codes (id, code, client_id, redirect_uri, scope, user_id, organization_id, code_challenge, code_challenge_method, expires_at)
       VALUES (${`${ORG}-c`}, ${`${ORG}-c`}, 'c', 'u', 's', ${OWNER}, ${ORG}, 'x', 'S256', now() + interval '1 day')`;
   }, 60_000);
+
+  const addAdmin = () =>
+    sql`INSERT INTO member (id, organization_id, user_id, role, created_at) VALUES (${`${ORG}-m2`}, ${ORG}, ${ADMIN}, 'admin', now())`;
 
   function as(userId: string | null, session: object = {}): void {
     getSession.mockResolvedValue(
@@ -148,7 +153,9 @@ describe("deleting an organization", () => {
     const response = await handler(
       new Request("http://localhost/api", {
         method: method === "POST" ? "POST" : "GET",
-        ...(method === "POST" ? { body: JSON.stringify(body) } : {}),
+        ...(method === "POST"
+          ? { body: JSON.stringify({ name: "Acme", ...body }) }
+          : {}),
       }),
       { params: Promise.resolve({ organizationId }) }
     );
@@ -179,7 +186,16 @@ describe("deleting an organization", () => {
   async function refusedWithoutCode(expected: Answer): Promise<void> {
     const before = await content();
     expect(await call("GET")).toMatchObject(expected);
-    expect(await call("POST")).toMatchObject(expected);
+    expect(await call("POST", { confirmed: true })).toMatchObject(expected);
+    expect(sendVerificationOTP).not.toHaveBeenCalled();
+    expect(await content()).toEqual(before);
+  }
+
+  /** Not deleted at once: it waits, and that has to be confirmed first. */
+  async function waitsFirst(): Promise<void> {
+    const before = await content();
+    expect(await call("GET")).toMatchObject({ status: 200, atOnce: false });
+    expect(await call("POST")).toMatchObject({ code: "not_confirmed" });
     expect(sendVerificationOTP).not.toHaveBeenCalled();
     expect(await content()).toEqual(before);
   }
@@ -216,7 +232,7 @@ describe("deleting an organization", () => {
 
   it("deletes all of it, nothing else, and keeps one entry about it", async () => {
     const other = await content(OTHER);
-    expect(await call("GET")).toMatchObject({ status: 200 });
+    expect(await call("GET")).toEqual({ status: 200, atOnce: true });
     expect(sendVerificationOTP).not.toHaveBeenCalled();
     expect(await call("POST", await codes())).toMatchObject({ status: 200 });
 
@@ -290,15 +306,27 @@ describe("deleting an organization", () => {
   const addSpendCap = () =>
     sql`INSERT INTO organization_spend_caps (id, organization_id) VALUES (${key("cap")}, ${ORG})`;
 
+  it("is not deleted at once: somebody else is in it", async () => {
+    await addAdmin();
+    await waitsFirst();
+  });
+
+  it("asks for the right name before any code", async () => {
+    for (const name of ["acme", "", undefined]) {
+      expect(await call("POST", { name })).toMatchObject({
+        status: 400,
+        code: "wrong_name",
+      });
+    }
+    expect(sendVerificationOTP).not.toHaveBeenCalled();
+  });
+
   it.each(Object.keys(REFUSING))(
-    "refuses before any code: a row in %s",
+    "is not deleted at once: a row in %s",
     async (table) => {
       await addWorkflow();
       await REFUSING[table]();
-      await refusedWithoutCode({
-        status: 409,
-        code: "organization_has_records",
-      });
+      await waitsFirst();
     }
   );
 
@@ -307,19 +335,19 @@ describe("deleting an organization", () => {
     await addOverage();
     await sql`UPDATE overage_billing_records SET organization_id = ${OTHER} WHERE id = ${key("ov")}`;
     await sql`INSERT INTO execution_debt (id, organization_id, overage_record_id, debt_executions, enforced_at) VALUES (${key("debt")}, ${ORG}, ${key("ov")}, 1, now())`;
-    await refusedWithoutCode({ status: 409, code: "organization_has_records" });
+    await refusedWithoutCode({ status: 409, code: "organization_has_unpaid" });
   });
 
-  it("refuses before any code: an older run without the organization's ID", async () => {
+  it("is not deleted at once: an older run without the organization's ID", async () => {
     await addWorkflow();
     await REFUSING.workflow_executions();
     await sql`UPDATE workflow_executions SET organization_id = NULL WHERE id = ${key("run")}`;
-    await refusedWithoutCode({ status: 409, code: "organization_has_records" });
+    await waitsFirst();
   });
 
-  it("refuses before any code: a payment customer without a subscription", async () => {
+  it("is not deleted at once: a payment customer without a subscription", async () => {
     await sql`UPDATE organization_subscriptions SET provider_customer_id = ${key("cus")} WHERE organization_id = ${ORG}`;
-    await refusedWithoutCode({ status: 409, code: "organization_has_records" });
+    await waitsFirst();
   });
 
   // A new table with an organization in it fails here until somebody decides:
@@ -344,6 +372,7 @@ describe("deleting an organization", () => {
       "key_export_codes",
       "member",
       "organization_api_keys",
+      "organization_delete_request",
       "organization_rpc_chain_policy",
       "organization_rpc_configs",
       "organization_rpc_usage_hourly",
@@ -370,19 +399,19 @@ describe("deleting an organization", () => {
     );
   });
 
-  it("refuses before any code: a Safe", async () => {
+  it("is not deleted at once: a Safe", async () => {
     await sql`INSERT INTO safe_wallets (id, organization_id, chain_id, safe_address, owners, threshold, salt_nonce, singleton_address, factory_address)
       VALUES (${key("s")}, ${ORG}, 1, '0x1', '[]', 1, '0', 'a', 'b')`;
-    await refusedWithoutCode({ status: 409, code: "organization_has_wallet" });
+    await waitsFirst();
   });
 
   const addWallet = () =>
     sql`INSERT INTO organization_wallets (id, organization_id, user_id, email, wallet_address, is_active)
       VALUES (${`${PREFIX}w`}, ${ORG}, ${OWNER}, 'a@b.c', '0x1', false)`;
 
-  it("refuses before any code: an empty wallet", async () => {
+  it("is not deleted at once: an empty wallet", async () => {
     await addWallet();
-    await refusedWithoutCode({ status: 409, code: "organization_has_wallet" });
+    await waitsFirst();
   });
 
   const subscribe = (status: string, plan = "pro") =>
@@ -434,6 +463,7 @@ describe("deleting an organization", () => {
     ["an Admin", ADMIN],
     ["somebody else", STRANGER],
   ])("tells %s nothing but that only the Owner can", async (_, userId) => {
+    await addAdmin();
     as(userId);
     await addSpendCap();
     await refusedWithoutCode({ status: 403, code: "not_owner" });
@@ -447,11 +477,9 @@ describe("deleting an organization", () => {
     await refusedWithoutCode({ status: 403, code: "mfa_pending" });
   });
 
-  it("tells an Owner without an authenticator so, after what refuses anyway", async () => {
+  it("tells an Owner without an authenticator so", async () => {
     await sql`UPDATE users SET two_factor_enabled = false WHERE id = ${OWNER}`;
     await refusedWithoutCode({ status: 403, code: "mfa_not_enrolled" });
-    await addSpendCap();
-    await refusedWithoutCode({ status: 409, code: "organization_has_records" });
   });
 
   it("deletes nothing with one code, wrong codes or another's codes", async () => {
@@ -471,6 +499,7 @@ describe("deleting an organization", () => {
 
   it.each<[string, string, () => Promise<unknown>]>([
     ["a record appears", "organization_has_records", () => addSpendCap()],
+    ["somebody joins", "organization_has_members", () => addAdmin()],
     ["a wallet appears", "organization_has_wallet", () => addWallet()],
     [
       "a plan is bought",
@@ -498,8 +527,10 @@ describe("deleting an organization", () => {
     [
       "ownership moves",
       "not_owner",
-      () =>
-        sql`UPDATE member SET role = CASE WHEN role = 'owner' THEN 'admin' ELSE 'owner' END WHERE organization_id = ${ORG}`,
+      async () => {
+        await addAdmin();
+        await sql`UPDATE member SET role = CASE WHEN role = 'owner' THEN 'admin' ELSE 'owner' END WHERE organization_id = ${ORG}`;
+      },
     ],
   ])("changes nothing when %s at the last moment", async (_, code, change) => {
     // Ended, and the provider agrees.
@@ -521,7 +552,7 @@ describe("deleting an organization", () => {
     } finally {
       spy.mockRestore();
     }
-    expect(before.members).toBe(2);
+    expect(before.members).toBeGreaterThan(0);
     expect(await content()).toEqual(before);
     const entries =
       await sql`SELECT 1 FROM security_audit_log WHERE resource_id = ${ORG}`;
@@ -588,7 +619,7 @@ describe("deleting an organization", () => {
       commit();
       await writing;
       expect(await deleting).toMatchObject({ code });
-      expect((await content()).members).toBe(2);
+      expect((await content()).members).toBe(1);
     }
   );
 

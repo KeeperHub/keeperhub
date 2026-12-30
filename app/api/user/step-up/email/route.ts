@@ -13,6 +13,8 @@ import { consumeEmailCode } from "@/lib/mfa/consume-email-code";
 import { checkDualFactorRateLimit } from "@/lib/mfa/dual-factor-rate-limit";
 import { STEP_UP_ACTIONS } from "@/lib/mfa/step-up-policy";
 import { requireStepUp, stepUpErrorResponse } from "@/lib/mfa/wallet-step-up";
+import { deleteLockResponse, isDeleteLock } from "@/lib/org/delete-lock";
+import { hasOpenDeleteRequest } from "@/lib/org/delete-request";
 import {
   AUDIT_ACTIONS,
   AUDIT_RESOURCE_TYPES,
@@ -62,6 +64,9 @@ export async function POST(request: Request): Promise<NextResponse> {
         { error: "Only wallet accounts add a step-up email." },
         { status: 403 }
       );
+    }
+    if (await hasOpenDeleteRequest(session.user.id)) {
+      return deleteLockResponse();
     }
     const serverSecret = process.env.BETTER_AUTH_SECRET;
     if (!serverSecret) {
@@ -224,6 +229,9 @@ export async function POST(request: Request): Promise<NextResponse> {
     });
     return NextResponse.json({ ok: true, email });
   } catch (error) {
+    if (isDeleteLock(error)) {
+      return deleteLockResponse();
+    }
     logSystemError(
       ErrorCategory.DATABASE,
       "Failed to enroll step-up email",
@@ -252,6 +260,10 @@ export async function DELETE(request: Request): Promise<NextResponse> {
         { error: "Only wallet accounts manage a step-up email." },
         { status: 403 }
       );
+    }
+
+    if (await hasOpenDeleteRequest(session.user.id)) {
+      return deleteLockResponse();
     }
 
     const body = (await request.json().catch(() => ({}))) as {
@@ -292,6 +304,9 @@ export async function DELETE(request: Request): Promise<NextResponse> {
     });
     return NextResponse.json({ ok: true });
   } catch (error) {
+    if (isDeleteLock(error)) {
+      return deleteLockResponse();
+    }
     logSystemError(
       ErrorCategory.DATABASE,
       "Failed to remove step-up email",

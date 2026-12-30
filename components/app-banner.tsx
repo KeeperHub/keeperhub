@@ -10,6 +10,7 @@ import {
 import { QuotaBanner } from "@/components/billing/quota-banner";
 import { FailureAlertsPausedBanner } from "@/components/failure-alerts/paused-banner";
 import { FailureAlertsUnreachableBanner } from "@/components/failure-alerts/unreachable-banner";
+import { OrganizationNoticeBanner } from "@/components/organization/organization-notice-banner";
 import { useSession } from "@/lib/auth-client";
 import { isBillingEnabled } from "@/lib/billing/feature-flag";
 import {
@@ -18,6 +19,7 @@ import {
   useNotificationStatus,
 } from "@/lib/hooks/use-notifications";
 import { useActiveMember, useOrganization } from "@/lib/hooks/use-organization";
+import { useOrganizationNotice } from "@/lib/hooks/use-organization-notice";
 import {
   quotaBannerStorageKey,
   useQuotaStatus,
@@ -27,7 +29,8 @@ import { isAnonymousUser } from "@/lib/is-anonymous";
 const STORAGE_KEY = "kh-billing-announce-v1";
 
 /**
- * The fixed banners at the top of the app: one alerts strip ("nobody would be
+ * The fixed banners at the top of the app: first that the organization will be
+ * deleted or is stopped, then one alerts strip ("nobody would be
  * told" outranks "paused") and, under it, one billing strip, so a pause never
  * hides the plans news or a quota warning.
  */
@@ -39,6 +42,8 @@ export function AppBanner(): React.ReactElement | null {
   // Every member sees the alerts banners; only owners and admins can fix them.
   const { status } = useNotificationStatus(signedIn ? organization?.id : null);
   const organizationId = organization?.id;
+  const notice = useOrganizationNotice(signedIn ? organizationId : null);
+  const noticeRows = notice?.deletion || notice?.stopped ? 1 : 0;
   const unreachable =
     Boolean(organizationId) &&
     hasNotificationType(status, "failure_alerts_unreachable");
@@ -63,25 +68,34 @@ export function AppBanner(): React.ReactElement | null {
       <FailureAlertsUnreachableBanner
         canManage={isAdmin}
         organizationId={organizationId}
+        row={noticeRows}
       />
     );
   } else if (pausedUntil && organizationId) {
     alert = (
       <FailureAlertsPausedBanner
         organizationId={organizationId}
+        row={noticeRows}
         until={pausedUntil}
       />
     );
   }
-  const alertRows = alert ? 1 : 0;
+  const rows = noticeRows + (alert ? 1 : 0);
   const billing = isBillingEnabled();
-  // With billing on, BillingBanner owns the offset for both strips.
-  useAppBannerOffset(billing ? 0 : alertRows);
+  // With billing on, BillingBanner owns the offset for all strips.
+  useAppBannerOffset(billing ? 0 : rows);
 
   return (
     <>
+      {noticeRows > 0 && notice && organization && (
+        <OrganizationNoticeBanner
+          notice={notice}
+          organizationId={organization.id}
+          organizationName={organization.name}
+        />
+      )}
       {alert}
-      {billing && <BillingBanner row={alertRows} />}
+      {billing && <BillingBanner row={rows} />}
     </>
   );
 }
@@ -94,7 +108,7 @@ export function AppBanner(): React.ReactElement | null {
 function BillingBanner({
   row,
 }: {
-  /** Strips above it (the alerts banner). */
+  /** Strips above it. */
   row: number;
 }): React.ReactElement | null {
   const [mounted, setMounted] = useState(false);

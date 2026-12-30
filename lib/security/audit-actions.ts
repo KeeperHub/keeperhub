@@ -29,6 +29,13 @@ export const AUDIT_ACTIONS = {
   orgDeactivated: "org.deactivated",
   orgDeleted: "org.deleted",
   orgCreditClosed: "org.credit_closed",
+  orgDeleteAllowed: "org.delete_allowed",
+  orgDeleteBlocked: "org.delete_blocked",
+  orgDeleteCancelled: "org.delete_cancelled",
+  orgDeleteEnded: "org.delete_ended",
+  orgDeleteGivenUp: "org.delete_given_up",
+  orgDeleteHeldBack: "org.delete_held_back",
+  orgDeleteRequested: "org.delete_requested",
   orgErased: "org.erased",
   orgRestored: "org.restored",
   orgDigestSettingsChanged: "org.digest_settings_changed",
@@ -316,6 +323,34 @@ const ACTION_MAP: Partial<Record<AuditAction, AuditActionDescription>> = {
   },
   [AUDIT_ACTIONS.orgCreditClosed]: {
     phrase: "closed the pay-as-you-go credit of the organization",
+    kind: "remove",
+  },
+  [AUDIT_ACTIONS.orgDeleteAllowed]: {
+    phrase: "allowed deletes of the organization again",
+    kind: "change",
+  },
+  [AUDIT_ACTIONS.orgDeleteBlocked]: {
+    phrase: "blocked deletes of the organization",
+    kind: "change",
+  },
+  [AUDIT_ACTIONS.orgDeleteCancelled]: {
+    phrase: "cancelled the delete of the organization",
+    kind: "change",
+  },
+  [AUDIT_ACTIONS.orgDeleteEnded]: {
+    phrase: "ended the delete of the organization",
+    kind: "change",
+  },
+  [AUDIT_ACTIONS.orgDeleteGivenUp]: {
+    phrase: "gave up the delete of the organization",
+    kind: "change",
+  },
+  [AUDIT_ACTIONS.orgDeleteHeldBack]: {
+    phrase: "held back the delete of the organization",
+    kind: "change",
+  },
+  [AUDIT_ACTIONS.orgDeleteRequested]: {
+    phrase: "asked to delete the organization",
     kind: "remove",
   },
   [AUDIT_ACTIONS.orgErased]: {

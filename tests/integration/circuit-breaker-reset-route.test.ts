@@ -121,4 +121,16 @@ describe("POST /api/organizations/circuit-breaker/reset", () => {
     expect(res.status).toBe(403);
     expect(mocks.recordAuditEvent).not.toHaveBeenCalled();
   });
+
+  it("returns 409 while the organization is being deleted", async () => {
+    mocks.resetOrgCircuitBreaker.mockResolvedValue({
+      reset: false,
+      reason: "being_deleted",
+    });
+
+    const res = await POST(postRequest());
+
+    expect(res.status).toBe(409);
+    expect(mocks.recordAuditEvent).not.toHaveBeenCalled();
+  });
 });

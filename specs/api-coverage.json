@@ -30,6 +30,13 @@
     },
     {
       "method": "DELETE",
+      "path": "/api/organizations/{organizationId}/deletion",
+      "route_file": "app/api/organizations/[organizationId]/deletion/route.ts",
+      "source": "docs/api/organizations.md",
+      "line": 322
+    },
+    {
+      "method": "DELETE",
       "path": "/api/organizations/{organizationId}/failure-alerts/pause",
       "route_file": "app/api/organizations/[organizationId]/failure-alerts/pause/route.ts",
       "source": "docs/api/failure-alerts.md",
@@ -206,6 +213,13 @@
     },
     {
       "method": "GET",
+      "path": "/api/organization-deletions/{token}",
+      "route_file": "app/api/organization-deletions/[token]/route.ts",
+      "source": "docs/api/organizations.md",
+      "line": 330
+    },
+    {
+      "method": "GET",
       "path": "/api/organizations/{organizationId}/deletion",
       "route_file": "app/api/organizations/[organizationId]/deletion/route.ts",
       "source": "docs/api/organizations.md",
@@ -217,6 +231,13 @@
       "route_file": "app/api/organizations/[organizationId]/deletion/contents/route.ts",
       "source": "docs/api/organizations.md",
       "line": 214
+    },
+    {
+      "method": "GET",
+      "path": "/api/organizations/{organizationId}/deletion/request",
+      "route_file": "app/api/organizations/[organizationId]/deletion/request/route.ts",
+      "source": "docs/api/organizations.md",
+      "line": 298
     },
     {
       "method": "GET",
@@ -514,6 +535,13 @@
     },
     {
       "method": "POST",
+      "path": "/api/organization-deletions/{token}",
+      "route_file": "app/api/organization-deletions/[token]/route.ts",
+      "source": "docs/api/organizations.md",
+      "line": 331
+    },
+    {
+      "method": "POST",
       "path": "/api/organizations/circuit-breaker/reset",
       "route_file": "app/api/organizations/circuit-breaker/reset/route.ts",
       "source": "docs/api/direct-execution.md",
@@ -524,7 +552,7 @@
       "path": "/api/organizations/{organizationId}/deletion",
       "route_file": "app/api/organizations/[organizationId]/deletion/route.ts",
       "source": "docs/api/organizations.md",
-      "line": 237
+      "line": 238
     },
     {
       "method": "POST",

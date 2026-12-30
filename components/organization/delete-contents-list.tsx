@@ -200,7 +200,9 @@ function Plan({
           <li>The plan is cancelled and runs until {end}.</li>
         )}
         {plan.state !== "none" && plan.chargesUsageLater && (
-          <li>Extra usage this period is charged on {end}.</li>
+          <li>
+            Extra usage this period is charged on {end}, also after the delete.
+          </li>
         )}
         {invoices.map((invoice) => (
           <li key={invoice.id}>
@@ -255,21 +257,15 @@ function isEmpty(contents: DeleteContents): boolean {
   );
 }
 
-function statusText(
-  contents: DeleteContents | null,
-  emptyIsNotEnough: boolean
-): string {
+function statusText(contents: DeleteContents | null): string {
   if (!contents) {
     return "Checking what is still in it. This can take a moment...";
   }
   const where =
     contents.switchedOffNetworks.length > 0 ? "where we could look" : "in it";
-  const found = isEmpty(contents)
+  return isEmpty(contents)
     ? `We found no money, open payment or invoice ${where}.`
     : "This is what is still in it.";
-  return emptyIsNotEnough
-    ? `${found} It cannot be deleted yet, even when it is empty.`
-    : found;
 }
 
 function Found({
@@ -290,6 +286,11 @@ function Found({
         onNavigate={onNavigate}
         walletsHref={`${base}/wallets`}
       />
+      {contents.leftovers.length > 0 && (
+        <Section title="Small rests that stay behind">
+          <MoneyList items={contents.leftovers} />
+        </Section>
+      )}
       {contents.feesNeeded.map((fee) => (
         <Notice key={fee.network} tone="warning">
           {fee.amount
@@ -354,7 +355,7 @@ function Found({
       {contents.tooManyTokens.length > 0 && (
         <Notice role="status" tone="warning">
           More than 100 added tokens on {contents.tooManyTokens.join(", ")}, so
-          not all were read. Check the rest yourself, or write to{" "}
+          not all were read and the deletion cannot finish. Write to{" "}
           {SUPPORT_EMAIL}.
         </Notice>
       )}
@@ -375,17 +376,17 @@ function Found({
 }
 
 /**
- * What is still in an organization that cannot be deleted now, and how to
- * empty it. Only informs: it changes nothing about the refusal.
+ * What is still in the organization, and how to empty it. Only informs: the
+ * server decides what refuses a delete.
  */
 export function DeleteContentsList({
   organizationId,
-  emptyIsNotEnough,
+  onFound,
   onNavigate,
 }: {
   organizationId: string;
-  /** It stays refused, also when nothing is left in it. */
-  emptyIsNotEnough: boolean;
+  /** With null when it could not be read. */
+  onFound?: (contents: DeleteContents | null) => void;
   /** A link was followed: close the window. */
   onNavigate: () => void;
 }): React.ReactElement {
@@ -398,12 +399,22 @@ export function DeleteContentsList({
     }
     let current = true;
     getOrganizationContents(organizationId)
-      .then((found) => current && setContents(found))
-      .catch((error: Error) => current && setFailed(error.message));
+      .then((found) => {
+        if (current) {
+          setContents(found);
+          onFound?.(found);
+        }
+      })
+      .catch((error: Error) => {
+        if (current) {
+          setFailed(error.message);
+          onFound?.(null);
+        }
+      });
     return () => {
       current = false;
     };
-  }, [organizationId, contents, failed]);
+  }, [organizationId, contents, failed, onFound]);
 
   if (failed) {
     return (
@@ -420,7 +431,7 @@ export function DeleteContentsList({
   return (
     <div className="space-y-3">
       <p className="text-muted-foreground text-xs" role="status">
-        {statusText(contents, emptyIsNotEnough)}
+        {statusText(contents)}
       </p>
       {contents && (
         <Found

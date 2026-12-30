@@ -479,6 +479,45 @@ describe("MFA gate", () => {
     expect(res.status).toBe(200);
   });
 
+  it.each([
+    ["GET", "/organization-deletion/some-token"],
+    ["GET", "/api/organization-deletions/some-token"],
+    ["POST", "/api/organization-deletions/some-token"],
+  ])(
+    "lets %s %s of the delete emails through before MFA",
+    async (method, path) => {
+      for (const twoFactorEnabled of [true, false]) {
+        mockGetSession.mockResolvedValue({
+          user: { id: "u1", twoFactorEnabled },
+          session: { requiresMfa: twoFactorEnabled },
+        });
+        const res = await proxy(
+          make(path, {
+            method,
+            headers: {
+              ...sessionCookieHeaders(),
+              origin: "http://localhost:3000",
+            },
+          })
+        );
+        expect(res.status).toBe(200);
+      }
+    }
+  );
+
+  it("still asks for MFA on the organization's own deletion route", async () => {
+    mockGetSession.mockResolvedValue({
+      user: { id: "u1", twoFactorEnabled: true },
+      session: { requiresMfa: true },
+    });
+    const res = await proxy(
+      make("/api/organizations/org-1/deletion", {
+        headers: sessionCookieHeaders(),
+      })
+    );
+    expect(res.status).toBe(403);
+  });
+
   it("does not block /api/auth/* (sign-in, sign-out, two-factor)", async () => {
     mockGetSession.mockResolvedValue({
       user: { id: "u1", twoFactorEnabled: false },
@@ -685,6 +724,19 @@ describe("Country gate", () => {
   it("passes when CF attested no country", async () => {
     mockGateCountry.mockResolvedValue({ kind: "no_country" });
     const res = await proxy(make("/dashboard", { headers: gateHeaders() }));
+    expect(res.status).toBe(200);
+  });
+
+  it.each([
+    "/organization-deletion/some-token",
+    "/api/organization-deletions/some-token",
+  ])("lets %s of the delete emails through from any country", async (path) => {
+    mockGateCountry.mockResolvedValue({
+      kind: "untrusted",
+      country: "DE",
+      ip: "9.9.9.9",
+    });
+    const res = await proxy(make(path, { headers: gateHeaders() }));
     expect(res.status).toBe(200);
   });
 

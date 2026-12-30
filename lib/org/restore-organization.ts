@@ -10,6 +10,7 @@ import {
   workflows,
 } from "@/lib/db/schema";
 import { HALTED_BY_DELETE } from "@/lib/execute/org-circuit-breaker";
+import { sendRestoredNotice } from "@/lib/org/delete-notices";
 import { type DeletedMember, restorableUntil } from "@/lib/org/deleted-record";
 import { OrgRoles } from "@/lib/organization/role-label";
 import {
@@ -50,6 +51,7 @@ export async function restoreOrganization(
   organizationId: string,
   metadata: Record<string, unknown>
 ): Promise<RestoreResult> {
+  let owners: string[] = [];
   const result = await db.transaction(async (tx): Promise<RestoreResult> => {
     const [org] = await tx
       .select({
@@ -112,6 +114,9 @@ export async function restoreOrganization(
     if (!back.some(({ role }) => role === OrgRoles.OWNER)) {
       return { ok: false, refusal: "owner_closed" };
     }
+    owners = back
+      .filter(({ role }) => role === OrgRoles.OWNER)
+      .map(({ userId }) => userId);
     const now = new Date();
     await tx.insert(member).values(
       back.map((one) => ({
@@ -185,6 +190,7 @@ export async function restoreOrganization(
       resourceType: AUDIT_RESOURCE_TYPES.organization,
       resourceId: organizationId,
     });
+    await sendRestoredNotice(organizationId, owners);
   }
   return result;
 }

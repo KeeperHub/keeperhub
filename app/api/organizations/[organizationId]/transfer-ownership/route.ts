@@ -4,6 +4,8 @@ import { db } from "@/lib/db";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { STEP_UP_ACTIONS } from "@/lib/mfa/step-up-policy";
 import { authorizeAction } from "@/lib/middleware/authorize-action";
+import { deleteLockResponse } from "@/lib/org/delete-lock";
+import { openDeleteRequest } from "@/lib/org/delete-request";
 import { personLabel } from "@/lib/org/person-label";
 import { asString, readFields } from "@/lib/org/transfer-body";
 import { emailFailed, refusal, unauthorized } from "@/lib/org/transfer-errors";
@@ -62,6 +64,9 @@ export async function POST(
     const early = await precheckTransfer(db, params);
     if (early) {
       return refusal(early);
+    }
+    if (await openDeleteRequest(organizationId)) {
+      return deleteLockResponse();
     }
     // The link goes only by email, so an admin we cannot email cannot accept.
     if (!(await memberAddress(organizationId, newOwnerMemberId))) {

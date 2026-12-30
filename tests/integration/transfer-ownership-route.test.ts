@@ -34,6 +34,14 @@ const {
 }));
 
 vi.mock("server-only", () => ({}));
+const { openDeleteRequest, hasOpenDeleteRequest } = vi.hoisted(() => ({
+  openDeleteRequest: vi.fn(),
+  hasOpenDeleteRequest: vi.fn(),
+}));
+vi.mock("@/lib/org/delete-request", () => ({
+  openDeleteRequest,
+  hasOpenDeleteRequest,
+}));
 vi.mock("@/lib/auth", () => ({ auth: { api: { getSession } } }));
 vi.mock("@/lib/middleware/authorize-action", () => ({ authorizeAction }));
 vi.mock("@/lib/org/transfer-ownership", () => ({
@@ -246,6 +254,15 @@ describe("POST /api/organizations/:id/transfer-ownership", () => {
     expect(response.status).toBe(409);
     expect((await response.json()).code).toBe("target_unreachable");
     expect(memberAddress).toHaveBeenCalledWith(ORG, "m_admin");
+    expect(authorizeAction).not.toHaveBeenCalled();
+    expect(saveRequest).not.toHaveBeenCalled();
+  });
+
+  it("refuses while a delete is asked for, before any code is sent", async () => {
+    openDeleteRequest.mockResolvedValueOnce({ id: "r" });
+    const response = await post({ newOwnerMemberId: "m_admin" });
+    expect(response.status).toBe(409);
+    expect((await response.json()).code).toBe("organization_delete_open");
     expect(authorizeAction).not.toHaveBeenCalled();
     expect(saveRequest).not.toHaveBeenCalled();
   });

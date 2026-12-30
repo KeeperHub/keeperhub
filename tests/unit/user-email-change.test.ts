@@ -12,6 +12,10 @@ const m = vi.hoisted(() => ({
   checkNewEmailCode: vi.fn(),
   consumeNewEmailCode: vi.fn(),
   recordAuditEvent: vi.fn(),
+  hasOpenDeleteRequest: vi.fn(),
+}));
+vi.mock("@/lib/org/delete-request", () => ({
+  hasOpenDeleteRequest: m.hasOpenDeleteRequest,
 }));
 
 vi.mock("@/lib/auth", () => ({ auth: { api: { getSession: m.getSession } } }));
@@ -137,6 +141,26 @@ describe("PATCH /api/user email change", () => {
       "r1",
       expect.anything()
     );
+  });
+
+  it("refuses while they asked for a delete: before any code, and from the trigger", async () => {
+    m.hasOpenDeleteRequest.mockResolvedValueOnce(true);
+    const early = await patch({ email: "new@example.com" });
+    expect(early.status).toBe(409);
+    expect((await early.json()).code).toBe("organization_delete_open");
+    expect(m.sendNewEmailCode).not.toHaveBeenCalled();
+
+    m.checkNewEmailCode.mockResolvedValue({ ok: true, rowId: "r1" });
+    m.requireDualFactor.mockResolvedValue({ ok: true });
+    m.set.mockRejectedValueOnce(
+      Object.assign(new Error("x"), {
+        code: "23514",
+        constraint_name: "org_delete_request_open",
+      })
+    );
+    const late = await patch({ email: "new@example.com", newEmailOtp: "1" });
+    expect(late.status).toBe(409);
+    expect((await late.json()).code).toBe("organization_delete_open");
   });
 
   it("refuses the wallet synthetic domain", async () => {

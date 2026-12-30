@@ -3,6 +3,7 @@ import "server-only";
 import { and, eq, isNotNull, isNull } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { member, organization } from "@/lib/db/schema";
+import type { Tx } from "@/lib/db/tx";
 import { restartOrgScheduleCounting } from "@/lib/schedule-service";
 
 /**
@@ -83,8 +84,10 @@ export async function tripOrgCircuitBreaker(params: {
   organizationId: string;
   reason?: string | null;
   byWorkflowId?: string | null;
+  /** Runs in the caller's transaction instead of its own. */
+  tx?: Tx;
 }): Promise<TripResult> {
-  return await db.transaction(async (tx) => {
+  const trip = async (tx: Tx): Promise<TripResult> => {
     const [row] = await tx
       .select({
         haltedAt: organization.haltedAt,
@@ -126,7 +129,8 @@ export async function tripOrgCircuitBreaker(params: {
       })
       .where(eq(organization.id, params.organizationId));
     return { tripped: true, haltedAt: now };
-  });
+  };
+  return await (params.tx ? trip(params.tx) : db.transaction(trip));
 }
 
 /** Takes off the halt a delete set; one that anybody else set stays on. */
@@ -154,9 +158,28 @@ export async function releaseDeleteHalt(
   });
 }
 
+/** The same for a delete that ended, whenever it was set. */
+export async function releaseAnyDeleteHalt(
+  organizationId: string
+): Promise<boolean> {
+  const [row] = await db
+    .select({ haltedAt: organization.haltedAt })
+    .from(organization)
+    .where(
+      and(
+        eq(organization.id, organizationId),
+        eq(organization.haltedBy, HALTED_BY_DELETE)
+      )
+    )
+    .limit(1);
+  return row?.haltedAt
+    ? await releaseDeleteHalt(organizationId, row.haltedAt)
+    : false;
+}
+
 export type ResetResult =
   | { reset: true; wasHalted: boolean }
-  | { reset: false; reason: "not_authorized" };
+  | { reset: false; reason: "not_authorized" | "being_deleted" };
 
 /**
  * Clear the org's circuit breaker. Privileged: succeeds only when the requesting
@@ -193,6 +216,15 @@ export async function resetOrgCircuitBreaker(params: {
   }
 
   const cleared = await db.transaction(async (tx) => {
+    const [org] = await tx
+      .select({ haltedBy: organization.haltedBy })
+      .from(organization)
+      .where(eq(organization.id, params.organizationId))
+      .for("no key update");
+    // It lasts minutes, and only the Owner can cancel the delete.
+    if (org?.haltedBy === HALTED_BY_DELETE) {
+      return "being_deleted";
+    }
     const [row] = await tx
       .update(organization)
       .set({ haltedAt: null, haltedReason: null, haltedBy: null })
@@ -209,5 +241,7 @@ export async function resetOrgCircuitBreaker(params: {
     return row;
   });
 
-  return { reset: true, wasHalted: Boolean(cleared) };
+  return cleared === "being_deleted"
+    ? { reset: false, reason: cleared }
+    : { reset: true, wasHalted: Boolean(cleared) };
 }

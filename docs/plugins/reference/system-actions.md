@@ -149,7 +149,7 @@ Engage the organization's incident circuit breaker. Once tripped, every value-mo
 
 Action type: `Reset Circuit Breaker`.
 
-Clear the organization's incident circuit breaker so runs resume. No new runs start while the breaker is engaged, so this step only helps in a run that is already going; otherwise an Admin or the Owner resets it with a signed-in `POST /api/organizations/circuit-breaker/reset` (API keys cannot). Privileged: only succeeds when the workflow's creator is a current admin or owner of the organization; otherwise the step fails. Always affects the organization that owns the running workflow - there is no target field.
+Clear the organization's incident circuit breaker so runs resume. No new runs start while the breaker is engaged, so this step only helps in a run that is already going; otherwise an Admin or the Owner resets it with a signed-in `POST /api/organizations/circuit-breaker/reset` (API keys cannot). Privileged: only succeeds when the workflow's creator is a current admin or owner of the organization; otherwise the step fails. It also fails while the organization is being deleted, which only its Owner can cancel; the endpoint then answers 409. Always affects the organization that owns the running workflow - there is no target field.
 
 ### Inputs
 
