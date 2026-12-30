@@ -77,7 +77,13 @@ export async function executeInProcess(params: {
   console.log(`[Executor:InProcess] Execution ID: ${executionId}`);
 
   try {
-    await updateExecutionStatus(db, executionId, "running");
+    await updateExecutionStatus(
+      db,
+      executionId,
+      "running",
+      undefined,
+      params.start ?? null
+    );
 
     // Defensive re-check: the dispatcher already gated lifecycle state, but the
     // workflow could have been disabled, soft-deleted, deactivated, or its
@@ -117,13 +123,7 @@ export async function executeInProcess(params: {
       );
     }
 
-    await initializeExecutionProgress(
-      db,
-      executionId,
-      nodes,
-      edges,
-      params.start ?? null
-    );
+    await initializeExecutionProgress(db, executionId, nodes, edges);
 
     console.log("[Executor:InProcess] Executing workflow...");
     // Intentional direct call (not start() from workflow/api): the executor and

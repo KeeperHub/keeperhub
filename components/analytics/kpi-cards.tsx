@@ -34,6 +34,7 @@ import {
   computeDelta,
   cutPercent,
   DeltaDisplay,
+  percentText,
 } from "./period-comparison";
 
 // Shown on Total Runs, where a user notices runs are missing: skipped and not
@@ -280,7 +281,7 @@ export function KpiCards(): ReactNode {
         key: "success-rate",
         icon: <CheckCircle2 className="size-5" />,
         label: "Success Rate",
-        value: `${currentRate.toFixed(2)}%`,
+        value: percentText(summary.successRate * 100),
         delta: successRateDelta,
         deltaTooltip: deltaTooltip("success rate"),
         invertDeltaColor: false,

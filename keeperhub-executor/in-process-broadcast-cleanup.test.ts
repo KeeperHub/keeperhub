@@ -105,10 +105,14 @@ describe("executeInProcess broadcast marker cleanup (issue #2289 blocking item)"
       start: { type: "in-process", fallbackReason: null },
     });
 
-    // The run's start reaches its progress update.
-    expect(
-      vi.mocked(dbHelpers.initializeExecutionProgress).mock.calls[0][4]
-    ).toEqual({ type: "in-process", fallbackReason: null });
+    // The run's start reaches its running write.
+    expect(dbHelpers.updateExecutionStatus).toHaveBeenCalledWith(
+      expect.anything(),
+      "exec-fail",
+      "running",
+      undefined,
+      { type: "in-process", fallbackReason: null }
+    );
     expect(existsSync(getBroadcastMarkerPath("exec-fail"))).toBe(false);
     // The failure still lands as an execution error, after the cleanup.
     expect(dbHelpers.updateExecutionStatus).toHaveBeenCalledWith(

@@ -174,6 +174,19 @@ export function runStartFields(start: RunStart | null): {
 }
 
 /**
+ * The runner's start, for its own 'running' write. That write changes the
+ * status anyway; a later write of these indexed columns would not be HOT.
+ */
+export function runnerStartFields(start: RunStart | null) {
+  return {
+    ...runStartFields(start),
+    ...(start && {
+      executionStartedAt: sql`COALESCE(${workflowExecutions.executionStartedAt}, now())`,
+    }),
+  };
+}
+
+/**
  * execution_started_at: the first engine start after a claim wins, and an ended
  * run is never stamped (system_error is: a reaped run can still start). Only
  * runs with a start type are recorded, so the run_times switch is read once.

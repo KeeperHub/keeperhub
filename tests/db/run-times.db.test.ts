@@ -13,6 +13,7 @@ import {
   claimPhantomForExecution,
   type DbSchema,
   initializeExecutionProgress,
+  updateExecutionStatus,
 } from "@/keeperhub-executor/lib/db-helpers";
 import {
   organization,
@@ -115,13 +116,17 @@ describe("run times on workflow_executions", () => {
     const id = await seed({});
     const sourceAt = new Date(Date.now() - 10_000);
     expect(await claimPhantom(id, sourceAt)).toBe("claimed");
-    await initializeExecutionProgress(db, id, [], [], STANDARD);
+    await updateExecutionStatus(db, id, "running", undefined, STANDARD);
+    const started = (await read(id)).executionStartedAt;
+    await initializeExecutionProgress(db, id, [], []);
     await startEngine(id, Date.now() - 1000);
 
     const row = await read(id);
     expect(row.sourceAt).toEqual(sourceAt);
     expect(secondsAgo(row.pickedUpAt)).toBeCloseTo(3, 0);
-    expect(secondsAgo(row.executionStartedAt)).toBeCloseTo(1, 0);
+    expect(secondsAgo(row.executionStartedAt)).toBeCloseTo(0, 0);
+    // The trigger step keeps the runner's start: rewriting it would not be HOT.
+    expect(row.executionStartedAt).toEqual(started);
     expect(row).toMatchObject({
       startType: "standard",
       startFallbackReason: "none_free",
@@ -234,7 +239,8 @@ describe("run times on workflow_executions", () => {
 
   it("records no start for a run without a start type (switch off)", async () => {
     const id = await seed({ status: "running" });
-    await initializeExecutionProgress(db, id, [], [], null);
+    await updateExecutionStatus(db, id, "running", undefined, null);
+    await initializeExecutionProgress(db, id, [], []);
     await startEngine(id);
     const row = await read(id);
     expect(row).toMatchObject({ executionStartedAt: null, startType: null });

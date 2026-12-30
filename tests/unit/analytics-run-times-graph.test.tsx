@@ -211,9 +211,9 @@ describe("the run times graphs", () => {
   );
 
   it.each([
-    [0.4, 500],
-    [500, 0.4],
-  ])("show no change from or to under a millisecond", async (now, before) => {
+    [0.0004, 500],
+    [500, 0.0004],
+  ])("show no change from or to under 0.001 ms", async (now, before) => {
     url.chart = "execution-times";
     answer = () =>
       Response.json({
@@ -224,6 +224,20 @@ describe("the run times graphs", () => {
       });
     await render();
     expect(text()).not.toContain("%");
+  });
+
+  it("show the change to an average under a millisecond", async () => {
+    url.chart = "execution-times";
+    answer = () =>
+      Response.json({
+        ...DATA,
+        metric: "execution",
+        averageExecutionMs: 0.54,
+        previousAverageExecutionMs: 5,
+      });
+    await render();
+    expect(text()).toContain("0.54ms");
+    expect(text()).toContain("89.20%");
   });
 
   it("write the slowest run like the average, and link it above and in the list", async () => {

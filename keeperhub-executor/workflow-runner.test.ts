@@ -129,10 +129,13 @@ describe("handleGracefulShutdown", () => {
     vi.stubEnv("KH_START_FALLBACK_REASON", "none_free");
     await loadRunner();
     vi.unstubAllEnvs();
-    expect(mocks.initializeExecutionProgress.mock.calls[0][4]).toEqual({
-      type: "standard",
-      fallbackReason: "none_free",
-    });
+    expect(mocks.updateExecutionStatus).toHaveBeenCalledWith(
+      expect.anything(),
+      "exec-1",
+      "running",
+      undefined,
+      { type: "standard", fallbackReason: "none_free" }
+    );
   });
 
   it("ships the terminal counters after the status write and before exiting", async () => {

@@ -269,7 +269,13 @@ async function main(): Promise<void> {
       return;
     }
 
-    await updateExecutionStatus(db, executionId, "running");
+    await updateExecutionStatus(
+      db,
+      executionId,
+      "running",
+      undefined,
+      runStartFromEnv(process.env)
+    );
 
     // Defensive re-check: the dispatcher already gated lifecycle state, but the
     // workflow could have been disabled, soft-deleted, deactivated, or its
@@ -311,13 +317,7 @@ async function main(): Promise<void> {
       );
     }
 
-    await initializeExecutionProgress(
-      db,
-      executionId,
-      nodes,
-      edges,
-      runStartFromEnv(process.env)
-    );
+    await initializeExecutionProgress(db, executionId, nodes, edges);
     console.log(`[Runner] Initialized execution progress`);
 
     if (isShuttingDown) {

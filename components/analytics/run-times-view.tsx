@@ -66,7 +66,7 @@ function Change({
 }): ReactNode {
   const range = useAtomValue(analyticsRangeAtom);
   const before = shownPreviousAverages(data);
-  // "<1ms" has no known size, so there is no change to or from it.
+  // "<0.001ms" has no known size, so there is no change to or from it.
   if (before === null || averages[data.metric] === 0) {
     return null;
   }

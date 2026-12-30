@@ -29,7 +29,7 @@ import {
   type ClaimTimes,
   claimTimeFields,
   type RunStart,
-  runStartFields,
+  runnerStartFields,
 } from "../../lib/workflow/run-times";
 import type { WorkflowEdge, WorkflowNode } from "../../lib/workflow/store";
 import type { executeWorkflow } from "../../lib/workflow/executor/executor.workflow";
@@ -170,7 +170,8 @@ export async function updateExecutionStatus(
   db: PostgresJsDatabase<DbSchema>,
   executionId: string,
   status: "running" | "success" | "error" | "cancelled",
-  result?: { output?: unknown; error?: string }
+  result?: { output?: unknown; error?: string },
+  start?: RunStart | null
 ): Promise<void> {
   // Classify the failure so the backstop row carries error_category /
   // error_type / error_code, exactly like the engine's own finalize
@@ -212,6 +213,9 @@ export async function updateExecutionStatus(
   }
   if (result?.error) {
     updateData.error = result.error;
+  }
+  if (status === "running" && start !== undefined) {
+    Object.assign(updateData, runnerStartFields(start));
   }
   if (classification) {
     updateData.errorCategory = classification.errorCategory;
@@ -578,12 +582,11 @@ export async function initializeExecutionProgress(
   db: PostgresJsDatabase<DbSchema>,
   executionId: string,
   nodes: WorkflowNode[],
-  edges: WorkflowEdge[],
-  start: RunStart | null
+  edges: WorkflowEdge[]
 ): Promise<void> {
   await db
     .update(workflowExecutions)
-    .set({ ...initialProgressFields(nodes, edges), ...runStartFields(start) })
+    .set(initialProgressFields(nodes, edges))
     .where(eq(workflowExecutions.id, executionId));
 }
 

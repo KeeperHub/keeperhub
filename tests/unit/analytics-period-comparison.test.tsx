@@ -89,4 +89,10 @@ describe("the number cards", () => {
     const text = cards({ successRate: 0.999_96 }, { successCount: 99_994 });
     expect(text).toContain("99.99%0%");
   });
+
+  it("never write a Success Rate of 0% after a successful run", () => {
+    const text = cards({ successRate: 0.000_005 }, { successCount: 0 });
+    expect(text).toContain("<0.01%");
+    expect(text).not.toContain("0.00%");
+  });
 });

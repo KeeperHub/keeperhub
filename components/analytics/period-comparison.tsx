@@ -26,6 +26,12 @@ export function cutPercent(percent: number): number {
   return Math.floor(percent * 100 + 1e-6) / 100;
 }
 
+/** A rate as it is written: "<0.01%" for one above 0 that cuts to 0. */
+export function percentText(percent: number): string {
+  const cut = cutPercent(percent);
+  return cut === 0 && percent > 0 ? "<0.01%" : `${cut.toFixed(2)}%`;
+}
+
 function changeText(delta: number): string {
   const percent = cutPercent(Math.abs(delta));
   return percent === 0 ? "<0.01%" : `${percent.toFixed(2)}%`;

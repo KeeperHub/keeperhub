@@ -1,8 +1,5 @@
 import { DAY_MS, HOUR_MS, MINUTE_MS, SECOND_MS } from "@/lib/utils/duration";
-import {
-  formatAverageDuration,
-  measuredDuration,
-} from "@/lib/workflow/run-line";
+import { formatAverageDuration } from "@/lib/workflow/run-line";
 import { runPath } from "@/lib/workflow/run-links";
 import type {
   RunTimesMetric,
@@ -15,9 +12,14 @@ import type {
 /** What the run times graphs write: averages, slowest runs, notes and ticks. */
 
 const TENTH_MS = 100;
+/** The smallest average written as a value; below it, "<0.001ms". */
+const MIN_SHOWN_MS = 0.001;
 
 /** What an average writes of a time: milliseconds, tenths of a second, seconds or minutes. */
 function cutAverage(ms: number): number {
+  if (ms < 1) {
+    return Math.floor(ms * 1000) / 1000;
+  }
   let unit = MINUTE_MS;
   if (ms < SECOND_MS) {
     unit = 1;
@@ -30,11 +32,11 @@ function cutAverage(ms: number): number {
 }
 
 /**
- * "<1ms", "540ms", "12.6s" with one decimal up to a minute, then "1m 15s". The
+ * "0.54ms", "540ms", "12.6s" with one decimal up to a minute, then "1m 15s". The
  * slowest run too, so that it never reads below the average beside it.
  */
 export function averageText(ms: number): string {
-  return ms < 1 ? measuredDuration(ms) : formatAverageDuration(ms);
+  return ms < MIN_SHOWN_MS ? "<0.001ms" : formatAverageDuration(ms);
 }
 
 export type ShownAverages = {
@@ -47,7 +49,7 @@ export type ShownAverages = {
 
 /** The value formatAverageDuration writes; under a millisecond it has three decimals. */
 export function shownAverage(ms: number): number {
-  return ms < 1 ? Math.floor(ms * 1000) / 1000 : cutAverage(ms);
+  return cutAverage(ms);
 }
 
 /** The averages of a range or of one bar; null when no run is in it. */
@@ -60,7 +62,9 @@ export function shownAverages(of: {
   }
   const startup = cutAverage(of.averageStartupMs ?? 0);
   const execution = cutAverage(of.averageExecutionMs);
-  return { startup, execution, total: startup + execution };
+  // Rounded to the third decimal: 0.7 + 0.1 is 0.7999999999999999 in floats.
+  const total = Math.round((startup + execution) * 1000) / 1000;
+  return { startup, execution, total };
 }
 
 /** A workflow's average as the list writes it: Total from its two shown parts. */
