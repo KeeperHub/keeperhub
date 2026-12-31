@@ -2,11 +2,18 @@
 
 import { useAtomValue } from "jotai";
 import { BarChart3 } from "lucide-react";
+import { useSearchParams } from "next/navigation";
 import type { ReactNode } from "react";
-import { useEffect, useRef } from "react";
-import { toast } from "sonner";
+import { useEffect, useMemo, useRef } from "react";
 import { FullPageAuthGate } from "@/components/full-page-auth-gate";
 import {
+  AnalyticsChartView,
+  CHART_VIEW_PARAM,
+  parseChartView,
+} from "@/lib/analytics/chart-view";
+import type { AnalyticsPart } from "@/lib/analytics/parts";
+import {
+  analyticsGateAtom,
   analyticsProjectIdAtom,
   analyticsSummaryAtom,
 } from "@/lib/atoms/analytics";
@@ -18,6 +25,21 @@ import { KpiCards } from "./kpi-cards";
 import { RunsFilters } from "./runs-filters";
 import { RunsTable } from "./runs-table";
 import { useAnalytics } from "./use-analytics";
+
+const GATE_PAUSE_MS = 10_000;
+const CARDS_ONLY: AnalyticsPart[] = ["cards"];
+
+/** What this page loads and shows; the run times graphs load on their own. */
+function partsOf(view: AnalyticsChartView): AnalyticsPart[] {
+  switch (view) {
+    case AnalyticsChartView.EXECUTIONS:
+      return ["cards", "executions", "runs"];
+    case AnalyticsChartView.RPC:
+      return ["cards", "rpc", "runs"];
+    default:
+      return ["cards", "runs"];
+  }
+}
 
 function AuthGate({ error }: { error: string }): ReactNode {
   return (
@@ -33,55 +55,54 @@ function AuthGate({ error }: { error: string }): ReactNode {
 
 export function AnalyticsPage(): ReactNode {
   const { data: session, isPending } = useSession();
-  const { loading, error, refetch } = useAnalytics();
   const summary = useAtomValue(analyticsSummaryAtom);
   const projectId = useAtomValue(analyticsProjectIdAtom);
-  const prevErrorRef = useRef<string | null>(null);
+  const gate = useAtomValue(analyticsGateAtom);
+  const view = parseChartView(useSearchParams().get(CHART_VIEW_PARAM));
+  const hasNoData =
+    projectId === null &&
+    summary !== null &&
+    summary.totalRuns === 0 &&
+    summary.activeRuns === 0;
+  const shownParts = useMemo(
+    () => (hasNoData ? CARDS_ONLY : partsOf(view)),
+    [hasNoData, view]
+  );
+  const { refetch } = useAnalytics(shownParts);
 
+  // Asks once more, and for each new session, but not without a pause.
+  const lastAsked = useRef<{ session: unknown; at: number } | null>(null);
   useEffect(() => {
-    const isAuthError = error === "AUTH_REQUIRED" || error === "ORG_REQUIRED";
-    if (error && !isAuthError && error !== prevErrorRef.current) {
-      toast.error(error);
-    }
-    prevErrorRef.current = error;
-  }, [error]);
-
-  useEffect(() => {
-    if (
-      session?.user &&
-      (error === "AUTH_REQUIRED" || error === "ORG_REQUIRED")
-    ) {
+    const last = lastAsked.current;
+    const isAllowed =
+      last?.session !== session || Date.now() - last.at > GATE_PAUSE_MS;
+    if (session?.user && gate && isAllowed) {
+      lastAsked.current = { session, at: Date.now() };
       refetch().catch(() => {
-        // auth-triggered refetch errors handled in useAnalytics
+        // failures are kept with each part
       });
     }
-  }, [session, error, refetch]);
+  }, [session, gate, refetch]);
 
   if (isPending) {
     return null;
   }
 
   const isAnonymous = !session?.user || session.user.isAnonymous;
-  if (isAnonymous || error === "AUTH_REQUIRED") {
+  if (isAnonymous || gate === "AUTH_REQUIRED") {
     return <AuthGate error="AUTH_REQUIRED" />;
   }
 
-  if (error === "ORG_REQUIRED") {
-    return <AuthGate error={error} />;
+  if (gate === "ORG_REQUIRED") {
+    return <AuthGate error={gate} />;
   }
 
-  const hasNoData =
-    projectId === null &&
-    summary !== null &&
-    summary.totalRuns === 0 &&
-    summary.activeRuns === 0;
-
-  if (hasNoData && !loading) {
+  if (hasNoData) {
     return (
       <div className="pointer-events-auto fixed inset-0 overflow-y-auto bg-sidebar">
         <div className="transition-[margin-left] duration-200 ease-out md:ml-[var(--nav-content-offset,var(--nav-sidebar-width,60px))]">
           <div className="flex flex-col gap-6 p-6 pt-[calc(5rem+var(--app-banner-height,0px))]">
-            <AnalyticsHeader onRefetch={refetch} />
+            <AnalyticsHeader onRefetch={refetch} shownParts={shownParts} />
             <EmptyState />
           </div>
         </div>
@@ -93,7 +114,7 @@ export function AnalyticsPage(): ReactNode {
     <div className="pointer-events-auto fixed inset-0 overflow-y-auto bg-sidebar">
       <div className="transition-[margin-left] duration-200 ease-out md:ml-[var(--nav-content-offset,var(--nav-sidebar-width,60px))]">
         <div className="flex flex-col gap-6 p-6 pt-[calc(5rem+var(--app-banner-height,0px))]">
-          <AnalyticsHeader onRefetch={refetch} />
+          <AnalyticsHeader onRefetch={refetch} shownParts={shownParts} />
 
           <KpiCards />
           <AnalyticsChart />

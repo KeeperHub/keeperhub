@@ -253,6 +253,8 @@ When retrofitting a component, the priority order is:
 | `data-ready` | `kpi-cards.tsx` | `"true"` / `"false"` |
 | `data-ready` | `runs-table.tsx` | `"true"` / `"false"` |
 | `data-ready` | `time-series-chart.tsx` | `"true"` / `"false"` |
+| `data-ready` | `rpc-usage-view.tsx` | `"true"` / `"false"` |
+| `data-state` | the four Analytics parts above | `"loading"`, `"loaded"`, `"failed"` |
 | `data-ready` | `workflow-runs.tsx` | `"true"` / `"false"` |
 | `data-page-state` | `accept-invite/[inviteId]/page.tsx` | `"loading"`, `"error"`, `"not-found"`, `"logged-in-match"`, `"logged-in-mismatch"`, `"logged-out"` |
 | `data-state` | `org-switcher.tsx` | `"switching"`, `"loading"`, `"ready"` |

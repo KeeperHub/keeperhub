@@ -1,6 +1,6 @@
 "use client";
 
-import { useAtom, useAtomValue } from "jotai";
+import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { Bell, ChevronLeft, ChevronRight, ExternalLink } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import type { ReactNode } from "react";
@@ -10,23 +10,22 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ExplainedText } from "@/components/ui/explained-text";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { GroupArrow } from "@/components/workflow/group-heading";
-import { tooLongMessage } from "@/lib/analytics/error-text";
 import { FAILURE_KINDS } from "@/lib/analytics/failure-kinds";
+import { loadJson } from "@/lib/analytics/load-json";
+import type { PartFailure } from "@/lib/analytics/parts";
+import { readRuns } from "@/lib/analytics/read-answers";
 import {
   buildRunsQuery,
   runsPageCount,
   STARTUP_FILTER_MAX_RUNS,
 } from "@/lib/analytics/runs-query";
-import {
-  normalizeRunsResponse,
-  type WireRunsResponse,
-} from "@/lib/analytics/runs-response";
 import {
   failureKindDescription,
   STATUS_DISPLAY,
@@ -38,11 +37,14 @@ import type {
   UnifiedRun,
 } from "@/lib/analytics/types";
 import {
-  analyticsLoadingAtom,
+  analyticsGateAtom,
+  analyticsOrganizationIdAtom,
   analyticsPageLoadingAtom,
+  analyticsRuns,
   analyticsRunsAtom,
   analyticsRunsErrorAtom,
   analyticsRunsFiltersAtom,
+  analyticsRunsStateAtom,
 } from "@/lib/atoms/analytics";
 import { authClient } from "@/lib/auth-client";
 import {
@@ -78,6 +80,7 @@ import {
   STEP_LOGS_EXPIRED_MESSAGE,
   stepLogsExpired,
 } from "./opened-run";
+import { FailedNote } from "./part-state";
 import { ProjectDrawer } from "./project-drawer";
 import { ExecutionCell, NO_VALUE, StartupCell } from "./run-time-cells";
 import { fetchSteps, useRunSteps } from "./use-run-steps";
@@ -663,7 +666,7 @@ function TableSkeleton(): ReactNode {
   return (
     <div className="space-y-2">
       {Array.from({ length: 5 }, (_, i) => `skeleton-row-${i}`).map((key) => (
-        <div className="h-12 w-full animate-pulse rounded bg-muted" key={key} />
+        <Skeleton className="h-12 w-full rounded-none" key={key} />
       ))}
     </div>
   );
@@ -731,13 +734,11 @@ export function Pagination({
 
 // Exported for the unit test of waiting-run grouping.
 export function RunsTableContent({
-  loading,
   isEmpty,
   retentionCutoff,
   runs,
   pageLoading,
 }: {
-  loading: boolean;
   isEmpty: boolean;
   retentionCutoff?: string | null;
   runs: UnifiedRun[];
@@ -759,10 +760,6 @@ export function RunsTableContent({
     });
   }, []);
   const entries = useMemo(() => groupWaitingRuns(runs, runs.length), [runs]);
-
-  if (loading && isEmpty) {
-    return <TableSkeleton />;
-  }
 
   if (isEmpty) {
     return (
@@ -821,6 +818,26 @@ export function RunsTableContent({
   );
 }
 
+/** For a page 1 the reader turned back to, whose failure is not the part's. */
+const TOOK_TOO_LONG: PartFailure = { kind: "timeout", slow: true };
+
+/** The rows' place while the first of them load, or when they could not. */
+function RunsPlaceholder({
+  failure,
+}: {
+  /** Null while they load. */
+  failure: PartFailure | null;
+}): ReactNode {
+  return (
+    <div className="relative">
+      <div className={cn(failure && "invisible")}>
+        <TableSkeleton />
+      </div>
+      {failure ? <FailedNote failure={failure} part="runs" /> : null}
+    </div>
+  );
+}
+
 /** Shown in place of the rows when the server had to give up. */
 function RunsError({
   message,
@@ -834,7 +851,12 @@ function RunsError({
   return (
     <div className="flex flex-col items-center gap-3 py-8 text-center text-foreground/70 text-sm">
       <p role="alert">{message}</p>
-      <Button disabled={loading} onClick={onRetry} size="sm" variant="outline">
+      <Button
+        aria-disabled={loading}
+        onClick={loading ? undefined : onRetry}
+        size="sm"
+        variant="outline"
+      >
         Retry
       </Button>
     </div>
@@ -843,7 +865,10 @@ function RunsError({
 
 export function RunsTable(): ReactNode {
   const [runsData, setRunsData] = useAtom(analyticsRunsAtom);
-  const loading = useAtomValue(analyticsLoadingAtom);
+  const { failure, pending } = useAtomValue(analyticsRuns.view);
+  const state = useAtomValue(analyticsRunsStateAtom);
+  const setGate = useSetAtom(analyticsGateAtom);
+  const organizationId = useAtomValue(analyticsOrganizationIdAtom);
   const filters = useAtomValue(analyticsRunsFiltersAtom);
   const [runsError, setRunsError] = useAtom(analyticsRunsErrorAtom);
   const router = useRouter();
@@ -853,8 +878,15 @@ export function RunsTable(): ReactNode {
   const currentPage = runsError?.page ?? runsData?.page ?? 1;
   const pageSize = runsData?.pageSize ?? 50;
 
+  const hasRestoredPage = useRef(false);
+  const pageRequest = useRef<AbortController | null>(null);
   const handlePageChange = useCallback(
     async (newPage: number): Promise<void> => {
+      // The page in the address is for the first load only.
+      hasRestoredPage.current = true;
+      const controller = new AbortController();
+      pageRequest.current?.abort();
+      pageRequest.current = controller;
       setPageLoading(true);
 
       // Update URL without full navigation
@@ -866,30 +898,49 @@ export function RunsTable(): ReactNode {
       }
       router.replace(url.pathname + url.search, { scroll: false });
 
-      try {
-        const query = buildRunsQuery({ ...filters, page: newPage });
-
-        const response = await fetch(`/api/analytics/runs?${query}`);
-        if (response.ok) {
-          const data = (await response.json()) as WireRunsResponse;
-          setRunsData(normalizeRunsResponse(data));
-          setRunsError(null);
-          return;
-        }
-        const message = await tooLongMessage(response);
-        if (message === null) {
-          toast.error("Failed to load runs");
-        } else {
-          setRunsError({ message, page: newPage });
-        }
-      } catch {
+      const query = buildRunsQuery({ ...filters, page: newPage });
+      const result = await loadJson(
+        `/api/analytics/runs?${query}`,
+        controller.signal,
+        readRuns
+      );
+      // Another page, period or filter was chosen meanwhile.
+      if (pageRequest.current !== controller) {
+        return;
+      }
+      pageRequest.current = null;
+      setPageLoading(false);
+      if (result.status === "gate") {
+        setGate(result.gate);
+      } else if (result.status === "loaded") {
+        setRunsData(result.data);
+        setRunsError(null);
+      } else if (result.status === "failed" && result.message !== null) {
+        setRunsError({ message: result.message, page: newPage });
+      } else {
         toast.error("Failed to load runs");
-      } finally {
-        setPageLoading(false);
       }
     },
-    [filters, setRunsData, setRunsError, setPageLoading, router]
+    [filters, setGate, setRunsData, setRunsError, setPageLoading, router]
   );
+
+  // Nobody waits for a page of another list, or of one that has left.
+  const dropPageRequest = useCallback((): void => {
+    if (pageRequest.current) {
+      pageRequest.current.abort();
+      pageRequest.current = null;
+      setPageLoading(false);
+    }
+  }, [setPageLoading]);
+  useEffect(() => dropPageRequest, [dropPageRequest]);
+  const listFor = useRef({ filters, organizationId });
+  useEffect(() => {
+    const last = listFor.current;
+    listFor.current = { filters, organizationId };
+    if (last.filters !== filters || last.organizationId !== organizationId) {
+      dropPageRequest();
+    }
+  }, [filters, organizationId, dropPageRequest]);
 
   // A changed filter set restarts the listing at page 1 - useAnalytics refetches
   // without a page - so a ?page= left in the URL outlives the result it
@@ -913,7 +964,6 @@ export function RunsTable(): ReactNode {
 
   // Restore page from URL ?page= param once after initial data load
   const urlPage = Number(searchParams.get("page")) || 1;
-  const hasRestoredPage = useRef(false);
   useEffect(() => {
     if (hasRestoredPage.current || !runsData || urlPage <= 1) {
       return;
@@ -938,13 +988,16 @@ export function RunsTable(): ReactNode {
     currentPage >= runsPageCount(total, pageSize, true);
 
   const isEmpty = runs.length === 0;
-  const isReady = !(loading && isEmpty);
+  // A first page is asked again with Refresh, like every other part.
+  const pageError =
+    state === "failed" && runsError && runsError.page > 1 ? runsError : null;
 
   return (
     <ChainDisplayProvider>
       <div
         className="flex gap-0 overflow-hidden rounded-xl border"
-        data-ready={String(isReady)}
+        data-ready={String(state === "loaded")}
+        data-state={state}
         data-testid="runs-table"
       >
         <ProjectDrawer />
@@ -955,7 +1008,7 @@ export function RunsTable(): ReactNode {
                 tablet with the sidebar flyout and Projects open), the count
                 moves under the title rather than both squeezing, and the
                 arrows stay together. */}
-            <CardTitle className="flex flex-wrap items-center justify-between gap-y-2">
+            <CardTitle className="flex min-h-7 flex-wrap items-center justify-between gap-y-2">
               <span>Workflow Runs</span>
               <Pagination
                 loading={pageLoading}
@@ -972,27 +1025,32 @@ export function RunsTable(): ReactNode {
             </CardTitle>
           </CardHeader>
           <CardContent>
-            {runsError ? (
+            {pageError ? (
               <RunsError
-                loading={pageLoading || loading}
-                message={runsError.message}
+                loading={pageLoading || pending}
+                message={pageError.message}
                 onRetry={() => {
-                  handlePageChange(runsError.page).catch(() => {
+                  handlePageChange(pageError.page).catch(() => {
                     /* noop - errors handled in handlePageChange */
                   });
                 }}
               />
-            ) : (
+            ) : null}
+            {state !== "loaded" && !pageError ? (
+              <RunsPlaceholder
+                failure={state === "failed" ? (failure ?? TOOK_TOO_LONG) : null}
+              />
+            ) : null}
+            {state === "loaded" ? (
               <RunsTableContent
                 isEmpty={isEmpty}
                 key={currentPage}
-                loading={loading}
                 pageLoading={pageLoading}
                 retentionCutoff={runsData?.stepLogRetentionCutoff}
                 runs={runs}
               />
-            )}
-            {isLastStartupPage && !runsError ? (
+            ) : null}
+            {isLastStartupPage && state === "loaded" ? (
               <p className="pt-4 text-center text-foreground/70 text-xs">
                 Showing the newest{" "}
                 {STARTUP_FILTER_MAX_RUNS.toLocaleString("en-US")} runs. Choose a

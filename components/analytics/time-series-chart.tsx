@@ -13,13 +13,10 @@ import {
   YAxis,
 } from "recharts";
 import { STATUS_DISPLAY } from "@/lib/analytics/status-display";
-import {
-  analyticsLoadingAtom,
-  analyticsTimeSeriesAtom,
-  analyticsTimeSeriesIntervalAtom,
-} from "@/lib/atoms/analytics";
+import { analyticsExecutions } from "@/lib/atoms/analytics";
 import { DAY_MS } from "@/lib/utils/duration";
 import { LegendDot } from "./chart-parts";
+import { ChartPlaceholder } from "./part-state";
 
 // Each band reads its colour and name from the shared status palette, so it
 // matches that status's badge in the table and its swatch in the filter.
@@ -137,18 +134,9 @@ export function ChartTooltip({
   );
 }
 
-export function ChartSkeleton(): ReactNode {
-  return (
-    <div className="flex h-[300px] items-center justify-center">
-      <div className="h-full w-full animate-pulse rounded bg-muted" />
-    </div>
-  );
-}
-
 function TimeSeriesContent({
   chartData,
   intervalMs,
-  loading,
 }: {
   chartData: {
     timestamp: string;
@@ -161,7 +149,6 @@ function TimeSeriesContent({
     running: number;
   }[];
   intervalMs: number;
-  loading: boolean;
 }): ReactNode {
   const isEmpty = chartData.length === 0;
 
@@ -177,10 +164,6 @@ function TimeSeriesContent({
     ] as const;
     return keys.filter((key) => chartData.some((d) => d[key] > 0));
   }, [chartData]);
-
-  if (loading && isEmpty) {
-    return <ChartSkeleton />;
-  }
 
   if (isEmpty) {
     return (
@@ -241,28 +224,25 @@ function TimeSeriesContent({
 
 /** Runs per bucket, by status: the analytics chart's executions view. */
 export function ExecutionTimeline(): ReactNode {
-  const timeSeries = useAtomValue(analyticsTimeSeriesAtom);
-  const intervalMs = useAtomValue(analyticsTimeSeriesIntervalAtom);
-  const loading = useAtomValue(analyticsLoadingAtom);
-
-  const chartData = useMemo(
-    () =>
-      timeSeries.map((bucket) => ({
-        ...bucket,
-        timestamp: bucket.timestamp,
-      })),
-    [timeSeries]
-  );
-
-  const isReady = !(loading && chartData.length === 0);
+  const { data, state, failure } = useAtomValue(analyticsExecutions.view);
 
   return (
-    <div data-ready={String(isReady)} data-testid="time-series-chart">
-      <TimeSeriesContent
-        chartData={chartData}
-        intervalMs={intervalMs}
-        loading={loading}
-      />
+    <div
+      data-ready={String(state === "loaded")}
+      data-state={state}
+      data-testid="time-series-chart"
+    >
+      {data ? (
+        <TimeSeriesContent
+          chartData={data.buckets}
+          intervalMs={data.intervalMs}
+        />
+      ) : (
+        <ChartPlaceholder
+          failure={state === "failed" ? failure : null}
+          part="executions"
+        />
+      )}
     </div>
   );
 }
