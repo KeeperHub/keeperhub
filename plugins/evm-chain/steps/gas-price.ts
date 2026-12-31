@@ -6,11 +6,16 @@ import {
   type StepInput,
 } from "@/lib/workflow/executor/step-handler";
 import type { EvmChainCredentials } from "../credentials";
-import { callEvmRpc, isHexResult } from "./evm-rpc-core";
+import {
+  callEvmRpc,
+  type EvmRpcFailure,
+  isHexResult,
+  unexpectedResponse,
+} from "./evm-rpc-core";
 
 type GasPriceResult =
   | { success: true; gasPriceWei: string }
-  | { success: false; error: string };
+  | EvmRpcFailure;
 
 export type GasPriceInput = StepInput & { integrationId?: string };
 
@@ -19,15 +24,12 @@ async function stepHandler(
 ): Promise<GasPriceResult> {
   const res = await callEvmRpc(credentials, "eth_gasPrice");
   if (!res.success) {
-    return { success: false, error: res.error };
+    return res;
   }
 
   const gasPriceWei = res.result;
   if (!isHexResult(gasPriceWei)) {
-    return {
-      success: false,
-      error: `Unexpected gas price response: ${JSON.stringify(gasPriceWei)}`,
-    };
+    return unexpectedResponse("gas price", gasPriceWei);
   }
 
   return { success: true, gasPriceWei };

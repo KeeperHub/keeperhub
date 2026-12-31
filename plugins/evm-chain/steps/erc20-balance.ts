@@ -6,7 +6,13 @@ import {
   type StepInput,
 } from "@/lib/workflow/executor/step-handler";
 import type { EvmChainCredentials } from "../credentials";
-import { callEvmRpc, isHexResult } from "./evm-rpc-core";
+import {
+  callEvmRpc,
+  type EvmRpcFailure,
+  invalidAddress,
+  isHexResult,
+  unexpectedResponse,
+} from "./evm-rpc-core";
 import { EVM_ADDRESS_RE } from "@/lib/web3/address";
 
 const HEX_PREFIX_RE = /^0x/;
@@ -19,7 +25,7 @@ type Erc20BalanceResult =
       holder: string;
       balance: string;
     }
-  | { success: false; error: string };
+  | EvmRpcFailure;
 
 export type Erc20BalanceCoreInput = { token: string; holder: string };
 
@@ -33,16 +39,10 @@ async function stepHandler(
   credentials: EvmChainCredentials
 ): Promise<Erc20BalanceResult> {
   if (!EVM_ADDRESS_RE.test(input.token)) {
-    return {
-      success: false,
-      error: "token must be a 20-byte hex address (0x... 40 hex chars)",
-    };
+    return invalidAddress("token");
   }
   if (!EVM_ADDRESS_RE.test(input.holder)) {
-    return {
-      success: false,
-      error: "holder must be a 20-byte hex address (0x... 40 hex chars)",
-    };
+    return invalidAddress("holder");
   }
 
   const data =
@@ -54,15 +54,12 @@ async function stepHandler(
     "latest",
   ]);
   if (!res.success) {
-    return { success: false, error: res.error };
+    return res;
   }
 
   const raw = res.result;
   if (!isHexResult(raw) || raw.length < 66) {
-    return {
-      success: false,
-      error: `Unexpected balanceOf response: ${JSON.stringify(raw)}`,
-    };
+    return unexpectedResponse("balanceOf", raw);
   }
 
   return {

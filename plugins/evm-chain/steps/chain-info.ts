@@ -6,7 +6,12 @@ import {
   type StepInput,
 } from "@/lib/workflow/executor/step-handler";
 import type { EvmChainCredentials } from "../credentials";
-import { callEvmRpc, isHexResult } from "./evm-rpc-core";
+import {
+  callEvmRpc,
+  type EvmRpcFailure,
+  isHexResult,
+  unexpectedResponse,
+} from "./evm-rpc-core";
 
 type ChainInfoResult =
   | {
@@ -15,7 +20,7 @@ type ChainInfoResult =
       chainIdDecimal: number;
       latestBlock: number;
     }
-  | { success: false; error: string };
+  | EvmRpcFailure;
 
 export type ChainInfoInput = StepInput & { integrationId?: string };
 
@@ -28,34 +33,25 @@ async function stepHandler(
   ]);
 
   if (!idRes.success) {
-    return { success: false, error: idRes.error };
+    return idRes;
   }
   if (!blockRes.success) {
-    return { success: false, error: blockRes.error };
+    return blockRes;
   }
 
   const chainId = idRes.result;
   if (!isHexResult(chainId)) {
-    return {
-      success: false,
-      error: `Unexpected chain id response: ${JSON.stringify(chainId)}`,
-    };
+    return unexpectedResponse("chain id", chainId);
   }
 
   const blockNumber = blockRes.result;
   if (!isHexResult(blockNumber)) {
-    return {
-      success: false,
-      error: `Unexpected block response: ${JSON.stringify(blockNumber)}`,
-    };
+    return unexpectedResponse("block", blockNumber);
   }
 
   const latestBlock = Number.parseInt(blockNumber, 16);
   if (!Number.isFinite(latestBlock)) {
-    return {
-      success: false,
-      error: `Unexpected block response: ${JSON.stringify(blockNumber)}`,
-    };
+    return unexpectedResponse("block", blockNumber);
   }
 
   return {

@@ -42,6 +42,7 @@ vi.mock("@/lib/safe-fetch", async (importOriginal) => {
   return { ...actual, safeFetch };
 });
 
+import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import { ethBalanceStep } from "@/plugins/evm-chain/steps/eth-balance";
 
 const ADDRESS = `0x${"a".repeat(40)}`;
@@ -80,6 +81,7 @@ describe("evm-chain SSRF guard", () => {
       expect(result.success).toBe(false);
       if (!result.success) {
         expect(result.error).toContain("not allowed");
+        expect(result.errorClass).toBe(ExecutionErrorType.USER);
       }
       // The SSRF pre-check fires before any outbound request.
       expect(safeFetch).not.toHaveBeenCalled();
@@ -97,6 +99,24 @@ describe("evm-chain SSRF guard", () => {
     });
 
     expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.errorClass).toBe(ExecutionErrorType.USER);
+    }
+    expect(safeFetch).not.toHaveBeenCalled();
+  });
+
+  it("blames the user for a malformed RPC URL", async () => {
+    mockFetchCredentials.mockResolvedValue({ EVM_CHAIN_RPC_URL: "not a url" });
+
+    const result = await ethBalanceStep({
+      address: ADDRESS,
+      integrationId: "int-1",
+    });
+
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.errorClass).toBe(ExecutionErrorType.USER);
+    }
     expect(safeFetch).not.toHaveBeenCalled();
   });
 
