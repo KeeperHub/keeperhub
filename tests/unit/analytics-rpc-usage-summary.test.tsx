@@ -8,10 +8,7 @@ vi.mock("server-only", () => ({}));
 
 import { RpcUsageView } from "@/components/analytics/rpc-usage-view";
 import type { RpcUsageResponse, RpcUsageSummary } from "@/lib/analytics/types";
-import {
-  analyticsLoadingAtom,
-  analyticsRpcUsageAtom,
-} from "@/lib/atoms/analytics";
+import { analyticsRpc } from "@/lib/atoms/analytics";
 
 function usage(summary: Partial<RpcUsageSummary>): RpcUsageResponse {
   return {
@@ -57,8 +54,7 @@ afterEach(() => {
 
 function render(response: RpcUsageResponse): void {
   const store = createStore();
-  store.set(analyticsRpcUsageAtom, response);
-  store.set(analyticsLoadingAtom, false);
+  store.set(analyticsRpc.data, response);
   act(() => {
     root.render(
       <Provider store={store}>

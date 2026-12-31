@@ -75,12 +75,7 @@ afterEach(() => {
 async function render(runs: UnifiedRun[]): Promise<HTMLButtonElement[]> {
   await act(async () => {
     root.render(
-      <RunsTableContent
-        isEmpty={false}
-        loading={false}
-        pageLoading={false}
-        runs={runs}
-      />
+      <RunsTableContent isEmpty={false} pageLoading={false} runs={runs} />
     );
   });
   return [

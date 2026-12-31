@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 import { useMemo } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { ExplainedText } from "@/components/ui/explained-text";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   Tooltip,
   TooltipContent,
@@ -16,12 +17,9 @@ import {
   formatGasSplit,
   walletShareWei,
 } from "@/lib/analytics/format-gas";
+import type { PartFailure } from "@/lib/analytics/parts";
 import { shownAverage } from "@/lib/analytics/run-times-view";
-import {
-  analyticsLoadingAtom,
-  analyticsRangeAtom,
-  analyticsSummaryAtom,
-} from "@/lib/atoms/analytics";
+import { analyticsCards, analyticsRangeAtom } from "@/lib/atoms/analytics";
 import {
   NOT_LANDED_LATER,
   SKIPPED_BILLING_TEXT,
@@ -44,16 +42,74 @@ export const SKIPPED_TOOLTIP = `Runs that finished, successfully or not, over th
 const AVERAGE_EXECUTION_HELP =
   "Average Execution of all runs, also direct and older ones. It can differ from Execution times, which counts only runs with a recorded start.";
 
-export function SkeletonCard(): ReactNode {
+const CARD_HEADS = {
+  totalRuns: {
+    label: "Total Runs",
+    icon: <Activity className="size-5" />,
+    iconClassName: "bg-blue-500/10 text-blue-600 dark:text-blue-400",
+  },
+  successRate: {
+    label: "Success Rate",
+    icon: <CheckCircle2 className="size-5" />,
+    iconClassName: "bg-green-500/10 text-green-600 dark:text-green-400",
+  },
+  avgDuration: {
+    label: "Avg Execution",
+    icon: <Clock className="size-5" />,
+    iconClassName: "bg-orange-500/10 text-orange-600 dark:text-orange-400",
+  },
+  gasSpent: {
+    label: "Gas Spent",
+    icon: <Fuel className="size-5" />,
+    iconClassName: "bg-purple-500/10 text-purple-600 dark:text-purple-400",
+  },
+} as const;
+
+/** A card without its number: a grey block, or why there is none. */
+function PendingCard({
+  head,
+  failure,
+  isFirst,
+}: {
+  /** Leaves room for the line about skipped runs. */
+  isFirst: boolean;
+  head: (typeof CARD_HEADS)[keyof typeof CARD_HEADS];
+  /** Null while it loads. */
+  failure: PartFailure | null;
+}): ReactNode {
   return (
     <Card>
       <CardContent className="pt-0">
-        <div className="flex items-start justify-between">
-          <div className="space-y-2">
-            <div className="h-3 w-20 animate-pulse rounded bg-muted" />
-            <div className="h-7 w-24 animate-pulse rounded bg-muted" />
+        <div
+          className={cn(
+            "flex items-start justify-between gap-3",
+            isFirst && "min-h-19 xl:min-h-18"
+          )}
+        >
+          <div className="min-w-0 space-y-1">
+            <p className="text-foreground/70 text-sm">{head.label}</p>
+            {failure ? (
+              <p className="text-xs leading-4">
+                <span className="block font-medium">Not loaded</span>
+                {failure.kind === "refused"
+                  ? "Reload the page."
+                  : "Click refresh at the top."}
+              </p>
+            ) : (
+              // As high as the number's line, so nothing moves when it arrives.
+              <div className="flex h-8 items-center xl:h-7">
+                <Skeleton className="h-6 w-16 xl:h-5" />
+              </div>
+            )}
           </div>
-          <div className="size-10 animate-pulse rounded-lg bg-muted" />
+          <div
+            className={cn(
+              "flex size-10 shrink-0 items-center justify-center rounded-lg",
+              head.iconClassName
+            )}
+          >
+            {head.icon}
+          </div>
         </div>
       </CardContent>
     </Card>
@@ -202,8 +258,7 @@ export function KpiCard({
 }
 
 export function KpiCards(): ReactNode {
-  const summary = useAtomValue(analyticsSummaryAtom);
-  const loading = useAtomValue(analyticsLoadingAtom);
+  const { data: summary, state, failure } = useAtomValue(analyticsCards.view);
   const range = useAtomValue(analyticsRangeAtom);
 
   const cards = useMemo(() => {
@@ -267,46 +322,38 @@ export function KpiCards(): ReactNode {
     return [
       {
         key: "total-runs",
-        icon: <Activity className="size-5" />,
-        label: "Total Runs",
+        ...CARD_HEADS.totalRuns,
         value: summary.totalRuns.toLocaleString(),
         delta: totalRunsDelta,
         deltaTooltip: deltaTooltip("total runs"),
         invertDeltaColor: false,
-        iconClassName: "bg-blue-500/10 text-blue-600 dark:text-blue-400",
         breakdown: excludedLines.length > 0 ? excludedLines : undefined,
         tooltip: SKIPPED_TOOLTIP,
       },
       {
         key: "success-rate",
-        icon: <CheckCircle2 className="size-5" />,
-        label: "Success Rate",
+        ...CARD_HEADS.successRate,
         value: percentText(summary.successRate * 100),
         delta: successRateDelta,
         deltaTooltip: deltaTooltip("success rate"),
         invertDeltaColor: false,
-        iconClassName: "bg-green-500/10 text-green-600 dark:text-green-400",
       },
       {
         key: "avg-duration",
-        icon: <Clock className="size-5" />,
-        label: "Avg Execution",
+        ...CARD_HEADS.avgDuration,
         labelHelp: AVERAGE_EXECUTION_HELP,
         value: formatAverageDuration(summary.avgDurationMs),
         delta: durationDelta,
         deltaTooltip: deltaTooltip("average Execution"),
         invertDeltaColor: true,
-        iconClassName: "bg-orange-500/10 text-orange-600 dark:text-orange-400",
       },
       {
         key: "gas-spent",
-        icon: <Fuel className="size-5" />,
-        label: "Gas Spent",
+        ...CARD_HEADS.gasSpent,
         value: gas.total,
         delta: gasDelta,
         deltaTooltip: deltaTooltip("total gas spent"),
         invertDeltaColor: true,
-        iconClassName: "bg-purple-500/10 text-purple-600 dark:text-purple-400",
         exactValue: formatGasExactEth(totalGasWei),
         breakdown: hasSponsoredGas
           ? ([
@@ -330,34 +377,24 @@ export function KpiCards(): ReactNode {
     ] as const;
   }, [summary, range]);
 
-  const isReady = !(loading && !summary);
-
-  if (loading && !summary) {
-    return (
-      <div
-        className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4"
-        data-ready={String(isReady)}
-        data-testid="kpi-cards"
-      >
-        <SkeletonCard />
-        <SkeletonCard />
-        <SkeletonCard />
-        <SkeletonCard />
-      </div>
-    );
-  }
-
-  if (!cards) {
-    return null;
-  }
-
   return (
     <div
       className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4"
-      data-ready={String(isReady)}
+      data-ready={String(state === "loaded")}
+      data-state={state}
       data-testid="kpi-cards"
     >
-      {cards.map((card) => (
+      {cards
+        ? null
+        : Object.values(CARD_HEADS).map((head, index) => (
+            <PendingCard
+              failure={state === "failed" ? failure : null}
+              head={head}
+              isFirst={index === 0}
+              key={head.label}
+            />
+          ))}
+      {cards?.map((card) => (
         <KpiCard
           breakdown={"breakdown" in card ? card.breakdown : undefined}
           cardKey={card.key}

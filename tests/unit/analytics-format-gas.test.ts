@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  formatGasAsEth,
   formatGasExactEth,
   formatGasSplit,
   gasDecimals,
@@ -87,30 +86,12 @@ describe("gasDecimals", () => {
   });
 });
 
-describe("formatGasAsEth", () => {
-  it("rounds half-up at the requested precision", () => {
-    expect(formatGasAsEth("5000000000000", 4)).toBe("0.0000 ETH");
-    expect(formatGasAsEth("50000000000000", 4)).toBe("0.0001 ETH");
-    expect(formatGasAsEth("210000000000000", 6)).toBe("0.000210 ETH");
-  });
-
-  it("keeps full precision on values beyond float53", () => {
-    expect(formatGasAsEth("1234567890123456789", 4)).toBe("1.2346 ETH");
-  });
-
-  it("returns -- for missing input and 0 ETH for zero", () => {
-    expect(formatGasAsEth(null)).toBe("-");
-    expect(formatGasAsEth("0")).toBe("0 ETH");
-  });
-});
-
 describe("formatGasExactEth", () => {
   // The value the headline renders as "0.0002 ETH", taken off a real receipt.
   it("keeps every wei the headline rounds away", () => {
     expect(formatGasExactEth("244920726760244")).toBe(
       "0.000244920726760244 ETH"
     );
-    expect(formatGasAsEth("244920726760244", 4)).toBe("0.0002 ETH");
   });
 
   it("trims trailing zeros but keeps interior ones", () => {

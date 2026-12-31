@@ -2,6 +2,7 @@
 
 import { useAtomValue } from "jotai";
 import type { ReactNode } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import {
   Area,
   AreaChart,
@@ -23,20 +24,13 @@ import type {
   RpcUsageResponse,
   RpcUsageSummary,
 } from "@/lib/analytics/types";
-import {
-  analyticsLoadingAtom,
-  analyticsProjectIdAtom,
-  analyticsRpcUsageAtom,
-} from "@/lib/atoms/analytics";
+import { analyticsProjectIdAtom, analyticsRpc } from "@/lib/atoms/analytics";
 import { cn } from "@/lib/utils";
 import { formatAverageDuration, formatDuration } from "@/lib/workflow/run-line";
 import { ChartLegend, TotalsLine } from "./chart-parts";
 import { ExactFigure } from "./exact-figure";
-import {
-  ChartSkeleton,
-  ChartTooltip,
-  formatTimestamp,
-} from "./time-series-chart";
+import { ChartPlaceholder } from "./part-state";
+import { ChartTooltip, formatTimestamp } from "./time-series-chart";
 
 const OWN_SERIES_LABEL = "Your endpoints";
 
@@ -212,13 +206,39 @@ function hasAnyUsage(usage: RpcUsageResponse): boolean {
 
 /** RPC requests by endpoint: the analytics chart's RPC view. */
 export function RpcUsageView(): ReactNode {
-  const usage = useAtomValue(analyticsRpcUsageAtom);
-  const loading = useAtomValue(analyticsLoadingAtom);
-  const projectId = useAtomValue(analyticsProjectIdAtom);
+  const { data, state, failure } = useAtomValue(analyticsRpc.view);
+  // The card keeps the height it last had until the next data is there.
+  const container = useRef<HTMLDivElement>(null);
+  const [height, setHeight] = useState<number>();
+  useLayoutEffect(() => {
+    if (data) {
+      setHeight(container.current?.clientHeight);
+    }
+  }, [data]);
 
-  if (!usage) {
-    return loading ? <ChartSkeleton /> : <RpcUsageEmpty />;
-  }
+  return (
+    <div
+      className="flex flex-col"
+      data-ready={String(state === "loaded")}
+      data-state={state}
+      data-testid="rpc-usage-chart"
+      ref={container}
+      style={{ minHeight: data ? undefined : height }}
+    >
+      {data ? (
+        <LoadedRpcUsage usage={data} />
+      ) : (
+        <ChartPlaceholder
+          failure={state === "failed" ? failure : null}
+          part="rpc"
+        />
+      )}
+    </div>
+  );
+}
+
+function LoadedRpcUsage({ usage }: { usage: RpcUsageResponse }): ReactNode {
+  const projectId = useAtomValue(analyticsProjectIdAtom);
 
   return (
     <div className="flex flex-col gap-3" data-testid="rpc-usage">
