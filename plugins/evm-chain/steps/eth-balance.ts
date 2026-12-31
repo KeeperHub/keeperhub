@@ -6,7 +6,14 @@ import {
   type StepInput,
 } from "@/lib/workflow/executor/step-handler";
 import type { EvmChainCredentials } from "../credentials";
-import { callEvmRpc, isHexResult, toNative } from "./evm-rpc-core";
+import {
+  callEvmRpc,
+  type EvmRpcFailure,
+  invalidAddress,
+  isHexResult,
+  toNative,
+  unexpectedResponse,
+} from "./evm-rpc-core";
 import { EVM_ADDRESS_RE } from "@/lib/web3/address";
 
 
@@ -17,7 +24,7 @@ type EthBalanceResult =
       balanceWei: string;
       balanceNative: string;
     }
-  | { success: false; error: string };
+  | EvmRpcFailure;
 
 export type EthBalanceCoreInput = { address: string };
 
@@ -31,10 +38,7 @@ async function stepHandler(
   credentials: EvmChainCredentials
 ): Promise<EthBalanceResult> {
   if (!EVM_ADDRESS_RE.test(input.address)) {
-    return {
-      success: false,
-      error: "address must be a 20-byte hex address (0x... 40 hex chars)",
-    };
+    return invalidAddress("address");
   }
 
   const res = await callEvmRpc(credentials, "eth_getBalance", [
@@ -42,15 +46,12 @@ async function stepHandler(
     "latest",
   ]);
   if (!res.success) {
-    return { success: false, error: res.error };
+    return res;
   }
 
   const balanceWei = res.result;
   if (!isHexResult(balanceWei)) {
-    return {
-      success: false,
-      error: `Unexpected balance response: ${JSON.stringify(balanceWei)}`,
-    };
+    return unexpectedResponse("balance", balanceWei);
   }
 
   return {

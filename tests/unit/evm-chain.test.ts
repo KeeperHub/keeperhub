@@ -38,6 +38,11 @@ vi.mock("@/lib/safe-fetch", async (importOriginal) => {
   return { ...actual, safeFetch };
 });
 
+import {
+  applyErrorClassHint,
+  classifyExecutionError,
+} from "@/lib/errors/classify";
+import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import { chainInfoStep } from "@/plugins/evm-chain/steps/chain-info";
 import { erc20BalanceStep } from "@/plugins/evm-chain/steps/erc20-balance";
 import { ethBalanceStep } from "@/plugins/evm-chain/steps/eth-balance";
@@ -111,6 +116,7 @@ describe("evm-chain steps", () => {
     expect(result.success).toBe(false);
     if (!result.success) {
       expect(result.error).toContain("EVM_CHAIN_RPC_URL is not configured");
+      expect(result.errorClass).toBe(ExecutionErrorType.USER);
     }
     expect(safeFetch).not.toHaveBeenCalled();
   });
@@ -126,6 +132,7 @@ describe("evm-chain steps", () => {
     expect(result.success).toBe(false);
     if (!result.success) {
       expect(result.error).toContain("address must be a 20-byte hex address");
+      expect(result.errorClass).toBe(ExecutionErrorType.USER);
     }
     expect(safeFetch).not.toHaveBeenCalled();
   });
@@ -153,6 +160,7 @@ describe("evm-chain steps", () => {
     if (!result.success) {
       expect(result.error).toContain("invalid address");
       expect(result.error).not.toContain("jsonrpc");
+      expect(result.errorClass).toBe(ExecutionErrorType.EXTERNAL);
     }
   });
 
@@ -169,6 +177,51 @@ describe("evm-chain steps", () => {
     expect(result.success).toBe(false);
     if (!result.success) {
       expect(result.error).toBe("RPC endpoint returned HTTP 502");
+      expect(result.errorClass).toBe(ExecutionErrorType.EXTERNAL);
+    }
+  });
+
+  it("blames the user for a 4xx from their own endpoint", async () => {
+    mockFetchCredentials.mockResolvedValue({ EVM_CHAIN_RPC_URL: PUBLIC_URL });
+    safeFetch.mockResolvedValue({
+      ok: false,
+      status: 401,
+      statusText: "Unauthorized",
+    });
+
+    const result = await gasPriceStep({ integrationId: "int-1" });
+
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.errorClass).toBe(ExecutionErrorType.USER);
+    }
+  });
+
+  it("records a gateway with no healthy backend as external, not system", async () => {
+    mockFetchCredentials.mockResolvedValue({ EVM_CHAIN_RPC_URL: PUBLIC_URL });
+    safeFetch.mockResolvedValue({
+      ok: true,
+      status: 200,
+      statusText: "OK",
+      json: () =>
+        Promise.resolve({
+          jsonrpc: "2.0",
+          id: 1,
+          error: "No available endpoints",
+        }),
+    });
+
+    const result = await chainInfoStep({ integrationId: "int-1" });
+
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error).toBe('RPC error: "No available endpoints"');
+      const classification = applyErrorClassHint(
+        classifyExecutionError(result.error),
+        result.errorClass
+      );
+      expect(classification.errorType).toBe(ExecutionErrorType.EXTERNAL);
+      expect(classification.code).toBeNull();
     }
   });
 
@@ -185,6 +238,7 @@ describe("evm-chain steps", () => {
     expect(result.success).toBe(false);
     if (!result.success) {
       expect(result.error).toContain("aborted");
+      expect(result.errorClass).toBe(ExecutionErrorType.EXTERNAL);
     }
   });
 
@@ -252,6 +306,7 @@ describe("evm-chain steps", () => {
     expect(result.success).toBe(false);
     if (!result.success) {
       expect(result.error).toContain("Unexpected balanceOf response");
+      expect(result.errorClass).toBe(ExecutionErrorType.EXTERNAL);
     }
   });
 });
