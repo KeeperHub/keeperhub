@@ -125,7 +125,7 @@ const APP_STATEMENT_TIMEOUT_MS =
     : 30_000;
 
 // For queries - reuse connection in development
-const queryClient =
+export const queryClient =
   globalForDb.queryClient ??
   postgres(connectionString, {
     max: 10,

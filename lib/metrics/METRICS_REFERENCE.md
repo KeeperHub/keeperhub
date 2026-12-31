@@ -354,6 +354,21 @@ Active per-endpoint probe run by the main app, independent of workflow traffic. 
 
 Histogram buckets (ms): 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 15000.
 
+### Database Connectivity Probe
+
+Every `DB_PROBE_INTERVAL_MS` (default 60s) each app pod runs `select 1` on two paths: `pool` goes through the app's own connection pool, and `direct` opens a fresh connection (`application_name=keeperhub-db-probe`) and closes it afterwards. Each attempt is bounded by `DB_PROBE_TIMEOUT_MS` (default 3s) and a path gets up to `DB_PROBE_ATTEMPTS` tries (default 3) before it counts as down. When a path goes down the pod logs `[DB Probe] Database unreachable` through `logSystemError` (category `database`), once per outage, and `[DB Probe] Database reachable again` when it recovers. The probe starts on the first scrape of `/api/metrics/api`, so scrape every pod. Source code: `lib/metrics/db-connectivity-probe.ts`.
+
+Reading the two paths together: `pool` down with `direct` up is that pod's pool; both down on one pod is that pod's network; both down on every pod is the database.
+
+| Metric Name | Type | Description | Labels |
+|-------------|------|-------------|--------|
+| `keeperhub_db_probe_up` | Gauge | 1 when the path answered on the last probe, 0 when every attempt failed. | `path` (`pool`, `direct`) |
+| `keeperhub_db_probe_failures_total` | Counter | Failed attempts, counted per attempt. | `path`, `reason` (`timeout`, `connect`, `too_many_connections`, `error`) |
+| `keeperhub_db_probe_latency_ms` | Histogram | Round-trip time of each attempt in milliseconds, successes and failures. | `path` |
+| `keeperhub_db_probe_last_success_timestamp_seconds` | Gauge | Unix time in seconds of the last successful probe. | `path` |
+
+Histogram buckets (ms): 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000.
+
 ---
 
 ## 7. SCHEDULE DISPATCHER

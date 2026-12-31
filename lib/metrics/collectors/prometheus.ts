@@ -762,6 +762,38 @@ const rpcProbeLastSuccess = getOrCreateGauge(
   RPC_PROBE_LABELS
 );
 
+// Database connectivity probe metrics -> apiRegistry (per pod)
+const DB_PROBE_LABELS = ["path"];
+
+const dbProbeUp = getOrCreateGauge(
+  apiRegistry,
+  "keeperhub_db_probe_up",
+  "Whether this pod reached the database on its last probe (1=up, 0=down)",
+  DB_PROBE_LABELS
+);
+
+const dbProbeLatency = getOrCreateHistogram(
+  apiRegistry,
+  "keeperhub_db_probe_latency_ms",
+  "Database probe attempt round-trip in milliseconds",
+  DB_PROBE_LABELS,
+  [5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000]
+);
+
+const dbProbeFailures = getOrCreateCounter(
+  apiRegistry,
+  "keeperhub_db_probe_failures_total",
+  "Failed database probe attempts by reason",
+  ["path", "reason"]
+);
+
+const dbProbeLastSuccess = getOrCreateGauge(
+  apiRegistry,
+  "keeperhub_db_probe_last_success_timestamp_seconds",
+  "Unix time in seconds of the last successful database probe",
+  DB_PROBE_LABELS
+);
+
 // API-process metrics → apiRegistry (per-pod in-memory, scrape all pods)
 const webhookLatency = getOrCreateHistogram(
   apiRegistry,
@@ -2555,6 +2587,9 @@ export async function getApiProcessMetrics(): Promise<string> {
   const { startRpcHealthProbe } = await import("../rpc-health-probe");
   startRpcHealthProbe();
 
+  const { startDbConnectivityProbe } = await import("../db-connectivity-probe");
+  startDbConnectivityProbe();
+
   const { startProcessMemorySampler, updateProcessMemoryGauges } = await import(
     "../instrumentation/process-memory"
   );
@@ -2593,6 +2628,13 @@ export const rpcProbeMetrics = {
   latency: rpcProbeLatency,
   errorsTotal: rpcProbeErrorsTotal,
   lastSuccess: rpcProbeLastSuccess,
+};
+
+export const dbProbeMetrics = {
+  up: dbProbeUp,
+  latency: dbProbeLatency,
+  failures: dbProbeFailures,
+  lastSuccess: dbProbeLastSuccess,
 };
 
 /**
