@@ -949,6 +949,7 @@ describe("execution retention purge (real database)", () => {
       ["logs_plan_window", true],
       ["logs_soft_deleted", true],
       ["executions_flat_window", false],
+      ["bundle_runs", true],
       ["output_raw", true],
     ]);
     expect(await logExists(logId(ORG_ENT, "past_floor"))).toBe(true);
