@@ -98,7 +98,7 @@ const HELP = {
   tipIncrease:
     "How much more the next block offers. Example: 20 makes 3 gwei into 3.6 and then 4.32. Higher offers need more ETH in your wallet. Empty: every block gets the same offer.",
   maxFee:
-    "The highest gas price you accept, in gwei: network fee and tip together. The most gas can cost is Gas Limit x Max Fee. A block where the network fee could be higher is left out. Empty: no cap of your own. Your wallet must hold enough for the highest price, plus any ETH your call sends.",
+    "The highest gas price you accept, in gwei: network fee and tip together. The most gas can cost is Gas Limit x Max Fee. A block where the network fee could be higher is left out; if none is left, the step fails and sends nothing. Empty: no cap of your own. Your wallet must hold enough for the highest price, plus any ETH your call sends.",
   tryFor: `From 1 to ${MAX_BUNDLE_BLOCKS} blocks. One block takes about ${SECONDS_PER_BLOCK} seconds. More blocks give more chances, but your wallet is busy for longer. Empty: ${DEFAULT_BUNDLE_BLOCKS} blocks.`,
   notBefore:
     "Only for a job that opens at a known time, such as an auction that starts at 14:00. Type 2027-12-01 14:00 (your time zone), 2027-12-01 14:00Z (UTC), unix seconds, or a template. If too early would hurt, also check the time in your contract. Empty: every run starts at once.",
@@ -106,7 +106,7 @@ const HELP = {
   builders:
     "Builders are the companies that build Ethereum blocks. The more of them get your offer, the more chances you have. Each one can see your call and your fee. All: also the builders that are added later.",
   fallback:
-    "What happens when your offer is in none of these blocks. Stop: the run ends Not landed. Send publicly: if the call still works, one more try that everybody can see and trade around. It can cost gas even if you lose; Max Fee limits that. If every builder refuses the offer, the step fails and nothing is sent publicly.",
+    "What happens when your offer is in none of these blocks. Stop: the run ends Not landed. Send publicly: if the call still works, your first offer (the lowest) goes out where everybody can see it. It can land later, and it can cost gas even if you lose; Max Fee limits that. If every builder refuses the offer, the step fails and nothing is sent publicly.",
 } as const;
 
 function tryForText(
@@ -127,7 +127,7 @@ function sendAheadText(ahead: number | undefined): string | undefined {
     return;
   }
   return ahead === 0
-    ? "Starts in the first block at or after the time above."
+    ? "Never aims for a block before the time above. After a missed block slot it can start a little later."
     : `The builders get the offer up to ${ahead} ${ahead === 1 ? "block" : "blocks"} earlier.`;
 }
 
@@ -214,8 +214,8 @@ export function BundleSettingsBox({
   const notBeforePassed =
     startTime.kind === "time" && startTime.seconds * 1000 <= now;
   const fallbackValue = config[fallbackField.key];
+  // A save checks it in both modes, so a wrong one is shown in both.
   const fallbackWrong =
-    isFieldShown(fallbackField, config) &&
     !isUnset(fallbackValue) &&
     fallbackValue !== BUNDLE_FALLBACK.STOP &&
     fallbackValue !== BUNDLE_FALLBACK.PUBLIC;
@@ -238,12 +238,13 @@ export function BundleSettingsBox({
   const blocksSumText = `${BUNDLE_SETTING_LABELS.blocks} and Send ahead together: at most ${MAX_BUNDLE_BLOCKS} blocks (now ${sum}).`;
   const sumText = `Send ahead (${aheadRead}) + ${BUNDLE_SETTING_LABELS.blocks} (${blocksRead}) is ${sum}. Together they can be at most ${MAX_BUNDLE_BLOCKS}, so lower one of them.`;
   const feeErrors = bundleFeeErrors(config.priorityFeeGwei, config.maxFeeGwei);
+  const tipIsWrong =
+    increaseRead === undefined ||
+    feeErrors.priorityFee !== undefined ||
+    feeErrors.maxFee !== undefined;
   // The line follows all four values, so it waits until each can be used.
   const tipText =
-    blocksRead === undefined ||
-    increaseRead === undefined ||
-    feeErrors.priorityFee ||
-    feeErrors.maxFee
+    blocksRead === undefined || increaseRead === undefined || tipIsWrong
       ? undefined
       : bundleTipsText({
           blocks: blocksRead,
@@ -251,6 +252,7 @@ export function BundleSettingsBox({
           priorityFeeGwei: config.priorityFeeGwei,
           maxFeeGwei: config.maxFeeGwei,
           tipLimitGwei,
+          publicCopy: mode === SEND_MODE.BUNDLE_AND_PUBLIC,
         });
 
   return (
@@ -269,10 +271,15 @@ export function BundleSettingsBox({
           Bundle settings
         </h4>
         <p className="text-foreground/70 text-xs">
-          Only used when Send as is {sendModeOption(mode).shortLabel}.
+          Only used when Send as is {sendModeOption(mode).shortLabel}, except
+          Priority Fee and Max Fee: they also count if you pick something else.
         </p>
       </div>
-      <SettingsGroup icon={Coins} title="Tip">
+      <SettingsGroup
+        icon={Coins}
+        note={tipIsWrong ? undefined : "Already filled in"}
+        title="Tip"
+      >
         <FeeSetting
           disabled={disabled}
           error={feeErrors.priorityFee}
@@ -286,6 +293,7 @@ export function BundleSettingsBox({
           disabled={disabled}
           field={tipField}
           help={HELP.tipIncrease}
+          name={BUNDLE_SETTING_LABELS.tipIncreasePercent}
           onChange={(next) => onUpdateConfig(tipField.key, next)}
           text={tipText}
           unit="%"
@@ -310,6 +318,7 @@ export function BundleSettingsBox({
           disabled={disabled}
           field={blocksField}
           help={HELP.tryFor}
+          name={BUNDLE_SETTING_LABELS.blocks}
           onChange={(next) => onUpdateConfig(blocksField.key, next)}
           shared={
             overSum ? { id: blocksSumErrorId, text: blocksSumText } : undefined
@@ -330,6 +339,7 @@ export function BundleSettingsBox({
             disabled={disabled}
             field={aheadField}
             help={HELP.sendAhead}
+            name={BUNDLE_SETTING_LABELS.sendAheadBlocks}
             onChange={(next) => onUpdateConfig(aheadField.key, next)}
             shared={overSum ? { id: sumErrorId, text: sumText } : undefined}
             text={
@@ -367,7 +377,7 @@ export function BundleSettingsBox({
           value={config[buildersField.key]}
         />
         {/* Last: it acts once every block has been tried. Bundle only. */}
-        {isFieldShown(fallbackField, config) && (
+        {(fallbackWrong || isFieldShown(fallbackField, config)) && (
           <FallbackSetting
             disabled={disabled}
             field={fallbackField}

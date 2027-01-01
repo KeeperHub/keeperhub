@@ -318,3 +318,20 @@ describe("the Block builders field (multi-select)", () => {
     expect(issues).toEqual([]);
   });
 });
+
+describe("very small tips", () => {
+  it.each([
+    ["0.000000001", "0.000000001, then 0.000000001, then 0.000000001 gwei."],
+    ["0.0000001", "0.0000001, then 0.00000012, then 0.000000144 gwei."],
+    ["0.05", "0.05, then 0.06, then 0.072 gwei."],
+  ])("%s is written out, never as 1e-9", (priorityFeeGwei, says) => {
+    expect(
+      bundleTipsText({
+        blocks: 3,
+        increasePercent: 20,
+        priorityFeeGwei,
+        maxFeeGwei: "",
+      })
+    ).toBe(says);
+  });
+});

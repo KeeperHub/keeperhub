@@ -78,6 +78,7 @@ describe("dateInBrowserZone", () => {
     ["2026-12-01 14:00 UTC", "2026-12-01T14:00Z"],
     ["2026-12-01 14:00 Z", "2026-12-01T14:00Z"],
     ["2026-12-01 14:00 +01:00", "2026-12-01T14:00+01:00"],
+    ["2026-12-01 14:00:00.5 UTC", "2026-12-01T14:00:00.5Z"],
     ["2026-12-01 14:00:30 -0330", "2026-12-01T14:00:30-0330"],
     ["2026-12-01 14:00utc", "2026-12-01T14:00Z"],
     ["2026-12-01T14:00:05 GMT", "2026-12-01T14:00:05Z"],
@@ -85,5 +86,16 @@ describe("dateInBrowserZone", () => {
     vi.stubEnv("TZ", "America/New_York");
     expect(dateInBrowserZone(text)).toBe(out);
     expect(readUnixTime(out, { strict: true }).ok).toBe(true);
+  });
+
+  it("takes the later time where the clocks go back two hours", () => {
+    vi.stubEnv("TZ", "Antarctica/Troll");
+    expect(dateInBrowserZone("2027-10-31 01:00")).toBe(
+      "2027-10-31T01:00:00+00:00"
+    );
+  });
+
+  it("leaves a year below 100 as typed", () => {
+    expect(dateInBrowserZone("0050-01-01 10:00")).toBeUndefined();
   });
 });

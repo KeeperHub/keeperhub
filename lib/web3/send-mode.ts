@@ -127,7 +127,7 @@ export const SEND_MODE_OPTIONS: readonly SendModeOption[] = [
     shortLabel: "Bundle",
     description:
       "Sent only to block builders, for the next few blocks. Failing or missing those blocks normally costs no gas.",
-    hint: "The companies that build the network's blocks get your transaction privately and take the best offer. If your call would fail, for example because somebody else was first, you normally pay nothing. Rarely, a missed offer still lands later and costs gas. Builders can read your call. If it must not run late, put a deadline in it.",
+    hint: "The block builders you pick, companies that build the network's blocks, get your transaction privately for the next few blocks. They take the best offer. If your call would fail, for example because somebody else was first, you normally pay nothing. Rarely, a missed offer still lands later and costs gas. Builders can read your call. If it must not run late, put a deadline in it.",
     badge: "BUNDLE",
     ...BUNDLE_OPTION_FIELDS,
   },

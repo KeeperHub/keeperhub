@@ -7,10 +7,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 
 import "@/lib/workflow/editor/extensions";
+import { OverlayProvider } from "@/components/overlays/overlay-provider";
 import { ActionConfigRenderer } from "@/components/workflow/config/action-config-renderer";
 import { BundleSettingsBox } from "@/components/workflow/config/bundle-settings-box";
 import { bundleTipsText } from "@/lib/web3/bundles/editor-text";
 import { planTips, toGwei } from "@/lib/web3/bundles/plan";
+import { readBundleSettings } from "@/lib/web3/bundles/settings";
 import type { BundleSendMode } from "@/lib/web3/send-mode";
 import {
   setEditorBundlesEnabled,
@@ -23,6 +25,9 @@ const MODES = ["bundle", "bundle-and-public"] as const;
 const GWEI = BigInt(1_000_000_000);
 const MAX_FEE_GWEI = 10_000;
 const FUTURE = "1800000000";
+// A group's title with its note.
+const TIP_FILLED = "TipAlready filled in";
+const SENDING_FILLED = "SendingAlready filled in";
 
 let container: HTMLDivElement;
 let root: Root;
@@ -147,7 +152,7 @@ describe.each(MODES)("number settings with %s", (mode) => {
     );
     expect(text.includes("Use a whole number from")).toBe(wrong);
     if (key !== "bundleTipIncreasePercent") {
-      expect(text.includes("Already filled in")).toBe(!wrong);
+      expect(text.includes(SENDING_FILLED)).toBe(!wrong);
     }
   });
 
@@ -340,12 +345,85 @@ describe.each(MODES)("Already filled in with %s", (mode) => {
     [{ notBefore: FUTURE, bundleBlocks: "4", sendAheadBlocks: "1" }, true],
     [{ notBefore: FUTURE, bundleBlocks: "4", sendAheadBlocks: "2" }, false],
   ])("%j: %s", (config, filled) => {
-    // If not won is not used here, so a wrong one saved earlier does not count.
-    const unused = mode === "bundle-and-public" && "bundleFallback" in config;
-    expect(draw(mode, config).includes("Already filled in")).toBe(
-      filled || unused
+    const text = draw(mode, config);
+    expect(text.includes(TIP_FILLED)).toBe(true);
+    expect(text.includes(SENDING_FILLED)).toBe(filled);
+    // The page never calls a value fine that a save or a run refuses.
+    if (filled) {
+      expect(readBundleSettings(config, "save")).toMatchObject({ ok: true });
+    }
+  });
+});
+
+describe.each(MODES)("If not won with %s", (mode) => {
+  it.each([
+    [undefined, false],
+    ["", false],
+    ["stop", false],
+    ["public", false],
+    ["PUBLIC", true],
+    [" public ", true],
+    ["{{@a:A.b}}", true],
+  ])("%j, refused by a save: %s", (bundleFallback, refused) => {
+    const text = draw(mode, { bundleFallback });
+    expect(readBundleSettings({ bundleFallback }, "save").ok).toBe(!refused);
+    // Bundle and public does not use it, but shows a wrong one to be fixed.
+    expect(setting("bundleFallback") !== null).toBe(
+      refused || mode === "bundle"
+    );
+    expect(text.includes("Pick Stop or Send publicly.")).toBe(refused);
+    expect(text.includes("Your first offer, the lowest, goes out")).toBe(
+      mode === "bundle" && bundleFallback === "public"
     );
   });
+});
+
+describe.each(MODES)("the Tip group's note with %s", (mode) => {
+  it.each([
+    [{}, true],
+    [{ priorityFeeGwei: "3", maxFeeGwei: "50" }, true],
+    [{ priorityFeeGwei: "{{@a:A.b}}", maxFeeGwei: "{{@a:A.b}}" }, true],
+    [{ priorityFeeGwei: "0" }, false],
+    [{ maxFeeGwei: "abc" }, false],
+    [{ priorityFeeGwei: "5", maxFeeGwei: "2" }, false],
+    [{ bundleTipIncreasePercent: "101" }, false],
+  ])("%j: %s", (config, filled) => {
+    expect(draw(mode, config).includes(TIP_FILLED)).toBe(filled);
+  });
+});
+
+describe("the tip line: same offer, one block, Max Fee, public copy", () => {
+  const CAP =
+    "Max Fee also covers the network fee, so the tip paid can be lower.";
+  const COPY = "The public copy keeps the first tip.";
+  it.each(
+    MODES.flatMap((mode) =>
+      [0, 20].flatMap((increase) =>
+        [1, 2, 5].flatMap((blocks) =>
+          [undefined, "50", "{{@a:A.b}}"].map(
+            (maxFeeGwei) => [mode, increase, blocks, maxFeeGwei] as const
+          )
+        )
+      )
+    )
+  )(
+    "%s, +%s%%, %s blocks, Max Fee %s",
+    (mode, increase, blocks, maxFeeGwei) => {
+      const text = draw(mode, {
+        priorityFeeGwei: "3",
+        maxFeeGwei,
+        bundleTipIncreasePercent: String(increase),
+        bundleBlocks: String(blocks),
+      });
+      const rises = increase > 0 && blocks > 1;
+      expect(text.includes(CAP)).toBe(maxFeeGwei !== undefined);
+      expect(text.includes(COPY)).toBe(rises && mode === "bundle-and-public");
+      expect(text.includes("Only one block, so")).toBe(blocks === 1);
+      expect(text.includes("Every block gets the same offer.")).toBe(
+        blocks > 1 && increase === 0
+      );
+    }
+  );
 });
 
 describe.each(MODES)("Block builders with %s", (mode) => {
@@ -383,7 +461,7 @@ describe.each(MODES)("Block builders with %s", (mode) => {
       summary === "0 of 3"
     );
     expect(describedBy(button).length).toBe(missing || unreadable ? 1 : 0);
-    expect(text.includes("Already filled in")).toBe(!(missing || unreadable));
+    expect(text.includes(SENDING_FILLED)).toBe(!(missing || unreadable));
   });
 
   const UNREADABLE = [42, "titan", "{{@a:A.b}}", { a: 1 }];
@@ -453,7 +531,7 @@ describe.each(MODES)("Send ahead and Not before with %s", (mode) => {
     ["template", "{{@a:A.b}}"],
   ] as const;
   const says = [
-    "Starts in the first block at or after the time above.",
+    "Never aims for a block before the time above. After a missed block slot it can start a little later.",
     "up to 1 block earlier",
     "up to 2 blocks earlier",
     "up to 3 blocks earlier",
@@ -520,11 +598,11 @@ describe.each(MODES)("Not before with %s", (mode) => {
     const wrong =
       container.querySelector('[data-testid="time-field-notBefore-error"]') !==
       null;
-    expect(text.includes("Already filled in")).toBe(!wrong);
+    expect(text.includes(SENDING_FILLED)).toBe(!wrong);
     expect(text.includes(WAITS)).toBe(
       says.length > 0 && !wrong && !says.includes(PASSED)
     );
-    expect(text.includes("Starts in the first block at or after")).toBe(
+    expect(text.includes("Never aims for a block before the time above")).toBe(
       says.length > 0 && !wrong && !says.includes(PASSED)
     );
   });
@@ -604,6 +682,14 @@ describe("the offer line against the step's own plan", () => {
   );
 });
 
+const FIRST_HEADING: Record<string, string> = {
+  "transfer-funds": "What to send",
+  "transfer-token": "What to send",
+  "approve-token": "What to approve",
+  "write-contract": "What to call",
+  "batch-write-contract": "What to call",
+};
+
 describe("the five write steps with every Send as", () => {
   const CHAIN = {
     chainId: 1,
@@ -682,4 +768,45 @@ describe("the five write steps with every Send as", () => {
       ).toBe(isBundle);
     }
   );
+
+  it.each(
+    Object.keys(FIRST_HEADING).flatMap((step) =>
+      [true, false].map((relay) => [step, relay] as const)
+    )
+  )("%s draws its headings once, private sending here: %s", (step, relay) => {
+    setEditorSendModeChains([
+      {
+        ...CHAIN,
+        usePrivateMempoolRpc: relay,
+        bundleBuilders: relay ? BUILDERS : [],
+      },
+    ]);
+    setEditorBundlesEnabled(true);
+    act(() =>
+      root.render(
+        <OverlayProvider>
+          <ActionConfigRenderer
+            config={{ actionType: `web3/${step}`, network: "1" }}
+            fields={(findActionById(`web3/${step}`)?.configFields ?? []).filter(
+              (entry) => entry.type === "group" || entry.section !== undefined
+            )}
+            onUpdateConfig={() => undefined}
+          />
+        </OverlayProvider>
+      )
+    );
+    const starts = [
+      ...container.querySelectorAll('[data-testid="config-section"]'),
+    ];
+    expect(starts.every((start) => start.querySelector("hr"))).toBe(true);
+    // Batch Write Contract has one way to send, so Send as is hidden.
+    const hasSendAs = relay && step !== "batch-write-contract";
+    expect(
+      starts.map((start) => start.querySelector("h3")?.textContent ?? "line")
+    ).toEqual([
+      FIRST_HEADING[step],
+      ...(hasSendAs ? ["How to send it"] : []),
+      "line",
+    ]);
+  });
 });

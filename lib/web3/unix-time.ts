@@ -15,7 +15,7 @@ const NO_ZONE_RE =
   /^(\d{4}-\d{2}-\d{2})(?:[Tt ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?)?$/;
 // A date and time with UTC, or with a space before its offset.
 const SPACED_ZONE_RE =
-  /^(\d{4}-\d{2}-\d{2})[Tt ](\d{2}:\d{2}(?::\d{2})?)(?: ?(?:UTC|GMT)| Z| ([+-]\d{2}:?\d{2}))$/i;
+  /^(\d{4}-\d{2}-\d{2})[Tt ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)(?: ?(?:UTC|GMT)| Z| ([+-]\d{2}:?\d{2}))$/i;
 const OFFSET_RE = /^([+-])(\d{2}):?(\d{2})$/;
 // Digit counts of unix milliseconds, microseconds and nanoseconds, and their units per second.
 const SUBSECOND_UNITS = new Map<number, { name: string; perSecond: bigint }>([
@@ -127,7 +127,8 @@ const HALF_HOUR_MS = 30 * 60_000;
 function laterLocal(parts: number[]): Date {
   const [year, month, day, hour, minute, second] = parts;
   const first = new Date(year, month - 1, day, hour, minute, second);
-  for (const gap of [2 * HALF_HOUR_MS, HALF_HOUR_MS]) {
+  // Clocks go back one hour; two or half an hour in a few places.
+  for (const gap of [4, 2, 1].map((halves) => halves * HALF_HOUR_MS)) {
     const later = new Date(first.getTime() + gap);
     if (
       later.getHours() === first.getHours() &&
@@ -156,7 +157,8 @@ export function dateInBrowserZone(text: string): string | undefined {
   }
   const [, day, hour, minute, second = "00"] = match;
   const parts = [...day.split("-"), hour, minute, second].map(Number);
-  if (!isRealDate(parts)) {
+  // Date reads a year below 100 as 19xx.
+  if (!isRealDate(parts) || parts[0] < 100) {
     return;
   }
   // A fraction rounds up, so the time is never early.

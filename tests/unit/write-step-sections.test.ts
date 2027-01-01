@@ -14,24 +14,62 @@ function parts(actionType: string): [string, string[]][] {
   return out;
 }
 
+const SEND_AS = ["sendMode"];
+const BUNDLE = [
+  "bundleBlocks",
+  "bundleTipIncreasePercent",
+  "bundleBuilders",
+  "notBefore",
+  "sendAheadBlocks",
+  "bundleFallback",
+];
+
 describe("the parts of the five write steps", () => {
   it.each([
-    ["web3/transfer-funds", "What to send"],
-    ["web3/transfer-token", "What to send"],
-    ["web3/approve-token", "What to approve"],
-    ["web3/write-contract", "What to call"],
-    ["web3/batch-write-contract", "What to call"],
-  ])("%s: Network, %s, How to send it, then the rest", (action, first) => {
-    const found = parts(action);
-    expect(found.map(([title]) => title)).toEqual([
-      "",
-      first,
-      "How to send it",
-      "line",
-    ]);
-    expect(found[0][1]).toContain("network");
-    expect(found[1][1]).not.toContain("sendMode");
-    expect(found[2][1][0]).toBe("sendMode");
-    expect(found[3][1].at(-1)).toBe("Advanced");
-  });
+    [
+      "web3/transfer-funds",
+      "What to send",
+      ["amount", "recipientAddress"],
+      SEND_AS,
+      ["Advanced"],
+    ],
+    [
+      "web3/transfer-token",
+      "What to send",
+      ["tokenConfig", "amount", "recipientAddress"],
+      SEND_AS,
+      ["Advanced"],
+    ],
+    [
+      "web3/approve-token",
+      "What to approve",
+      ["tokenConfig", "spenderAddress", "amount"],
+      SEND_AS,
+      ["Advanced"],
+    ],
+    [
+      "web3/write-contract",
+      "What to call",
+      ["contractAddress", "abi", "abiFunction", "ethValue", "functionArgs"],
+      [...SEND_AS, ...BUNDLE],
+      ["failOnError", "Advanced"],
+    ],
+    [
+      "web3/batch-write-contract",
+      "What to call",
+      ["calls", "isolateCallFailures"],
+      SEND_AS,
+      ["failOnError", "Advanced"],
+    ],
+  ])(
+    "%s: Network, %s, How to send it, then the rest",
+    (action, title, what, how, rest) => {
+      expect(parts(action)).toEqual([
+        ["", ["network"]],
+        [title, what],
+        ["How to send it", how],
+        ["line", rest],
+      ]);
+    }
+  );
 });

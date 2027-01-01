@@ -249,7 +249,7 @@ describe("the bundle box", () => {
     );
     expect(groups).toEqual(["Tip", "Sending"]);
     expect(byTestId("bundle-settings")?.textContent).toContain(
-      "Only used when Send as is Bundle."
+      "Only used when Send as is Bundle, except Priority Fee and Max Fee: they also count if you pick something else."
     );
   });
 
@@ -503,7 +503,7 @@ const BUNDLE_AND_PUBLIC = { ...BUNDLE, sendMode: "bundle-and-public" };
 const PUBLIC_HINT =
   "Sent to the block builders and to the public mempool too, from the first target block (or Not before, when set). Only one copy can be mined. If the public copy is mined and reverts, your wallet pays its gas. Anyone can see the public copy, and it stays valid until the wallet's next transaction. Each builder sees the calldata and gets valid signed transactions.";
 const RISK_HINT =
-  "One more try that everybody can see and trade around. It can cost gas even if you lose.";
+  "Your first offer, the lowest, goes out publicly. Everybody can see it and trade around it. It can land later, and it can cost gas even if you lose.";
 
 function describedText(element: Element | null | undefined): string[] {
   return (element?.getAttribute("aria-describedby") ?? "")

@@ -196,7 +196,7 @@ describe("Not before in the bundle box", () => {
     expect(ahead?.placeholder).toBe("0");
     expect(describedBy(ahead)).toEqual([
       "blocks",
-      "Starts in the first block at or after the time above.",
+      "Never aims for a block before the time above. After a missed block slot it can start a little later.",
     ]);
     expect(boxText()).toContain("5, then 6, then 7.2 gwei.");
   });
@@ -258,8 +258,8 @@ describe("Not before in the bundle box", () => {
     );
   });
 
-  async function typeIn(text: string): Promise<void> {
-    const box = notBeforeBox();
+  async function typeIn(text: string, key = "notBefore"): Promise<void> {
+    const box = document.getElementById(key);
     await act(async () => {
       box?.focus();
       if (box) {
@@ -270,9 +270,9 @@ describe("Not before in the bundle box", () => {
     });
   }
 
-  async function leave(): Promise<void> {
+  async function leave(key = "notBefore"): Promise<void> {
     await act(async () => {
-      notBeforeBox()?.blur();
+      document.getElementById(key)?.blur();
       await new Promise((resolve) => setTimeout(resolve, 250));
     });
   }
@@ -286,6 +286,29 @@ describe("Not before in the bundle box", () => {
       "Type a date and a time"
     );
   });
+
+  it.each([
+    ["priorityFeeGwei", "0", "Use a number above 0"],
+    ["maxFeeGwei", "0.", "Use a number above 0"],
+    ["maxFeeGwei", "2", "Max Fee is below Priority Fee"],
+  ])("judges %s only once it is left: %s", async (key, text, error) => {
+    await render({ ...BUNDLE, priorityFeeGwei: "3" });
+    await typeIn(text, key);
+    expect(latest[key]).toBe(text);
+    expect(byTestId(`${key}-error`)).toBeNull();
+    await leave(key);
+    expect(byTestId(`${key}-error`)?.textContent).toContain(error);
+  });
+
+  it.each(["priorityFeeGwei", "maxFeeGwei", "notBefore"])(
+    "a click on the name of %s puts the cursor in it",
+    async (key) => {
+      await render(BUNDLE);
+      const name = document.querySelector<HTMLElement>(`label[for="${key}"]`);
+      act(() => name?.click());
+      expect(document.activeElement?.id).toBe(key);
+    }
+  );
 
   it("gives a corrected typo the browser's zone, never UTC", async () => {
     await render(BUNDLE);
@@ -387,7 +410,7 @@ describe("Send ahead", () => {
     expect(byTestId("bundleBlocks-shared-error")).toBeNull();
     expect(setting("bundleBlocks")?.getAttribute("aria-invalid")).toBeNull();
     expect(describedBy(setting("sendAheadBlocks"))[1]).toContain(
-      "Starts in the first block at or after the time above."
+      "Never aims for a block before the time above. After a missed block slot it can start a little later."
     );
   });
 

@@ -103,7 +103,17 @@ export function SettingRow({
     <div className="space-y-1.5 px-3 py-2.5">
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 touch-ui:gap-y-2.5">
         <div className="flex items-center gap-0.5">
-          <Label htmlFor={htmlFor} id={nameId}>
+          <Label
+            htmlFor={htmlFor}
+            id={nameId}
+            // A label does not focus an editable box by itself.
+            onClick={() => {
+              const target = htmlFor && document.getElementById(htmlFor);
+              if (target && target.getAttribute("contenteditable") === "true") {
+                target.focus();
+              }
+            }}
+          >
             {name}
           </Label>
           <FieldHelp name={name} text={help} />

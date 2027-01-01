@@ -14,8 +14,14 @@ function plainNumber(value: unknown): number | undefined {
     : undefined;
 }
 
+const TRAILING_ZEROS_RE = /\.?0+$/;
+
 function gwei(value: number): string {
-  return String(Number(value < 1 ? value.toPrecision(3) : value.toFixed(2)));
+  if (value >= 1) {
+    return String(Number(value.toFixed(2)));
+  }
+  // Never "1e-9": a fee has at most 9 decimals.
+  return Number(value.toPrecision(3)).toFixed(9).replace(TRAILING_ZEROS_RE, "");
 }
 
 const TEMPLATE_MARK = "{{";
@@ -56,12 +62,20 @@ export function bundleTipsText(input: {
   maxFeeGwei: unknown;
   // The network's tip limit; undefined while the network is not known.
   tipLimitGwei?: number;
+  /** Bundle and public: a copy is public from the first block on. */
+  publicCopy?: boolean;
 }): string {
-  if (input.increasePercent === 0 || input.blocks === 1) {
-    return input.blocks === 1
-      ? "Only one block, so there is no later offer to raise."
-      : "Every block gets the same offer.";
+  // Max Fee holds the whole price, so the network fee can leave less for the tip.
+  const capNote = isUnset(input.maxFeeGwei)
+    ? ""
+    : " Max Fee also covers the network fee, so the tip paid can be lower.";
+  if (input.blocks === 1) {
+    return `Only one block, so there is no later offer to raise.${capNote}`;
   }
+  if (input.increasePercent === 0) {
+    return `Every block gets the same offer.${capNote}`;
+  }
+  const endNote = `${capNote}${input.publicCopy ? " The public copy keeps the first tip." : ""}`;
   const first = plainNumber(input.priorityFeeGwei);
   const limit = input.tipLimitGwei;
   const cap = plainNumber(input.maxFeeGwei);
@@ -69,16 +83,12 @@ export function bundleTipsText(input: {
     limit === undefined
       ? "the network's tip limit"
       : `the network's tip limit of ${gwei(limit)} gwei`;
-  // Max Fee holds the whole price, so the network fee can leave less for the tip.
-  const capNote = isUnset(input.maxFeeGwei)
-    ? ""
-    : " Max Fee also covers the network fee, so the tip paid can be lower.";
   if (first === undefined) {
     const stop =
       cap !== undefined && cap <= (limit ?? cap)
         ? `your Max Fee of ${gwei(cap)} gwei`
         : limitName;
-    return `Each later block offers ${input.increasePercent}% more, up to ${stop}.${capNote}`;
+    return `Each later block offers ${input.increasePercent}% more, up to ${stop}.${endNote}`;
   }
   // As the step plans them: later tips stop at the tip limit (never below the first), then the cap.
   const tipCeiling =
@@ -106,5 +116,5 @@ export function bundleTipsText(input: {
           : ` It stops at ${limitName}.`;
     }
   }
-  return `${text}${stopNote}${capNote}`;
+  return `${text}${stopNote}${endNote}`;
 }

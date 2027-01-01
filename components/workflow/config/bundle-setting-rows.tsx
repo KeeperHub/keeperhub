@@ -46,6 +46,8 @@ export type SharedError = { id: string; text: string };
 
 type NumberSettingProps = {
   field: ActionConfigFieldBase;
+  /** The label without its unit, which the field shows. */
+  name: string;
   value: unknown;
   help: string;
   unit: string;
@@ -59,6 +61,7 @@ type NumberSettingProps = {
 /** One whole-number setting, with its unit and what it does under it. */
 export function NumberSetting({
   field,
+  name,
   value,
   help,
   unit,
@@ -106,7 +109,7 @@ export function NumberSetting({
       }
       help={help}
       htmlFor={id}
-      name={field.label}
+      name={name}
     >
       {outOfRange && (
         <p className="text-red-400 text-xs" id={errorId}>
@@ -155,25 +158,40 @@ export function FeeSetting({
   const nameId = useId();
   const unitId = useId();
   const errorId = useId();
+  // "0" on the way to "0.5" is not wrong yet, so it is judged once it is left.
+  const [typing, setTyping] = useState(false);
+  const shownError = typing ? undefined : error;
   const shown = isUnset(value) ? "" : String(value);
   return (
     <SettingRow
       control={
-        <>
+        <div
+          onBlur={(event) => {
+            if (document.activeElement !== event.target) {
+              setTyping(false);
+            }
+          }}
+        >
           <TemplateBadgeInput
-            ariaDescribedBy={error ? `${unitId} ${errorId}` : unitId}
-            ariaInvalid={error !== undefined}
+            ariaDescribedBy={shownError ? `${unitId} ${errorId}` : unitId}
+            ariaInvalid={shownError !== undefined}
             ariaLabelledBy={nameId}
-            className={cn("pr-14", error !== undefined && "border-destructive")}
+            className={cn(
+              "pr-14",
+              shownError !== undefined && "border-destructive"
+            )}
             disabled={disabled}
             id={field.key}
-            onChange={onChange}
+            onChange={(next) => {
+              setTyping(true);
+              onChange(next);
+            }}
             placeholder={field.placeholder}
             placeholderClassName="text-foreground/70"
             value={shown}
           />
           <Unit id={unitId} text="gwei" />
-        </>
+        </div>
       }
       help={help}
       htmlFor={field.key}
@@ -181,13 +199,13 @@ export function FeeSetting({
       nameId={nameId}
       wide={shown.includes(TEMPLATE_MARK)}
     >
-      {error && (
+      {shownError && (
         <p
           className="text-red-400 text-xs"
           data-testid={`${field.key}-error`}
           id={errorId}
         >
-          {error}
+          {shownError}
         </p>
       )}
     </SettingRow>
@@ -312,7 +330,8 @@ export function NotBeforeSetting({
             <>
               The step does not wait for this time. Use a Block trigger: runs
               that start too early send nothing and end Skipped, but count
-              toward your plan. See{" "}
+              toward your plan. For a one-time event, turn the workflow off
+              after you have won. See{" "}
               <a
                 className="underline hover:text-primary"
                 href={SCHEDULE_ADVICE_URL}
@@ -331,7 +350,7 @@ export function NotBeforeSetting({
 }
 
 const FALLBACK_TEXT =
-  "One more try that everybody can see and trade around. It can cost gas even if you lose.";
+  "Your first offer, the lowest, goes out publicly. Everybody can see it and trade around it. It can land later, and it can cost gas even if you lose.";
 
 /** "If not won" on Bundle: Stop (the default, also when unset) or Send publicly. */
 export function FallbackSetting({

@@ -33,6 +33,7 @@ import {
   getEditorBundlesEnabled,
 } from "@/lib/workflow/editor/send-mode-chains";
 import { valueContainsTemplate } from "@/lib/workflow/template-ref";
+import { FEE_LABELS } from "@/plugins/field-fragments";
 import {
   type ActionConfigFieldBase,
   findActionById,
@@ -352,6 +353,33 @@ function toNormalWrites(config: Record<string, unknown>): ConfigWrites {
   return writes;
 }
 
+/**
+ * The bundle's Priority Fee and Max Fee also count for the other choices, so
+ * leaving a bundle says that they stay. Sponsored sends do not use them.
+ */
+function keptFeesNotice(config: Record<string, unknown>): string | undefined {
+  const names = [
+    ["priorityFeeGwei", FEE_LABELS.priorityFee],
+    ["maxFeeGwei", FEE_LABELS.maxFee],
+  ]
+    .filter(([key]) => isConfigValueSet(config[key]))
+    .map(([, name]) => name);
+  if (!isBundleMode(editorSendMode(config)) || names.length === 0) {
+    return;
+  }
+  return names.length === 1
+    ? `${names[0]} stays set and still counts. It is under Advanced.`
+    : `${listNames(names)} stay set and still count. They are under Advanced.`;
+}
+
+/** As keptFeesNotice, for Normal: a saved Sponsor gas that is on ignores them. */
+function normalKeepsFees(config: Record<string, unknown>): string | undefined {
+  const saved = config[SPONSOR_GAS_KEY];
+  const sponsored =
+    saved !== undefined && saved !== null && resolveSponsorGas(saved);
+  return sponsored ? undefined : keptFeesNotice(config);
+}
+
 /** Picking a Send as choice. Anything but Normal turns Sponsor gas off. */
 export function pickSendMode(
   config: Record<string, unknown>,
@@ -361,7 +389,11 @@ export function pickSendMode(
   const cleared = isBundleMode(mode) ? [] : bundleOnlyClears(config);
   const clearNotice = bundleOnlyClearedNotice(cleared);
   if (mode === SEND_MODE.TRANSACTION) {
-    return changeOf(config, toNormalWrites(config), clearNotice);
+    return changeOf(
+      config,
+      toNormalWrites(config),
+      joinNotices(clearNotice, normalKeepsFees(config))
+    );
   }
   const writes = [...sendModeUpdates(mode), ...cleared];
   let sponsorNotice: string | undefined;
@@ -369,7 +401,15 @@ export function pickSendMode(
     writes.push([SPONSOR_GAS_KEY, false]);
     sponsorNotice = sendModeOption(mode).sponsorOffNotice;
   }
-  return changeOf(config, writes, joinNotices(sponsorNotice, clearNotice));
+  return changeOf(
+    config,
+    writes,
+    joinNotices(
+      sponsorNotice,
+      clearNotice,
+      isBundleMode(mode) ? undefined : keptFeesNotice(config)
+    )
+  );
 }
 
 /**
@@ -422,7 +462,8 @@ export function chooseNetwork(
     writes,
     joinNotices(
       networkChangeNotice(shown, target),
-      bundleOnlyClearedNotice(bundleOnlyClears(config))
+      bundleOnlyClearedNotice(bundleOnlyClears(config)),
+      normalKeepsFees(config)
     )
   );
   return {
