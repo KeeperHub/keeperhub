@@ -332,6 +332,9 @@ app:
     RPC_PROBE_TIMEOUT_MS:
       type: kv
       value: "5000"
+    DB_PROBE_INTERVAL_MS:
+      type: kv
+      value: "60000"
     NODE_OPTIONS:
       type: kv
       value: "--enable-source-maps --max-old-space-size=3072 --trace-warnings --trace-uncaught --trace-exit"
