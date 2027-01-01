@@ -15,7 +15,7 @@ import {
 } from "@/lib/db/schema-extensions";
 import type { Tx } from "@/lib/db/tx";
 import { logWarn } from "@/lib/logging";
-import { HOUR_MS, MINUTE_MS } from "@/lib/utils/duration";
+import { DAY_MS, HOUR_MS, MINUTE_MS } from "@/lib/utils/duration";
 import {
   firstBlockPast,
   laggedMinedCount,
@@ -135,6 +135,9 @@ async function oursAt(
 
 type OtherUse = Extract<NonceUse, { kind: "other" }>;
 
+/** A mined count at an old block could not be read: the node keeps old state for a while only. */
+class OldStateMissing extends Error {}
+
 /**
  * Who used the nonce, found on chain: the hash the wallet's record was confirmed
  * with, read back as mined from this wallet at this nonce; else the block in which
@@ -162,17 +165,21 @@ async function otherUse(
       return { kind: "other", hash: confirmedHash.toLowerCase() };
     }
   }
+  const low = Math.max(0, range.from);
+  const high = range.to;
   const countAt = async (block: number): Promise<number> => {
     if (Date.now() >= deadline) {
       throw new Error("out of time");
     }
-    const count = await read((provider) =>
-      provider.getTransactionCount(wallet, block)
-    );
-    return count.value;
+    try {
+      const count = await read((provider) =>
+        provider.getTransactionCount(wallet, block)
+      );
+      return count.value;
+    } catch (error) {
+      throw block < high ? new OldStateMissing() : error;
+    }
   };
-  const low = Math.max(0, range.from);
-  const high = range.to;
   if (
     high <= low ||
     (await countAt(low)) > key.nonce ||
@@ -268,7 +275,7 @@ function landedColumns(
   };
 }
 
-/** The public copy this row's own run sent at the nonce, if one went out. */
+/** The public copy this row's own step sent at the nonce, if one went out. */
 function publicHashOf(
   row: BundleStepRun,
   pending: PendingRow | undefined
@@ -277,7 +284,8 @@ function publicHashOf(
     return row.publicHash;
   }
   const copies = (pending?.bundleRuns ?? []).flatMap((run) =>
-    run.executionId === row.executionId &&
+    row.ref !== null &&
+    hashesOfStep([run], row.ref).length > 0 &&
     run.public &&
     run.public.accepted !== false &&
     row.hashes.includes(run.public.hash.toLowerCase())
@@ -343,14 +351,14 @@ async function noteLanding(
 
 /**
  * The one row that pays for the mined hash, and wins with it: a closed row that
- * has it, else of the open rows that signed it the one that offered it for its
- * block, then the one whose step saw it land, then the oldest. `settleLateLanding`
- * credits the run that lists the landing for the same reason; `ownerOf` knows
- * only the signers, so there the oldest is the best guess.
+ * has it, else the best of the open rows that signed it, by the signs below.
+ * `settleLateLanding` credits the run that lists the landing for the same reason;
+ * `ownerOf` knows only the signers, so there the oldest is the best guess.
  */
 function payerOf(
   rows: readonly BundleStepRun[],
-  mined: MinedHash
+  mined: MinedHash & { blockNumber: number },
+  pending: PendingRow | undefined
 ): BundleStepRun | undefined {
   const hash = mined.hash.toLowerCase();
   const closed = rows.find(
@@ -359,17 +367,24 @@ function payerOf(
   if (closed) {
     return closed;
   }
-  const rank = (row: BundleStepRun): number => {
-    const offered = row.blocks.some(
-      (block) =>
-        block.number === mined.blockNumber && block.hash.toLowerCase() === hash
-    );
-    return (
-      (offered ? 4 : 0) +
-      (row.landedHash === hash ? 2 : 0) +
-      (sawLanding(row) ? 1 : 0)
-    );
-  };
+  // A run cut off before its blocks were stored offered it for any block up to its last.
+  const offered = (row: BundleStepRun): boolean =>
+    row.blocks.length === 0
+      ? mined.blockNumber <= (row.lastTargetBlock ?? 0)
+      : row.blocks.some(
+          (block) =>
+            block.number === mined.blockNumber &&
+            block.hash.toLowerCase() === hash
+        );
+  // Strongest sign first; each outweighs all that follow.
+  const rank = (row: BundleStepRun): number =>
+    [
+      offered(row),
+      row.landedHash === hash,
+      sawLanding(row),
+      publicHashOf(row, pending) === hash,
+      isUndecided(row),
+    ].reduce((sum, sign) => sum * 2 + Number(sign), 0);
   // The sort is stable and the rows come oldest first.
   return rows
     .filter((row) => row.reserveOpen && row.hashes.includes(hash))
@@ -393,7 +408,8 @@ async function closeNonce(
     const rows = await lockedRows(tx, key, pending);
     const usedBy =
       use.kind === "ours" ? use.mined.hash.toLowerCase() : use.hash;
-    const payer = use.kind === "ours" ? payerOf(rows, use.mined) : undefined;
+    const payer =
+      use.kind === "ours" ? payerOf(rows, use.mined, pending) : undefined;
     for (const row of rows) {
       if (!row.reserveOpen) {
         continue;
@@ -417,7 +433,8 @@ async function closeNonce(
 
 /**
  * Takes back landings whose block was replaced: a few blocks on, the nonce is still
- * unused after it. One whose block was never read is at its last target at the latest.
+ * unused after it. A bundle whose block was never read is at its last target at the
+ * latest; a public copy can land later, so it waits for the nonce.
  */
 async function clearLostLandings(
   read: Reader,
@@ -425,7 +442,8 @@ async function clearLostLandings(
   rows: readonly BundleStepRun[]
 ): Promise<void> {
   const blockOf = (row: BundleStepRun): number | null =>
-    row.landedBlock ?? (sawLanding(row) ? row.lastTargetBlock : null);
+    row.landedBlock ??
+    (sawLanding(row) && row.publicHash === null ? row.lastTargetBlock : null);
   const landed = rows.filter((row) => blockOf(row) !== null);
   if (landed.length === 0) {
     return;
@@ -499,6 +517,12 @@ export async function settleNonce(
   if (hashes.length === 0) {
     return "unread";
   }
+  // A closed row's landing was proved blocks deep: it used the nonce.
+  const settled = all.find((row) => !row.reserveOpen && row.landedHash);
+  if (settled) {
+    await closeNonce(key, { kind: "other", hash: settled.landedHash }, pending);
+    return "closed";
+  }
   const read = options.read ?? (await platformReader(key.chainId));
   const count = options.minedCount
     ? await options.minedCount(read)
@@ -522,7 +546,7 @@ export async function settleNonce(
   if (!(mined || complete)) {
     return "unread";
   }
-  let use: NonceUse | "ours" | undefined;
+  let use: NonceUse | "ours" | "no-old-state" | undefined;
   if (mined) {
     use = await oursAt(read, mined);
   } else {
@@ -530,35 +554,37 @@ export async function settleNonce(
     use = await searchOtherUse(read, key, rows, pending, ours, deadline);
     // A landing of ours is on record: a receipt that is missing now does not undo it.
     const landedBefore =
-      all.some((row) => row.landedHash !== null) ||
+      rows.some(sawLanding) ||
       (pending?.status === "confirmed" &&
         ours.has(pending.txHash.toLowerCase()));
-    // No block could be read for it (a node keeps old state for a while only): the rule for a replaced bundle row decides.
+    const lastAt = Math.max(...rows.map((row) => row.lastAt.getTime()));
+    const searchGaveUp =
+      use === "no-old-state" || (!use && Date.now() - lastAt > DAY_MS);
+    // The search will not get further: old state is gone, or a day of tries failed. Then the rule for a replaced bundle row decides.
     if (
-      !(use || landedBefore) &&
+      searchGaveUp &&
+      !landedBefore &&
       Date.now() < deadline &&
       provedReplaced({
         scanComplete: complete,
         nonceEndpointOnly: oneEndpoint,
         minedCount: count.value,
         nonce: key.nonce,
-        submittedAt: new Date(
-          Math.max(...rows.map((row) => row.lastAt.getTime()))
-        ),
+        submittedAt: new Date(lastAt),
         now: Date.now(),
       })
     ) {
       use = { kind: "other", hash: null };
     }
   }
-  if (!use || use === "ours") {
+  if (!use || typeof use === "string") {
     return "unread";
   }
   await closeNonce(key, use, pending);
   return "closed";
 }
 
-/** The search for another use near the rows' blocks; undefined when it cannot tell, a failed read included. */
+/** The search for another use near the rows' blocks; undefined when it cannot tell, any other failed read included. */
 async function searchOtherUse(
   read: Reader,
   key: NonceKey,
@@ -566,7 +592,7 @@ async function searchOtherUse(
   pending: PendingRow | undefined,
   ours: ReadonlySet<string>,
   deadline: number
-): Promise<OtherUse | "ours" | undefined> {
+): Promise<OtherUse | "ours" | "no-old-state" | undefined> {
   const targets = rows.flatMap((row) => [
     ...row.blocks.map((each) => each.number),
     ...(row.lastTargetBlock === null ? [] : [row.lastTargetBlock]),
@@ -585,8 +611,8 @@ async function searchOtherUse(
       ours,
       deadline
     );
-  } catch {
-    return;
+  } catch (error) {
+    return error instanceof OldStateMissing ? "no-old-state" : undefined;
   }
 }
 
