@@ -42,6 +42,7 @@ import {
   RETENTION_EPOCH,
   setPurgeWatermark,
 } from "@/lib/retention/progress";
+import { purgeBundleRuns } from "@/lib/retention/purge-bundle-runs";
 import { SECOND_MS } from "@/lib/utils/duration";
 
 /**
@@ -134,7 +135,8 @@ export type RetentionPassName =
   | "logs_plan_window"
   | "output_raw"
   | "logs_soft_deleted"
-  | "executions_flat_window";
+  | "executions_flat_window"
+  | "bundle_runs";
 
 /** Per-window detail, so a dry run can be read as a pre-flight check. */
 export type RetentionWindowReport = {
@@ -217,7 +219,7 @@ class RunBudget {
 /**
  * KEEP-1042: delete aged workflow execution data on a schedule.
  *
- * Five passes, deliberately ordered child-before-parent because every foreign
+ * Six passes, deliberately ordered child-before-parent because every foreign
  * key into `workflow_executions` is ON DELETE NO ACTION -- nothing cascades, so
  * a parent delete with a surviving child simply fails. The one exception is
  * `workflow_step_claims`, which is ephemeral coordination state rather than
@@ -292,6 +294,17 @@ export async function runRetentionPurge(
   );
   passes.push(await purgeSoftDeletedLogs(config, now, budget));
   passes.push(await purgeExecutionsPastFlatWindow(config, now, budget));
+  passes.push({
+    pass: "bundle_runs",
+    ...(await purgeBundleRuns({
+      windows: schedule.windows,
+      deferred,
+      now,
+      batchSize: config.batchSize,
+      dryRun: config.dryRun,
+      isExhausted: () => budget.exhausted,
+    })),
+  });
   // output_raw last. It carries by far the largest backlog and can spend the
   // whole budget for many runs in a row, and it is the one pass whose dry run
   // walks pages rather than counting in one statement, so a dry run can spend

@@ -46,6 +46,10 @@ vi.mock("@/lib/db/schema-extensions", () => ({
   organizationSubscriptions: {},
   paygPayments: {},
 }));
+// Plain SQL against the real database: tests/db/bundle-runs.db.test.ts.
+vi.mock("@/lib/retention/purge-bundle-runs", () => ({
+  purgeBundleRuns: async () => ({ rows: 0, budgetExhausted: false }),
+}));
 vi.mock("@/lib/db/schema-feedback", () => ({ feedback: {} }));
 vi.mock("@/lib/db/schema-payments", () => ({ workflowPayments: {} }));
 vi.mock("@/lib/billing/plans", () => ({
@@ -344,6 +348,7 @@ describe("runRetentionPurge", () => {
       "logs_plan_window",
       "logs_soft_deleted",
       "executions_flat_window",
+      "bundle_runs",
       // Last: its backlog, and its dry-run walk, can spend the whole budget.
       "output_raw",
     ]);
@@ -1246,6 +1251,7 @@ describe("runRetentionPurge", () => {
       ["logs_plan_window", 0, false],
       ["logs_soft_deleted", 3, false],
       ["executions_flat_window", 1, false],
+      ["bundle_runs", 0, false],
       ["output_raw", 2, true],
     ]);
     expect(state.writes).toEqual([]);
