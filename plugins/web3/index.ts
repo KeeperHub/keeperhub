@@ -1523,7 +1523,7 @@ const web3Plugin: IntegrationPlugin = {
         {
           field: "eventCount",
           description:
-            "Number of events returned. Counts events matching the indexed argument filter when one is set, not every occurrence of the event. With multiple events or a contract address list, counts the merged list.",
+            "Number of events returned. Counts events matching the indexed argument filter and Keep Events Where conditions when set, not every occurrence of the event. With multiple events or a contract address list, counts the merged list.",
         },
         {
           field: "error",
@@ -1609,6 +1609,16 @@ const web3Plugin: IntegrationPlugin = {
           abiEventField: "eventName",
           helpTip:
             "Optional. Filters at the RPC, so only matching logs are fetched. Only indexed parameters can be filtered this way. Omit a parameter to match any value for it.",
+          showWhen: { field: "queryMode", notEquals: "multiple" },
+        },
+        {
+          key: "argConditions",
+          label: "Keep Events Where",
+          type: "template-textarea",
+          rows: 3,
+          placeholder: '[{"arg": "value", "op": ">=", "value": "500000000000"}]',
+          helpTip:
+            "Optional. A JSON array of conditions, all of which must match. Works on any parameter, indexed or not, and is checked on each event as it is read, so only matching events are returned and count toward the step output limit. op is one of ==, !=, >, >=, <, <=; integers support every op, other types only == and !=. Integer values are in the token's smallest unit.",
           showWhen: { field: "queryMode", notEquals: "multiple" },
         },
         {

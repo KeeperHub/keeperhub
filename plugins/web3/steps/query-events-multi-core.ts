@@ -5,6 +5,10 @@ import { ethers } from "ethers";
 import type { RpcProviderManager } from "@/lib/rpc/providers";
 import { getErrorMessage } from "@/lib/utils";
 import type { BlockRange } from "./block-range-helpers";
+import {
+  buildArgConditions,
+  type EventArgPredicate,
+} from "./event-arg-condition-core";
 import { buildEventArgTopics } from "./event-arg-filter-core";
 import {
   type DecodedEvent,
@@ -33,6 +37,8 @@ export type ResolvedEventQuery = {
   iface: ethers.Interface;
   // Compiled indexed-argument filter, or null for every occurrence.
   topics: (string | null)[] | null;
+  // Conditions on decoded args; a log that fails them is dropped as it is read.
+  keep?: EventArgPredicate | null;
 };
 
 export type LogQueryPlan = LogQueryFilter & {
@@ -233,6 +239,7 @@ type AddressListInput = {
   abi?: unknown;
   eventName?: unknown;
   eventArgs?: unknown;
+  argConditions?: unknown;
 };
 
 /** One event on a run-time list of contracts, resolved into one query per distinct address. */
@@ -260,6 +267,13 @@ export function parseAddressListQuery(
   if (!topicResult.success) {
     return fail(topicResult.error);
   }
+  const conditionResult = buildArgConditions(
+    input.argConditions,
+    resolved.fragment
+  );
+  if (!conditionResult.success) {
+    return fail(conditionResult.error);
+  }
   return {
     success: true,
     queries: normalized.addresses.map((contractAddress) => ({
@@ -267,6 +281,7 @@ export function parseAddressListQuery(
       fragment: resolved.fragment,
       iface: resolved.iface,
       topics: topicResult.topics,
+      keep: conditionResult.keep,
     })),
   };
 }
@@ -364,13 +379,17 @@ function decodeLog(
     // Same signature but a different indexed layout than this ABI declares.
     return;
   }
+  const args = decodeEventArgs(values, query.fragment);
+  if (query.keep && !query.keep(args)) {
+    return;
+  }
   return {
     contractAddress: log.address,
     eventName: query.fragment.name,
     blockNumber: log.blockNumber,
     transactionHash: log.transactionHash,
     logIndex: log.index,
-    args: decodeEventArgs(values, query.fragment),
+    args,
   };
 }
 
