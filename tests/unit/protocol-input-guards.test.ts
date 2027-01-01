@@ -104,6 +104,76 @@ describe("protocol input guards", () => {
     }
   });
 
+  // SwapRouter02 rewrites address(2) to itself; its public sweepToken can then
+  // let anyone take the output. Address(1) is safely rewritten to the caller.
+  it("guards unsafe recipients and zero amountIn on uniswap swaps", () => {
+    const routerSelfSentinel = "0x0000000000000000000000000000000000000002";
+    const callerSentinel = "0x0000000000000000000000000000000000000001";
+    const routerAddress = uniswapDef.contracts.swapRouter.addresses["1"];
+    for (const functionName of ["exactInputSingle", "exactOutputSingle"]) {
+      expect(
+        checkProtocolInputGuards(
+          "uniswap",
+          functionName,
+          { recipient: callerSentinel },
+          { network: "1" }
+        ).ok,
+        `${functionName} caller sentinel`
+      ).toBe(true);
+      for (const [recipient, expectedError] of [
+        [routerSelfSentinel, "address(2)"],
+        [routerAddress, "swap router itself"],
+        [ZERO, "zero address"],
+      ] as const) {
+        const result = checkProtocolInputGuards(
+          "uniswap",
+          functionName,
+          { recipient },
+          { network: "1" }
+        );
+        expect(result.ok, `${functionName} recipient ${recipient}`).toBe(false);
+        if (!result.ok) {
+          expect(result.field).toBe("recipient");
+          expect(result.error).toContain(expectedError);
+        }
+      }
+    }
+    for (const amountIn of [
+      "0",
+      "-0",
+      "+0",
+      "0b0",
+      "0o0",
+      "-0x0",
+      "0x0",
+      0,
+      BigInt(0),
+    ]) {
+      const result = checkProtocolInputGuards("uniswap", "exactInputSingle", {
+        recipient: WALLET,
+        amountIn,
+      });
+      expect(result.ok, `amountIn ${String(amountIn)}`).toBe(false);
+      if (!result.ok) {
+        expect(result.field).toBe("amountIn");
+        expect(result.error).toContain("Amount In cannot be zero");
+      }
+    }
+    // Empty input is not a zero amount; the encoder rejects it with its own message.
+    expect(
+      checkProtocolInputGuards("uniswap", "exactInputSingle", {
+        recipient: WALLET,
+        amountIn: "",
+      }).ok
+    ).toBe(true);
+    expect(
+      checkProtocolInputGuards("uniswap", "exactInputSingle", {
+        recipient: WALLET,
+        amountIn: "1",
+      }).ok
+    ).toBe(true);
+  });
+
   it("does not fire on other functions or other protocols", () => {
     expect(
       checkProtocolInputGuards("uniswap", "decreaseLiquidity", {
@@ -131,6 +201,67 @@ describe("direct-execute route arguments", () => {
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.field).toBe("recipient");
+    }
+  });
+
+  it("rejects unsafe recipients and zero amountIn before encoding a swap", () => {
+    const input = {
+      tokenIn: WALLET,
+      tokenOut: "0x0000000000000000000000000000000000000003",
+      fee: "3000",
+      recipient: "0x0000000000000000000000000000000000000002",
+      amountIn: "1",
+      amountOutMinimum: "0",
+      sqrtPriceLimitX96: "0",
+    };
+    const unsafeRecipient = buildProtocolFunctionArgs(
+      input,
+      "uniswap",
+      "swapRouter",
+      "exactInputSingle",
+      "1"
+    );
+    expect(unsafeRecipient.ok).toBe(false);
+    if (!unsafeRecipient.ok) {
+      expect(unsafeRecipient.field).toBe("recipient");
+      expect(unsafeRecipient.error).toContain("address(2)");
+    }
+
+    const zeroAmount = buildProtocolFunctionArgs(
+      { ...input, recipient: WALLET, amountIn: "-0" },
+      "uniswap",
+      "swapRouter",
+      "exactInputSingle",
+      "1"
+    );
+    expect(zeroAmount.ok).toBe(false);
+    if (!zeroAmount.ok) {
+      expect(zeroAmount.field).toBe("amountIn");
+      expect(zeroAmount.error).toContain("Amount In cannot be zero");
+    }
+  });
+
+  it("allows address(1) through direct-execute swap args", () => {
+    const input = {
+      tokenIn: WALLET,
+      tokenOut: "0x0000000000000000000000000000000000000003",
+      fee: "3000",
+      recipient: "0x0000000000000000000000000000000000000001",
+      amountIn: "1",
+      amountOutMinimum: "0",
+      sqrtPriceLimitX96: "0",
+    };
+    const result = buildProtocolFunctionArgs(
+      input,
+      "uniswap",
+      "swapRouter",
+      "exactInputSingle",
+      "1"
+    );
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(JSON.parse(result.functionArgs ?? "[]")[3]).toBe(input.recipient);
     }
   });
 
