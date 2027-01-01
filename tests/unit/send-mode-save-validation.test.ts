@@ -852,22 +852,18 @@ describe("Send as Bundle at save", () => {
   });
 
   it.each([
-    [{ bundleBlocks: 0 }, "bundleBlocks", "Target blocks (bundleBlocks)"],
-    [{ bundleBlocks: "6" }, "bundleBlocks", "Target blocks (bundleBlocks)"],
-    [
-      { bundleBlocks: "{{@n:N.x}}" },
-      "bundleBlocks",
-      "Target blocks (bundleBlocks)",
-    ],
+    [{ bundleBlocks: 0 }, "bundleBlocks", "Try for (bundleBlocks)"],
+    [{ bundleBlocks: "6" }, "bundleBlocks", "Try for (bundleBlocks)"],
+    [{ bundleBlocks: "{{@n:N.x}}" }, "bundleBlocks", "Try for (bundleBlocks)"],
     [
       { bundleTipIncreasePercent: 101 },
       "bundleTipIncreasePercent",
-      "Tip increase per block (%) (bundleTipIncreasePercent)",
+      "Tip increase per block (bundleTipIncreasePercent)",
     ],
     [
       { bundleBuilders: "titan" },
       "bundleBuilders",
-      "Builders (bundleBuilders)",
+      "Block builders (bundleBuilders)",
     ],
   ])("refuses %j on its own field", async (config, field, label) => {
     enable();
@@ -892,12 +888,12 @@ describe("Send as Bundle at save", () => {
     [
       { notBefore: 1_796_126_400, bundleBlocks: 4, sendAheadBlocks: 2 },
       "sendAheadBlocks",
-      "Send ahead (2) + Target blocks (4) is 6. Together they can be at most 5, so lower one of them",
+      "Send ahead (2) + Try for (4) is 6. Together they can be at most 5, so lower one of them",
     ],
     [
       { sendAheadBlocks: "{{@n:N.x}}" },
       "sendAheadBlocks",
-      "Send ahead (blocks) (sendAheadBlocks)",
+      "Send ahead (sendAheadBlocks)",
     ],
   ])("refuses Not before / Send ahead %j", async (config, field, text) => {
     enable();
@@ -1088,7 +1084,7 @@ describe("Send as Bundle at save", () => {
     expect(result.issues).toHaveLength(1);
     expect(result.issues[0]).toMatchObject({ field: "bundleFallback" });
     expect(result.issues[0].message).toContain(
-      'If not included (bundleFallback) must be "stop" or "public"'
+      'If not won (bundleFallback) must be "stop" or "public"'
     );
   });
 
@@ -1097,18 +1093,18 @@ describe("Send as Bundle at save", () => {
     [{ sendMode: "private-relay", bundleFallback: "stop" }],
     [{ bundleFallback: "public" }],
   ])(
-    "refuses If not included on a step not sent as a bundle: %j",
+    "refuses If not won on a step not sent as a bundle: %j",
     async (config) => {
       const result = await check([write("a", { network: "1", ...config })]);
       expect(result.issues).toHaveLength(1);
       expect(result.issues[0]).toMatchObject({ field: "bundleFallback" });
       expect(result.issues[0].message).toBe(
-        'If not included (bundleFallback) only works with Send as: Bundle (sendMode: "bundle"). Clear it, or set Send as to Bundle.'
+        'If not won (bundleFallback) only works with Send as: Bundle (sendMode: "bundle"). Clear it, or set Send as to Bundle.'
       );
     }
   );
 
-  it("checks a bundle step again when only If not included changed", async () => {
+  it("checks a bundle step again when only If not won changed", async () => {
     vi.stubEnv("BUNDLE_SEND_ROLLOUT", "off");
     const saved = write("a", {
       network: "1",
@@ -1268,7 +1264,7 @@ describe("Send as Bundle at save", () => {
     const result = await check([bundle({ bundleBuilders: [long] })]);
     expect(result.issues).toHaveLength(1);
     expect(result.issues[0].message).toBe(
-      "Builders (bundleBuilders) must be a list of up to 16 builder names (lowercase letters, digits and hyphens, starting with a letter or digit, up to 32 characters each), with no templates."
+      "Block builders (bundleBuilders) must be a list of up to 16 builder names (lowercase letters, digits and hyphens, starting with a letter or digit, up to 32 characters each), with no templates."
     );
   });
 

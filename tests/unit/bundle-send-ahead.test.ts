@@ -126,7 +126,7 @@ describe("planSendAhead", () => {
     });
   });
 
-  it("never targets past latest + 5 with Send ahead + Target blocks at 5", () => {
+  it("never targets past latest + 5 with Send ahead + Try for at 5", () => {
     for (let notBefore = T - 50; notBefore < T + 200; notBefore++) {
       for (const [sendAhead, blocks] of [
         [0, 5],
@@ -406,7 +406,7 @@ describe("readBundleSettings: Not before and Send ahead", () => {
     ).toMatchObject({ settings: { sendAhead: { blocks: 0 } } });
   });
 
-  it("refuses Send ahead + Target blocks above 5, naming both", () => {
+  it("refuses Send ahead + Try for above 5, naming both", () => {
     expect(
       readBundleSettings({
         notBefore: 1_796_126_400,
@@ -417,9 +417,9 @@ describe("readBundleSettings: Not before and Send ahead", () => {
       ok: false,
       field: "sendAheadBlocks",
       error:
-        "Send ahead (2) + Target blocks (4) is 6. Together they can be at most 5, so lower one of them (sendAheadBlocks, bundleBlocks).",
+        "Send ahead (2) + Try for (4) is 6. Together they can be at most 5, so lower one of them (sendAheadBlocks, bundleBlocks).",
     });
-    // Unset Send ahead reads as 0, so 5 Target blocks fit.
+    // Unset Send ahead reads as 0, so 5 Try for fit.
     expect(
       readBundleSettings({ notBefore: 1_796_126_400, bundleBlocks: 5 }).ok
     ).toBe(true);

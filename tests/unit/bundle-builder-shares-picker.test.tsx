@@ -69,6 +69,7 @@ function Harness({
       builderShares={shares}
       builders={BUILDERS}
       config={config}
+      mode="bundle"
       onUpdateConfig={(key, value) => {
         writes.push(value);
         setConfig((current) => ({ ...current, [key]: value }));
@@ -134,7 +135,7 @@ async function click(list: HTMLElement, name: string): Promise<void> {
   });
 }
 
-describe("builder shares in the Builders picker", () => {
+describe("builder shares in the Block builders picker", () => {
   it("sorts the rows by share, with one share per builder and its via rows after it", async () => {
     await render({});
     expect(rows(await open())).toEqual([
@@ -176,14 +177,14 @@ describe("builder shares in the Builders picker", () => {
     });
   });
 
-  it("ties the caption to the field and to the open list", async () => {
+  it("ties the caption to the open list", async () => {
     await render({});
+    expect(byTestId("bundle-builders-note")).toBeNull();
+    const list = await open();
     const note = byTestId("bundle-builders-note");
     expect(note?.textContent).toBe(
       "Measured on 28 Nov 2026 (UTC). Share of blocks each builder built, from a sample of one day's blocks; not a chance of inclusion."
     );
-    expect(trigger()?.getAttribute("aria-describedby")).toBe(note?.id);
-    const list = await open();
     expect(
       list.querySelector("fieldset")?.getAttribute("aria-describedby")
     ).toBe(note?.id);
@@ -250,6 +251,7 @@ describe("builder shares in the Builders picker", () => {
       measuredAt: new Date(NOW - days * DAY).toISOString(),
     });
     await render({}, old(3));
+    await open();
     expect(byTestId("bundle-builders-note")?.textContent).toMatch(
       /^Measured on 25 Nov 2026 \(UTC\), may be out of date\. Share of blocks/
     );
@@ -259,20 +261,22 @@ describe("builder shares in the Builders picker", () => {
     });
     root = createRoot(container);
     await render({}, old(31));
+    const list = await open();
     expect(byTestId("bundle-builders-note")?.textContent).toBe(
       "Block shares are not available."
     );
-    expect(rows(await open()).map(([, detail]) => detail)).toEqual(
+    expect(rows(list).map(([, detail]) => detail)).toEqual(
       BUILDERS.map(() => "")
     );
   });
 
   it("says when nothing is measured, in config order", async () => {
     await render({}, null);
+    const list = await open();
     expect(byTestId("bundle-builders-note")?.textContent).toBe(
       "Block shares are not available."
     );
-    expect(rows(await open()).map(([name]) => name)).toEqual([
+    expect(rows(list).map(([name]) => name)).toEqual([
       "Flashbots",
       "BuilderNet",
       "Titan",

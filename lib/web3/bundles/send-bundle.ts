@@ -1355,7 +1355,7 @@ async function settleUsedElsewhere(
 }
 
 /**
- * "Send publicly if still needed" on a first miss: one send check, then the lowest-tip copy goes out on a pass with two
+ * "Send publicly" on a first miss: one send check, then the lowest-tip copy goes out on a pass with two
  * slots left; a copy not sent drops the nonce only once confirmMiss confirms the miss.
  */
 async function missWithFallback(

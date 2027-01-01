@@ -206,9 +206,7 @@ describe("Send as field", () => {
     await render(WRITE);
     expect(field()?.textContent).toContain("Send as");
     expect(field()?.textContent).toContain("Normal transaction");
-    expect(field()?.textContent).toContain(
-      "Sent to the public mempool. Can be sponsored."
-    );
+    expect(field()?.textContent).toContain("How to send it");
   });
 
   it("is hidden when only Normal applies", async () => {

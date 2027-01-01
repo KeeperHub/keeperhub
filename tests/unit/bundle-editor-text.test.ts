@@ -18,143 +18,61 @@ import { validateWorkflowActionConfigs } from "@/lib/workflow/validation/action-
 import { getIntegration } from "@/plugins/registry";
 
 describe("bundleTipsText", () => {
-  const RAISED =
-    " Later tips stop at the network's tip limit. The step raises its fee cap to pay them, up to";
-
-  it("with Max Fee empty, lists each block's tip as paid and the 10,000 gwei ceiling", () => {
-    expect(
-      bundleTipsText({
-        blocks: 5,
-        increasePercent: 50,
-        priorityFeeGwei: "1",
-        maxFeeGwei: "",
-      })
-    ).toBe(
-      `Tips: 1, 1.5, 2.25, 3.38 and 5.06 gwei, from Priority Fee in Advanced.${RAISED} 10,000 gwei, and the wallet must hold Gas Limit x that cap.`
-    );
-  });
-
-  it("with Not before set, counts the tips from the first allowed block", () => {
-    const text = (fromFirstAllowed: boolean, priorityFeeGwei: string) =>
-      bundleTipsText({
-        blocks: 3,
-        increasePercent: 20,
-        priorityFeeGwei,
-        maxFeeGwei: "",
-        fromFirstAllowed,
-      });
-    expect(text(true, "5")).toMatch(
-      /^Tips: 5, 6 and 7\.2 gwei, from Priority Fee in Advanced, counted from the first allowed block\. /
-    );
-    expect(text(true, "")).toContain(
-      "(or the network's default), counted from the first allowed block, so the last block's tip"
-    );
-    expect(text(false, "5")).not.toContain("first allowed block");
-  });
-
-  it("with Max Fee set, caps the tips there and says a tip is paid only up to what it leaves", () => {
-    expect(
-      bundleTipsText({
-        blocks: 2,
-        increasePercent: 100,
-        priorityFeeGwei: 1,
-        maxFeeGwei: "1.5",
-      })
-    ).toBe(
-      `Tips: 1 and 1.5 gwei, from Priority Fee in Advanced.${RAISED} Max Fee, and the wallet must hold Gas Limit x that cap. A tip is paid only up to what the 1.5 gwei Max Fee leaves above the base fee.`
-    );
-  });
-
-  it("never lists a tip above the highest Max Fee", () => {
-    expect(
-      bundleTipsText({
-        blocks: 3,
-        increasePercent: 100,
-        priorityFeeGwei: "4000",
-        maxFeeGwei: "",
-      })
-    ).toContain("Tips: 4000, 8000 and 10000 gwei");
-  });
-
-  it("describes the rule when Priority Fee is not a plain number", () => {
-    expect(
-      bundleTipsText({
-        blocks: 3,
-        increasePercent: 0,
-        priorityFeeGwei: "",
-        maxFeeGwei: undefined,
-      })
-    ).toBe(
-      "Every block gets the same tip: Priority Fee in Advanced, or the network's default."
-    );
-    expect(
-      bundleTipsText({
-        blocks: 3,
-        increasePercent: 10,
-        priorityFeeGwei: "{{@n:N.tip}}",
-        maxFeeGwei: "20",
-      })
-    ).toBe(
-      `Each later block's tip is 10% higher than the one before, starting from Priority Fee in Advanced (or the network's default), so the last block's tip is up to 1.21x the first.${RAISED} Max Fee, and the wallet must hold Gas Limit x that cap. A tip is paid only up to what the 20 gwei Max Fee leaves above the base fee.`
-    );
-  });
-
-  it("stops listed tips at the network's tip limit, as the step plans them", () => {
-    const limited = bundleTipsText({
-      blocks: 4,
-      increasePercent: 100,
-      priorityFeeGwei: "1",
-      maxFeeGwei: "",
-      tipLimitGwei: 3,
-    });
-    expect(limited).toContain("Tips: 1, 2, 3 and 3 gwei");
-    expect(limited).toContain(
-      "Later tips stop at the network's tip limit (3 gwei on this network)."
-    );
-    // A Priority Fee above the limit keeps the first tip for every block, and the line says so.
-    const above = bundleTipsText({
+  const text = (over: Partial<Parameters<typeof bundleTipsText>[0]>): string =>
+    bundleTipsText({
       blocks: 3,
-      increasePercent: 50,
-      priorityFeeGwei: "8",
+      increasePercent: 20,
+      priorityFeeGwei: "3",
       maxFeeGwei: "",
-      tipLimitGwei: 5,
+      ...over,
     });
-    expect(above).toContain("Tips: 8, 8 and 8 gwei");
-    expect(above).toContain(
-      "Later tips stay at your Priority Fee, which is above the network's tip limit (5 gwei on this network)."
+
+  it("lists what each block offers", () => {
+    expect(text({})).toBe("3, then 3.6, then 4.32 gwei.");
+    expect(text({ blocks: 2, priorityFeeGwei: 5 })).toBe("5, then 6 gwei.");
+  });
+
+  it("says when nothing rises", () => {
+    expect(text({ increasePercent: 0 })).toBe(
+      "Every block gets the same offer."
     );
-    expect(above).not.toContain("stop at the network's tip limit");
-    // At the limit exactly, tips still stop there.
-    expect(
-      bundleTipsText({
-        blocks: 2,
-        increasePercent: 50,
-        priorityFeeGwei: "5",
-        maxFeeGwei: "",
-        tipLimitGwei: 5,
-      })
-    ).toContain(
-      "Later tips stop at the network's tip limit (5 gwei on this network)."
+    expect(text({ blocks: 1 })).toBe(
+      "Only one block, so there is no later offer to raise."
     );
   });
 
-  it("says how large the last block's tip can get with Priority Fee empty", () => {
+  it("gives the rule when Priority Fee is empty or a template", () => {
+    for (const priorityFeeGwei of ["", undefined, "{{@n:N.tip}}", "0"]) {
+      expect(text({ priorityFeeGwei })).toBe(
+        "Each later block offers 20% more, up to the network's tip limit."
+      );
+    }
+    expect(text({ priorityFeeGwei: "", tipLimitGwei: 50 })).toBe(
+      "Each later block offers 20% more, up to the network's tip limit of 50 gwei."
+    );
+  });
+
+  it("stops at Max Fee, or at the highest fee a step can use", () => {
+    expect(text({ priorityFeeGwei: "5", maxFeeGwei: "6.5" })).toBe(
+      "5, then 6, then 6.5 gwei. Max Fee stops it there."
+    );
+    expect(text({ increasePercent: 100, priorityFeeGwei: "4000" })).toBe(
+      "4000, then 8000, then 10000 gwei. That is the highest fee a step can use."
+    );
+  });
+
+  it("stops at the network's tip limit, as the step plans them", () => {
     expect(
-      bundleTipsText({
-        blocks: 5,
-        increasePercent: 100,
-        priorityFeeGwei: "",
-        maxFeeGwei: "",
-      })
-    ).toContain("so the last block's tip is up to 16x the first.");
-    expect(
-      bundleTipsText({
-        blocks: 1,
-        increasePercent: 100,
-        priorityFeeGwei: "",
-        maxFeeGwei: "",
-      })
-    ).not.toContain("last block");
+      text({ increasePercent: 100, priorityFeeGwei: "1", tipLimitGwei: 3 })
+    ).toBe(
+      "1, then 2, then 3 gwei. It stops at the network's tip limit of 3 gwei."
+    );
+    expect(text({ priorityFeeGwei: "8", tipLimitGwei: 5 })).toBe(
+      "8, then 8, then 8 gwei. It does not rise, because Priority Fee is above the network's tip limit of 5 gwei."
+    );
+    expect(text({ priorityFeeGwei: "5", tipLimitGwei: 5 })).toContain(
+      "It stops at the network's tip limit of 5 gwei."
+    );
   });
 });
 
@@ -343,7 +261,7 @@ describe("step outcomes in run views", () => {
   });
 });
 
-describe("the Builders field (multi-select)", () => {
+describe("the Block builders field (multi-select)", () => {
   const action = getIntegration("web3")?.actions.find(
     (entry) => entry.slug === "write-contract"
   );
@@ -358,7 +276,7 @@ describe("the Builders field (multi-select)", () => {
       action
     );
     expect(schema.optionalFields.bundleBuilders).toMatch(
-      /^array of strings \(up to 16 names, duplicates are dropped, no templates\) - Builders/
+      /^array of strings \(up to 16 names, duplicates are dropped, no templates\) - Block builders/
     );
     const [pin] = preparePinDataForWorkflow([
       {

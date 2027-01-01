@@ -112,6 +112,41 @@ function isRealDate(parts: number[]): boolean {
   );
 }
 
+function twoDigits(value: number): string {
+  return String(value).padStart(2, "0");
+}
+
+/**
+ * A date without a time zone, read in the browser's and written with its
+ * offset; undefined for any other text. One that is not real gets Z, so
+ * readUnixTime says so.
+ */
+export function dateInBrowserZone(text: string): string | undefined {
+  const match = NO_ZONE_RE.exec(text.trim());
+  if (!match) {
+    return;
+  }
+  const [, day, hour = "00", minute = "00", second = "00"] = match;
+  const parts = [...day.split("-"), hour, minute, second].map(Number);
+  if (!isRealDate(parts)) {
+    return `${day}T${hour}:${minute}:${second}Z`;
+  }
+  const [y, mo, d, h, mi, s] = parts;
+  // An hour the clocks skip moves forward, so the parts are read back.
+  const local = new Date(y, mo - 1, d, h, mi, s);
+  const offset = -local.getTimezoneOffset();
+  const size = Math.abs(offset);
+  const date = [
+    local.getFullYear(),
+    twoDigits(local.getMonth() + 1),
+    twoDigits(local.getDate()),
+  ].join("-");
+  const time = [local.getHours(), local.getMinutes(), local.getSeconds()]
+    .map(twoDigits)
+    .join(":");
+  return `${date}T${time}${offset < 0 ? "-" : "+"}${twoDigits(Math.floor(size / 60))}:${twoDigits(size % 60)}`;
+}
+
 function readIsoDate(text: string, options: { strict: boolean }): UnixTimeRead {
   const match = ISO_RE.exec(text);
   if (!match) {

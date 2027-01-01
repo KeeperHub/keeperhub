@@ -2,6 +2,7 @@
 
 import { ChevronDown } from "lucide-react";
 import { useId, useState } from "react";
+import { SettingRow } from "@/components/workflow/config/bundle-setting-rows";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
@@ -49,7 +50,9 @@ type MultiSelectPickerProps = {
   /** Shown after a stored value the choices do not list. */
   missingSuffix: string;
   unknownNote: string;
-  /** A line under the field that describes it. */
+  /** What the setting is for, behind the small i. */
+  help: string;
+  /** A line at the end of the list. */
   note?: string;
   max?: number;
   disabled?: boolean;
@@ -60,7 +63,7 @@ type MultiSelectPickerProps = {
 
 /**
  * A multi-select picker: all by default (nothing stored), or a list of picked
- * values, at least one. The bundle box's Builders field.
+ * values, at least one. The Block builders setting.
  */
 export function MultiSelectPicker({
   label,
@@ -72,6 +75,7 @@ export function MultiSelectPicker({
   missingSuffix,
   unknownNote,
   note,
+  help,
   noun,
   max,
   disabled,
@@ -104,14 +108,12 @@ export function MultiSelectPicker({
   const checked = (name: string): boolean => all || picked.includes(name);
   const checkedCount = rows.filter((row) => checked(row.value)).length;
 
-  let summary = allLabel;
-  if (all && known.length > 0) {
-    summary = `All ${known.length} ${noun}, including new ones`;
-  } else if (!all) {
+  let summary = "All";
+  if (!all) {
     summary =
       known.length > 0
-        ? `${picked.length} of ${known.length} ${noun}, not new ones`
-        : `${picked.length} ${noun} picked`;
+        ? `${picked.length} of ${known.length}`
+        : `${picked.length} picked`;
   }
 
   const toggle = (name: string, on: boolean): void => {
@@ -125,108 +127,109 @@ export function MultiSelectPicker({
   };
 
   return (
-    <div className="space-y-2">
-      <Label className="ml-1" htmlFor={id}>
-        {label}
-      </Label>
-      <Popover onOpenChange={setOpen} open={open}>
-        <PopoverTrigger asChild>
-          <Button
-            aria-controls={open ? listId : undefined}
-            aria-describedby={note ? noteId : undefined}
-            aria-expanded={open}
-            className="h-auto min-h-9 w-full justify-between whitespace-normal px-3 py-2 text-left font-normal"
-            disabled={disabled || rows.length === 0}
-            id={id}
-            type="button"
-            variant="outline"
-          >
-            {/* Wraps in a narrow panel: "including new ones" is the point of the line. */}
-            <span className="min-w-0 break-words">{summary}</span>
-            <ChevronDown
-              aria-hidden="true"
-              className="size-4 shrink-0 opacity-50"
-            />
-          </Button>
-        </PopoverTrigger>
-        <PopoverContent
-          align="start"
-          className="max-h-(--radix-popover-content-available-height) w-(--radix-popover-trigger-width) min-w-56 max-w-sm overflow-y-auto p-1"
-          data-testid={`${testId}-list`}
-          id={listId}
-        >
-          <fieldset
-            aria-describedby={note ? noteId : undefined}
-            className="space-y-0.5"
-          >
-            <legend className="sr-only">{label}</legend>
-            <PickerRow
-              checked={all}
-              describedBy={allHintId}
-              disabled={disabled || choices === undefined}
-              label={allLabel}
-              onChange={(on) => onChange(on ? undefined : [...knownValues])}
-            />
-            <p
-              className="px-2 pb-1 text-muted-foreground text-xs"
-              id={allHintId}
+    <SettingRow
+      control={
+        <Popover onOpenChange={setOpen} open={open}>
+          <PopoverTrigger asChild>
+            <Button
+              aria-controls={open ? listId : undefined}
+              aria-expanded={open}
+              className="h-auto min-h-9 w-full justify-between whitespace-normal px-3 py-2 text-left font-normal"
+              disabled={disabled || rows.length === 0}
+              id={id}
+              type="button"
+              variant="outline"
             >
-              {allHint}
-            </p>
-            <div className="my-1 border-t" />
-            {rows.map((row) => {
-              const isChecked = checked(row.value);
-              const onlyOne = isChecked && checkedCount === 1;
-              return (
-                <PickerRow
-                  checked={isChecked}
-                  describedBy={onlyOne ? lastId : undefined}
-                  detail={row.detail}
-                  disabled={disabled}
-                  key={row.value}
-                  label={
-                    missing.includes(row.value)
-                      ? `${row.label} (${missingSuffix})`
-                      : row.label
-                  }
-                  locked={onlyOne}
-                  onChange={(on) => toggle(row.value, on)}
-                />
-              );
-            })}
-          </fieldset>
-          {checkedCount === 1 && (
-            <p
-              aria-live="polite"
-              className="px-2 py-1 text-muted-foreground text-xs"
-              id={lastId}
+              <span className="min-w-0 break-words">{summary}</span>
+              <ChevronDown
+                aria-hidden="true"
+                className="size-4 shrink-0 opacity-50"
+              />
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent
+            align="start"
+            className="max-h-(--radix-popover-content-available-height) w-(--radix-popover-trigger-width) min-w-56 max-w-sm overflow-y-auto p-1"
+            data-testid={`${testId}-list`}
+            id={listId}
+          >
+            <fieldset
+              aria-describedby={note ? noteId : undefined}
+              className="space-y-0.5"
             >
-              At least one of the {noun} is needed.
-            </p>
-          )}
-        </PopoverContent>
-      </Popover>
-      {note && (
-        <p
-          className="ml-1 text-muted-foreground text-xs"
-          data-testid={`${testId}-note`}
-          id={noteId}
-        >
-          {note}
-        </p>
-      )}
+              <legend className="sr-only">{label}</legend>
+              <PickerRow
+                checked={all}
+                describedBy={allHintId}
+                disabled={disabled || choices === undefined}
+                label={allLabel}
+                onChange={(on) => onChange(on ? undefined : [...knownValues])}
+              />
+              <p
+                className="px-2 pb-1 text-muted-foreground text-xs"
+                id={allHintId}
+              >
+                {allHint}
+              </p>
+              <div className="my-1 border-t" />
+              {rows.map((row) => {
+                const isChecked = checked(row.value);
+                const onlyOne = isChecked && checkedCount === 1;
+                return (
+                  <PickerRow
+                    checked={isChecked}
+                    describedBy={onlyOne ? lastId : undefined}
+                    detail={row.detail}
+                    disabled={disabled}
+                    key={row.value}
+                    label={
+                      missing.includes(row.value)
+                        ? `${row.label} (${missingSuffix})`
+                        : row.label
+                    }
+                    locked={onlyOne}
+                    onChange={(on) => toggle(row.value, on)}
+                  />
+                );
+              })}
+            </fieldset>
+            {checkedCount === 1 && (
+              <p
+                aria-live="polite"
+                className="px-2 py-1 text-muted-foreground text-xs"
+                id={lastId}
+              >
+                At least one of the {noun} is needed.
+              </p>
+            )}
+            {note && (
+              <p
+                className="px-2 py-1 text-muted-foreground text-xs"
+                data-testid={`${testId}-note`}
+                id={noteId}
+              >
+                {note}
+              </p>
+            )}
+          </PopoverContent>
+        </Popover>
+      }
+      help={help}
+      htmlFor={id}
+      name={label}
+    >
       {missing.length > 0 && (
-        <p className="ml-1 text-destructive text-xs">{missingNote(missing)}</p>
+        <p className="text-destructive text-xs">{missingNote(missing)}</p>
       )}
       {choices === undefined && !all && (
         <p
-          className="ml-1 text-muted-foreground text-xs"
+          className="text-muted-foreground text-xs"
           data-testid={`${testId}-unchecked`}
         >
           {unknownNote}
         </p>
       )}
-    </div>
+    </SettingRow>
   );
 }
 

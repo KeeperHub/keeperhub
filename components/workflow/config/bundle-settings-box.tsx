@@ -1,20 +1,18 @@
 "use client";
 
+import { Boxes, Coins, Send } from "lucide-react";
 import { useId } from "react";
+import {
+  FallbackSetting,
+  FeeSetting,
+  NotBeforeSetting,
+  NumberSetting,
+  SettingsGroup,
+} from "@/components/workflow/config/bundle-setting-rows";
 import {
   type MultiSelectChoice,
   MultiSelectPicker,
 } from "@/components/workflow/config/multi-select-field";
-import { UnixTimeField } from "@/components/workflow/config/unix-time-field";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import {
   type BuilderShares,
   builderShareDetails,
@@ -23,12 +21,8 @@ import {
 } from "@/lib/web3/bundles/builder-shares";
 import { bundleTipsText } from "@/lib/web3/bundles/editor-text";
 import {
-  WAITING_RUN_COUNTS_TEXT,
-  WAITING_RUN_FEWER_TEXT,
-} from "@/lib/workflow/waiting-run-groups";
-import {
-  BUNDLE_FALLBACK,
   BUNDLE_SETTING_KEYS,
+  BUNDLE_SETTING_LABELS,
   builderDisplayName,
   DEFAULT_BUNDLE_BLOCKS,
   DEFAULT_SEND_AHEAD_BLOCKS,
@@ -36,7 +30,13 @@ import {
   MAX_BUNDLE_BLOCKS,
   readInteger,
 } from "@/lib/web3/bundles/settings";
-import { bundleSettingsFields } from "@/plugins/field-fragments";
+import { type BundleSendMode, sendModeOption } from "@/lib/web3/send-mode";
+import {
+  bundleSettingsFields,
+  FEE_LABELS,
+  maxFeeConfigField,
+  priorityFeeConfigField,
+} from "@/plugins/field-fragments";
 import { type ActionConfigFieldBase, isFieldShown } from "@/plugins/registry";
 
 type Update = (key: string, value: unknown) => void;
@@ -54,223 +54,69 @@ function fieldOf(key: string): ActionConfigFieldBase {
   return field;
 }
 
-function rangeOf(field: ActionConfigFieldBase): { min: number; max: number } {
-  return { min: field.min ?? 0, max: field.max ?? Number.MAX_SAFE_INTEGER };
+/** The setting's value read as a step reads it; undefined when out of range. */
+function readSetting(
+  field: ActionConfigFieldBase,
+  value: unknown,
+  unset: number
+): number | undefined {
+  return isUnset(value)
+    ? unset
+    : readInteger(value, {
+        min: field.min ?? 0,
+        max: field.max ?? Number.MAX_SAFE_INTEGER,
+      });
 }
 
-/** The setting's value read as a step reads it; undefined when unset or out of range. */
-function readSetting(field: ActionConfigFieldBase, value: unknown) {
-  return readInteger(value, rangeOf(field));
-}
-
-// An error two settings share: each is marked invalid and shows its own line with this id.
-type SharedError = { id: string; text: string };
-
-type NumberSettingProps = {
-  field: ActionConfigFieldBase;
-  value: unknown;
-  help: string;
-  // A second line under the help.
-  note?: string;
-  shared?: SharedError;
-  disabled?: boolean;
-  onChange: (value: string) => void;
+// "Network default" does not fit beside the unit.
+const PRIORITY_FEE_FIELD = {
+  ...priorityFeeConfigField(),
+  placeholder: "Default",
 };
+const MAX_FEE_FIELD = maxFeeConfigField();
 
-/** One whole-number setting, with its range and what it does under it. */
-function NumberSetting({
-  field,
-  value,
-  help,
-  note,
-  shared,
-  disabled,
-  onChange,
-}: NumberSettingProps) {
-  const id = useId();
-  const helpId = `${id}-help`;
-  const noteId = `${id}-note`;
-  const errorId = `${id}-error`;
-  const { min, max } = rangeOf(field);
-  const outOfRange =
-    !isUnset(value) && readSetting(field, value) === undefined;
-  const invalid = outOfRange || shared !== undefined;
-  const describedBy = [
-    outOfRange ? errorId : undefined,
-    shared?.id,
-    helpId,
-    note ? noteId : undefined,
-  ]
-    .filter(Boolean)
-    .join(" ");
-  return (
-    <div className="space-y-2">
-      <Label className="ml-1" htmlFor={id}>
-        {field.label}
-      </Label>
-      <Input
-        aria-describedby={describedBy}
-        aria-invalid={invalid || undefined}
-        data-setting={field.key}
-        disabled={disabled}
-        id={id}
-        inputMode="numeric"
-        max={max}
-        min={min}
-        onChange={(event) => onChange(event.target.value)}
-        placeholder={field.placeholder}
-        step={1}
-        type="number"
-        value={isUnset(value) ? "" : String(value)}
-      />
-      {outOfRange && (
-        <p className="ml-1 text-destructive text-xs" id={errorId}>
-          Use a whole number from {min} to {max}.
-        </p>
-      )}
-      {shared && (
-        <p
-          className="ml-1 text-destructive text-xs"
-          data-testid={`${field.key}-shared-error`}
-          id={shared.id}
-        >
-          {shared.text}
-        </p>
-      )}
-      <p className="ml-1 text-muted-foreground text-xs" id={helpId}>
-        {help}
-      </p>
-      {note && (
-        <p className="ml-1 text-muted-foreground text-xs" id={noteId}>
-          {note}
-        </p>
-      )}
-    </div>
-  );
-}
-
-const FALLBACK_HELP: Readonly<Record<string, string>> = {
-  [BUNDLE_FALLBACK.STOP]:
-    "When no builder includes the bundle, the step ends Not landed.",
-  [BUNDLE_FALLBACK.PUBLIC]:
-    "When no builder includes the bundle and the call still works, the first target block's transaction (the lowest tip) goes to the public mempool.",
-};
-
-const FALLBACK_RISK_HINT =
-  "The public copy is visible in the mempool: anyone can read its calldata and trade around it before it is mined. Once mined it pays gas, up to Gas Limit x Max Fee, even if it reverts.";
-
-type FallbackSettingProps = {
-  field: ActionConfigFieldBase;
-  value: unknown;
-  disabled?: boolean;
-  onChange: (value: string) => void;
-};
-
-/** "If not included" on Bundle: Stop (the default, also when unset) or Send publicly. */
-function FallbackSetting({
-  field,
-  value,
-  disabled,
-  onChange,
-}: FallbackSettingProps) {
-  const id = useId();
-  const helpId = `${id}-help`;
-  const riskId = `${id}-risk`;
-  const errorId = `${id}-error`;
-  const options = field.options ?? [];
-  const known = isUnset(value)
-    ? BUNDLE_FALLBACK.STOP
-    : options.find((option) => option.value === value)?.value;
-  // A value saved through the API that is neither choice: shown so it can be fixed.
-  const invalid = known === undefined;
-  const risk = known === BUNDLE_FALLBACK.PUBLIC;
-  const describedBy = [
-    invalid ? errorId : undefined,
-    known ? helpId : undefined,
-    risk ? riskId : undefined,
-  ]
-    .filter(Boolean)
-    .join(" ");
-  return (
-    <div className="space-y-2">
-      <Label className="ml-1" htmlFor={id}>
-        {field.label}
-      </Label>
-      <Select disabled={disabled} onValueChange={onChange} value={known ?? ""}>
-        <SelectTrigger
-          aria-describedby={describedBy || undefined}
-          aria-invalid={invalid || undefined}
-          // Wraps on a narrow panel, as the Builders picker does.
-          className="min-h-9 w-full whitespace-normal text-left data-[size=default]:h-auto *:data-[slot=select-value]:line-clamp-none"
-          data-setting={field.key}
-          id={id}
-        >
-          <SelectValue placeholder={String(value)} />
-        </SelectTrigger>
-        <SelectContent className="w-(--radix-select-trigger-width)">
-          {options.map((option) => (
-            <SelectItem key={option.value} value={option.value}>
-              {option.label}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-      {invalid && (
-        <p className="ml-1 text-destructive text-xs" id={errorId}>
-          Pick {options.map((option) => option.label).join(" or ")}.
-        </p>
-      )}
-      {known && (
-        <p className="ml-1 text-muted-foreground text-xs" id={helpId}>
-          {FALLBACK_HELP[known]}
-        </p>
-      )}
-      {risk && (
-        <p
-          className="ml-1 text-muted-foreground text-xs"
-          data-testid="bundle-fallback-risk"
-          id={riskId}
-        >
-          {FALLBACK_RISK_HINT}
-        </p>
-      )}
-    </div>
-  );
-}
-
-// The Schedule advice sits in the Send ahead with Not before section.
 const SCHEDULE_ADVICE_URL =
   "https://docs.keeperhub.com/plugins/web3#send-ahead-with-not-before";
 const BUILDER_TRUST_URL =
   "https://docs.keeperhub.com/plugins/web3#what-builders-can-do";
 
-const NOT_BEFORE_HINTS = [
-  "Optional. The earliest time for the bundle's block; when timing matters, also check block.timestamp in the contract. Unix seconds, such as 1796126400, or a date with a time zone, such as 2026-12-01T12:00:00Z. Can be a template, such as {{Read Contract.result}}. Empty: sends for the next blocks.",
-  <>
-    {`A run that is too early sends nothing and ends Skipped (Waiting). ${WAITING_RUN_COUNTS_TEXT} ${WAITING_RUN_FEWER_TEXT} See `}
-    <a
-      className="underline hover:text-primary"
-      href={SCHEDULE_ADVICE_URL}
-      rel="noopener noreferrer"
-      target="_blank"
-    >
-      Schedule advice
-    </a>
-    .
-  </>,
-] as const;
+const SECONDS_PER_BLOCK = 12;
+// How long a missed bundle's run goes on after its last block.
+const SECONDS_AFTER_LAST_BLOCK = 45;
 
-function sendAheadHelp(ahead: number | undefined, range: string): string {
-  if (ahead === undefined) {
-    return range;
-  }
-  if (ahead === 0) {
-    return `${range} Sends nothing until the first allowed block is the next one, so no builder holds it earlier.`;
-  }
-  return `${range} Sends up to ${ahead} ${ahead === 1 ? "block" : "blocks"} before the first allowed block, so the builders already hold the bundle when it starts.`;
+const HELP = {
+  priorityFee:
+    "The tip for the builder, in gwei. Empty: the standard of the network.",
+  tipIncrease:
+    "How much more the next block offers. Example: 20 makes 3 gwei into 3.6 and then 4.32. Empty: every block gets the same offer.",
+  maxFee:
+    "The highest gas price you accept, in gwei: network fee and tip together. Your wallet must hold enough to pay this price for the whole Gas Limit. Empty: no cap of your own.",
+  tryFor: `From 1 to ${MAX_BUNDLE_BLOCKS} blocks. One block takes about ${SECONDS_PER_BLOCK} seconds. More blocks give more chances, but your wallet is busy for longer. Empty: ${DEFAULT_BUNDLE_BLOCKS} blocks.`,
+  notBefore:
+    "Only for a job that opens at a known time. Example: an auction that starts at 14:00. Type a date, such as 2026-12-01 14:00, unix seconds, or a template such as {{Read Contract.result}}. A date without a time zone is read in yours. A run that comes too early sends nothing, but still counts toward your plan. Left empty: every run starts at once.",
+  sendAhead: `How many blocks earlier the offer goes to the builders, so that they have it in time. Example: 1 means about ${SECONDS_PER_BLOCK} seconds earlier. A builder that breaks the bundle rules could then include it too early. Empty: ${DEFAULT_SEND_AHEAD_BLOCKS}.`,
+  builders:
+    "Builders are the companies that build Ethereum blocks. The more of them get your offer, the more chances you have. Each one can see your call and your fee. All: also the builders that are added later.",
+  fallback:
+    "What happens when no builder took your offer. Stop: nothing more. Send publicly: if the call still works, one more try that everybody can see. Anyone can read the call and trade around it, and it can cost gas even if you lose, up to Gas Limit x Max Fee.",
+} as const;
+
+function tryForText(blocks: number | undefined): string | undefined {
+  return blocks === undefined
+    ? undefined
+    : `Tries for about ${blocks * SECONDS_PER_BLOCK} seconds. After a miss, the run ends about ${SECONDS_AFTER_LAST_BLOCK} seconds later.`;
 }
 
-/** The Builders rows in config order, each with its block share when measured. */
+function sendAheadText(ahead: number | undefined): string | undefined {
+  if (ahead === undefined) {
+    return;
+  }
+  return ahead === 0
+    ? "Starts in the first block after the time above."
+    : `The builders get the offer up to ${ahead} ${ahead === 1 ? "block" : "blocks"} earlier.`;
+}
+
+/** The Block builders rows in config order, each with its block share when measured. */
 function builderChoices(
   builders: readonly string[] | undefined,
   shares: BuilderShares | undefined
@@ -291,6 +137,7 @@ function builderChoices(
 }
 
 type BundleSettingsBoxProps = {
+  mode: BundleSendMode;
   config: Record<string, unknown>;
   onUpdateConfig: Update;
   disabled?: boolean;
@@ -302,8 +149,9 @@ type BundleSettingsBoxProps = {
   tipLimitGwei?: number;
 };
 
-/** The bundle settings, indented under Send as while it is Bundle or Bundle and public. */
+/** Everything that belongs to a bundle, right below Send as: the groups Tip and Sending. */
 export function BundleSettingsBox({
+  mode,
   config,
   onUpdateConfig,
   disabled,
@@ -322,169 +170,184 @@ export function BundleSettingsBox({
   const fallbackField = fieldOf(BUNDLE_SETTING_KEYS.fallback);
   const now = Date.now();
   const shares = usableShares(builderShares, now);
-  const blocksValue = config[blocksField.key];
-  const tipValue = config[tipField.key];
-  const notBeforeValue = config[notBeforeField.key];
   const aheadValue = config[aheadField.key];
-  const blocksRead = isUnset(blocksValue)
-    ? DEFAULT_BUNDLE_BLOCKS
-    : readSetting(blocksField, blocksValue);
-  const increaseRead = isUnset(tipValue) ? 0 : readSetting(tipField, tipValue);
-  const aheadRead = isUnset(aheadValue)
-    ? DEFAULT_SEND_AHEAD_BLOCKS
-    : readSetting(aheadField, aheadValue);
-  const blocksRange = rangeOf(blocksField);
-  const tipRange = rangeOf(tipField);
-  const aheadRange = rangeOf(aheadField);
-  const notBeforeSet = !isUnset(notBeforeValue);
+  const blocksRead = readSetting(
+    blocksField,
+    config[blocksField.key],
+    DEFAULT_BUNDLE_BLOCKS
+  );
+  const increaseRead = readSetting(tipField, config[tipField.key], 0);
+  const aheadRead = readSetting(
+    aheadField,
+    aheadValue,
+    DEFAULT_SEND_AHEAD_BLOCKS
+  );
+  const notBeforeSet = !isUnset(config[notBeforeField.key]);
   // Hidden without Not before, unless it holds a value a save would refuse.
   const showAhead =
     notBeforeSet || (!isUnset(aheadValue) && aheadRead === undefined);
-  const overSum =
-    notBeforeSet &&
-    blocksRead !== undefined &&
-    aheadRead !== undefined &&
-    blocksRead + aheadRead > MAX_BUNDLE_BLOCKS;
-  const sumText = overSum
-    ? `Send ahead (${aheadRead}) + Target blocks (${blocksRead}) is ${aheadRead + blocksRead}. Together they can be at most ${MAX_BUNDLE_BLOCKS}, so lower one of them.`
-    : "";
-  // The short line under Target blocks; the full one is under Send ahead.
-  const blocksSumText = overSum
-    ? `With Send ahead, at most ${MAX_BUNDLE_BLOCKS} (now ${aheadRead + blocksRead}).`
-    : "";
-  const sumNote =
-    overSum || blocksRead === undefined || aheadRead === undefined
-      ? `Send ahead + Target blocks: at most ${MAX_BUNDLE_BLOCKS}.`
-      : `Send ahead + Target blocks: at most ${MAX_BUNDLE_BLOCKS} (now ${aheadRead} + ${blocksRead}).`;
-
-  let blocksHelp = `${blocksRange.min} to ${blocksRange.max}.`;
-  if (blocksRead !== undefined) {
-    let tries =
-      blocksRead === 1
-        ? "the next block"
-        : `${blocksRead} blocks in a row, starting with the next one`;
-    if (notBeforeSet) {
-      tries =
-        blocksRead === 1
-          ? "the first block allowed by Not before"
-          : `${blocksRead} blocks in a row, starting with the first block allowed by Not before`;
-    }
-    blocksHelp = `${blocksHelp} Tries ${tries}, then the step ends. ${blocksField.helpText ?? ""}`;
-  }
-  // The tips line follows both numbers, so it waits until both are in range.
-  let tipHelp = `${tipRange.min} to ${tipRange.max}.`;
-  if (blocksRead !== undefined && increaseRead !== undefined) {
-    tipHelp = `${tipHelp} ${bundleTipsText({
-      blocks: blocksRead,
-      increasePercent: increaseRead,
-      priorityFeeGwei: config.priorityFeeGwei,
-      maxFeeGwei: config.maxFeeGwei,
-      tipLimitGwei,
-      fromFirstAllowed: notBeforeSet,
-    })}`;
-  }
+  const sum =
+    notBeforeSet && blocksRead !== undefined && aheadRead !== undefined
+      ? blocksRead + aheadRead
+      : 0;
+  const overSum = sum > MAX_BUNDLE_BLOCKS;
+  // The short line is under Try for; the full one is under Send ahead.
+  const blocksSumText = `With Send ahead, at most ${MAX_BUNDLE_BLOCKS} (now ${sum}).`;
+  const sumText = `Send ahead (${aheadRead}) + ${BUNDLE_SETTING_LABELS.blocks} (${blocksRead}) is ${sum}. Together they can be at most ${MAX_BUNDLE_BLOCKS}, so lower one of them.`;
+  // The line follows both numbers, so it waits until both are in range.
+  const tipText =
+    blocksRead === undefined || increaseRead === undefined
+      ? undefined
+      : bundleTipsText({
+          blocks: blocksRead,
+          increasePercent: increaseRead,
+          priorityFeeGwei: config.priorityFeeGwei,
+          maxFeeGwei: config.maxFeeGwei,
+          tipLimitGwei,
+        });
 
   return (
     <div
       aria-labelledby={headingId}
-      className="ml-1 space-y-4 border-primary/50 border-l-2 py-1 pl-3"
+      className="space-y-4 pt-2"
       data-testid="bundle-settings"
       role="group"
     >
-      <span className="sr-only" id={headingId}>
-        Bundle settings
-      </span>
-      <NumberSetting
-        disabled={disabled}
-        field={blocksField}
-        help={blocksHelp.trim()}
-        onChange={(next) => onUpdateConfig(blocksField.key, next)}
-        shared={
-          overSum ? { id: blocksSumErrorId, text: blocksSumText } : undefined
-        }
-        value={blocksValue}
-      />
-      <UnixTimeField
-        disabled={disabled}
-        fieldKey={notBeforeField.key}
-        hints={NOT_BEFORE_HINTS}
-        label={notBeforeField.label}
-        onChange={(next) => onUpdateConfig(notBeforeField.key, next)}
-        placeholder={notBeforeField.placeholder}
-        value={notBeforeValue}
-      />
-      {showAhead && (
+      <div className="ml-1 space-y-0.5">
+        <h3
+          className="flex items-center gap-2 font-semibold text-base"
+          id={headingId}
+        >
+          <Boxes aria-hidden="true" className="size-4" />
+          Bundle settings
+        </h3>
+        <p className="text-foreground/70 text-xs">
+          Only used when Send as is {sendModeOption(mode).shortLabel}.
+        </p>
+      </div>
+      <SettingsGroup icon={Coins} note="No limit in dollars" title="Tip">
+        <FeeSetting
+          disabled={disabled}
+          field={PRIORITY_FEE_FIELD}
+          help={HELP.priorityFee}
+          name={FEE_LABELS.priorityFee}
+          onChange={(next) => onUpdateConfig(PRIORITY_FEE_FIELD.key, next)}
+          value={config[PRIORITY_FEE_FIELD.key]}
+        />
         <NumberSetting
           disabled={disabled}
-          field={aheadField}
-          help={sendAheadHelp(
-            aheadRead,
-            `${aheadRange.min} to ${aheadRange.max}.`
-          )}
-          note={sumNote}
-          onChange={(next) => onUpdateConfig(aheadField.key, next)}
-          shared={overSum ? { id: sumErrorId, text: sumText } : undefined}
-          value={aheadValue}
+          field={tipField}
+          help={HELP.tipIncrease}
+          onChange={(next) => onUpdateConfig(tipField.key, next)}
+          text={tipText}
+          unit="%"
+          value={config[tipField.key]}
         />
-      )}
-      <MultiSelectPicker
-        allHint={buildersField.helpText ?? ""}
-        allLabel="All builders"
-        choices={builderChoices(builders, shares)}
-        disabled={disabled}
-        label={buildersField.label}
-        max={buildersField.max}
-        missingNote={(names) =>
-          `Not on this network: ${names.join(", ")}. Runs skip ${names.length === 1 ? "it" : "them"}; changing these settings is refused until ${names.length === 1 ? "it is" : "they are"} removed.`
-        }
-        missingSuffix="not on this network"
-        note={
-          builders && builders.length > 0
-            ? sharesCaption(shares, now)
-            : undefined
-        }
-        noun="builders"
-        onChange={(next) => onUpdateConfig(buildersField.key, next)}
-        testId="bundle-builders"
-        unknownNote="The network's builders are checked when the step runs."
-        value={config[buildersField.key]}
-      />
-      <NumberSetting
-        disabled={disabled}
-        field={tipField}
-        help={tipHelp}
-        onChange={(next) => onUpdateConfig(tipField.key, next)}
-        value={tipValue}
-      />
-      {/* After the tips: it acts once every target block has been tried. Bundle only. */}
-      {isFieldShown(fallbackField, config) && (
-        <FallbackSetting
+        <FeeSetting
           disabled={disabled}
-          field={fallbackField}
-          onChange={(next) => onUpdateConfig(fallbackField.key, next)}
-          value={config[fallbackField.key]}
+          field={MAX_FEE_FIELD}
+          help={HELP.maxFee}
+          name={FEE_LABELS.maxFee}
+          onChange={(next) => onUpdateConfig(MAX_FEE_FIELD.key, next)}
+          value={config[MAX_FEE_FIELD.key]}
         />
-      )}
+      </SettingsGroup>
+      <SettingsGroup icon={Send} note="Already filled in" title="Sending">
+        <NumberSetting
+          disabled={disabled}
+          field={blocksField}
+          help={HELP.tryFor}
+          onChange={(next) => onUpdateConfig(blocksField.key, next)}
+          shared={
+            overSum ? { id: blocksSumErrorId, text: blocksSumText } : undefined
+          }
+          text={tryForText(blocksRead)}
+          unit="blocks"
+          value={config[blocksField.key]}
+        />
+        <NotBeforeSetting
+          disabled={disabled}
+          field={notBeforeField}
+          help={HELP.notBefore}
+          onChange={(next) => onUpdateConfig(notBeforeField.key, next)}
+          value={config[notBeforeField.key]}
+        />
+        {showAhead && (
+          <NumberSetting
+            disabled={disabled}
+            field={aheadField}
+            help={HELP.sendAhead}
+            onChange={(next) => onUpdateConfig(aheadField.key, next)}
+            shared={overSum ? { id: sumErrorId, text: sumText } : undefined}
+            text={sendAheadText(aheadRead)}
+            unit="blocks"
+            value={aheadValue}
+          />
+        )}
+        <MultiSelectPicker
+          allHint={buildersField.helpText ?? ""}
+          allLabel="All builders"
+          choices={builderChoices(builders, shares)}
+          disabled={disabled}
+          help={HELP.builders}
+          label={buildersField.label}
+          max={buildersField.max}
+          missingNote={(names) =>
+            `Not on this network: ${names.join(", ")}. Runs skip ${names.length === 1 ? "it" : "them"}; changing these settings is refused until ${names.length === 1 ? "it is" : "they are"} removed.`
+          }
+          missingSuffix="not on this network"
+          note={
+            builders && builders.length > 0
+              ? sharesCaption(shares, now)
+              : undefined
+          }
+          noun="builders"
+          onChange={(next) => onUpdateConfig(buildersField.key, next)}
+          testId="bundle-builders"
+          unknownNote="The network's builders are checked when the step runs."
+          value={config[buildersField.key]}
+        />
+        {/* Last: it acts once every block has been tried. Bundle only. */}
+        {isFieldShown(fallbackField, config) && (
+          <FallbackSetting
+            disabled={disabled}
+            field={fallbackField}
+            help={HELP.fallback}
+            onChange={(next) => onUpdateConfig(fallbackField.key, next)}
+            value={config[fallbackField.key]}
+          />
+        )}
+      </SettingsGroup>
       <p
-        className="ml-1 text-muted-foreground text-xs"
+        className="ml-1 text-foreground/70 text-xs"
         data-testid="bundle-settings-note"
       >
-        Gas Limit in Advanced caps the simulation run for each target block.
-        Each builder gets valid signed transactions and sees the calldata; the
-        bundle rules (no reverts, no early blocks) hold only if it follows them.
-        See{" "}
-        <a
-          className="underline hover:text-primary"
-          href={BUILDER_TRUST_URL}
-          rel="noopener noreferrer"
-          target="_blank"
-        >
-          What builders can do
-        </a>
-        . A missed bundle's signed transactions stay valid until something else
-        is mined at that nonce, so put a deadline in the calldata for calls that
-        must not run late.
+        Each builder can read your call and gets valid signed transactions.
+        Rarely, a missed offer still lands later and costs gas. If your call
+        must not run late, put a deadline in it. See{" "}
+        <DocsLink href={BUILDER_TRUST_URL}>What builders can do</DocsLink>
+        {notBeforeSet && (
+          <>
+            {" "}
+            and{" "}
+            <DocsLink href={SCHEDULE_ADVICE_URL}>Schedule advice</DocsLink>
+          </>
+        )}
+        .
       </p>
     </div>
+  );
+}
+
+function DocsLink({ href, children }: { href: string; children: string }) {
+  return (
+    <a
+      className="underline hover:text-primary"
+      href={href}
+      rel="noopener noreferrer"
+      target="_blank"
+    >
+      {children}
+    </a>
   );
 }

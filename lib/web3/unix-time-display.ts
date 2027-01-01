@@ -3,6 +3,11 @@
 type ZoneOption = { timeZone?: string };
 type LocaleOption = { locale?: "en-GB" | "en-US" };
 
+/** The viewer's own time zone, such as "Europe/Paris". */
+export function browserTimeZone(): string {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone;
+}
+
 function dateOf(seconds: number): Date {
   return new Date(seconds * 1000);
 }

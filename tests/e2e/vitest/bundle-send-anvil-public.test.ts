@@ -1,5 +1,5 @@
 /**
- * Bundle and public, and Bundle with "Send publicly if still needed", end to
+ * Bundle and public, and Bundle with "Send publicly", end to
  * end against anvil and two in-process fake builders (helpers/fake-builder).
  * The public copy goes to anvil's pool through the chain's RPC; the miner
  * mines the pool too, so a copy lands from it as on a real chain.

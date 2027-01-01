@@ -111,8 +111,8 @@ describe("Send as away from Bundle clears Not before and Send ahead", () => {
   });
 });
 
-// If not included only applies to Bundle: Bundle and public keeps it hidden; other modes clear it.
-describe("Send as and If not included", () => {
+// If not won only applies to Bundle: Bundle and public keeps it hidden; other modes clear it.
+describe("Send as and If not won", () => {
   const bundle = {
     actionType: "web3/write-contract",
     network: "1",
@@ -125,8 +125,7 @@ describe("Send as and If not included", () => {
     bundleFallback: "public",
   };
   const keys = (writes: [string, unknown][]) => writes.map(([key]) => key);
-  const ONLY =
-    "If not included was cleared: it only applies to Send as Bundle.";
+  const ONLY = "If not won was cleared: it only applies to Send as Bundle.";
 
   beforeEach(() => {
     vi.stubEnv("NEXT_PUBLIC_GAS_SPONSORSHIP_ENABLED", "true");
@@ -192,11 +191,11 @@ describe("Send as and If not included", () => {
       sendAheadBlocks: "1",
     };
     expect(pickSendMode(all, "transaction").notice).toBe(
-      "Not before and Send ahead were cleared: they only apply to Send as Bundle or Bundle and public. If not included was cleared: it only applies to Send as Bundle."
+      "Not before and Send ahead were cleared: they only apply to Send as Bundle or Bundle and public. If not won was cleared: it only applies to Send as Bundle."
     );
     const two = { ...bundle, sendAheadBlocks: "1" };
     expect(pickSendMode(two, "private-relay").notice).toBe(
-      "Send ahead was cleared: it only applies to Send as Bundle or Bundle and public. If not included was cleared: it only applies to Send as Bundle."
+      "Send ahead was cleared: it only applies to Send as Bundle or Bundle and public. If not won was cleared: it only applies to Send as Bundle."
     );
   });
 

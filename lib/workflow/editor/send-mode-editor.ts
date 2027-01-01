@@ -209,6 +209,12 @@ export function editorSendMode(config: Record<string, unknown>): SendMode {
     : SEND_MODE.TRANSACTION;
 }
 
+/** Whether the form shows the bundle settings under Send as. */
+export function hasBundleSettings(config: Record<string, unknown>): boolean {
+  const mode = editorSendMode(config);
+  return isBundleMode(mode) && !unsupportedSendMode(config.actionType, mode);
+}
+
 function notNormal(config: Record<string, unknown>): boolean {
   return editorSendMode(config) !== SEND_MODE.TRANSACTION;
 }
@@ -296,7 +302,7 @@ function clearedSentence(names: string[], modes: string): string | undefined {
     : `${listNames(names)} were cleared: they only apply to ${modes}.`;
 }
 
-/** Names the keys cleared: Not before and Send ahead serve both bundle modes, If not included Bundle alone. */
+/** Names the keys cleared: Not before and Send ahead serve both bundle modes, If not won Bundle alone. */
 function bundleOnlyClearedNotice(cleared: ConfigWrites): string | undefined {
   const keys = cleared.map(([key]) => key);
   const bundleOnly = keys.filter((key) => key === BUNDLE_SETTING_KEYS.fallback);
@@ -320,7 +326,7 @@ function joinNotices(...notices: (string | undefined)[]): string | undefined {
   return text === "" ? undefined : text;
 }
 
-/** Clears Not before, Send ahead and If not included when set, for a Send as that is not a bundle. */
+/** Clears Not before, Send ahead and If not won when set, for a Send as that is not a bundle. */
 function bundleOnlyClears(config: Record<string, unknown>): ConfigWrites {
   return Object.keys(BUNDLE_ONLY_KEYS)
     .filter((key) => isConfigValueSet(config[key]))
@@ -351,7 +357,7 @@ export function pickSendMode(
   config: Record<string, unknown>,
   mode: SendMode
 ): SendModeChange {
-  // Between the bundle modes nothing is cleared; Bundle and public ignores If not included.
+  // Between the bundle modes nothing is cleared; Bundle and public ignores If not won.
   const cleared = isBundleMode(mode) ? [] : bundleOnlyClears(config);
   const clearNotice = bundleOnlyClearedNotice(cleared);
   if (mode === SEND_MODE.TRANSACTION) {
