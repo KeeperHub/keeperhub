@@ -625,9 +625,10 @@ describe("sendBundleInSession", () => {
         hash: ethers.keccak256(signed[index]),
       }))
     );
-    expect(recorder.answered.mock.calls.map(([block]) => block)).toEqual([
-      1001, 1002, 1003,
-    ]);
+    // Each block with its own builders' answers.
+    expect(recorder.answered.mock.calls).toEqual(
+      [1001, 1002, 1003].map((block) => [block, accept({ targetBlock: block })])
+    );
     expect(recorder.notSent).not.toHaveBeenCalled();
   });
 

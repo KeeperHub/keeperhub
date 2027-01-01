@@ -47,9 +47,13 @@ vi.mock("@/lib/db/schema-extensions", () => ({
   paygPayments: {},
 }));
 // Plain SQL against the real database: tests/db/bundle-runs.db.test.ts.
-vi.mock("@/lib/retention/purge-bundle-runs", () => ({
-  purgeBundleRuns: async () => ({ rows: 0, budgetExhausted: false }),
+const { purgeBundleRuns } = vi.hoisted(() => ({
+  purgeBundleRuns: vi.fn(async (_options: Record<string, unknown>) => ({
+    rows: 0,
+    budgetExhausted: false,
+  })),
 }));
+vi.mock("@/lib/retention/purge-bundle-runs", () => ({ purgeBundleRuns }));
 vi.mock("@/lib/db/schema-feedback", () => ({ feedback: {} }));
 vi.mock("@/lib/db/schema-payments", () => ({ workflowPayments: {} }));
 vi.mock("@/lib/billing/plans", () => ({
@@ -514,6 +518,34 @@ describe("runRetentionPurge", () => {
     // Deferred, not drained: it must not claim a watermark.
     expect(state.watermarks).toEqual([]);
   });
+
+  it.each([
+    { dryRun: false, batchSize: 2, changed: [] },
+    { dryRun: true, batchSize: 7, changed: ["org-free"] },
+  ])(
+    "hands the bundle runs its windows, deferrals and settings: $dryRun, $batchSize, $changed",
+    async ({ dryRun, batchSize, changed }) => {
+      state.selectPages = [ORG_ROWS];
+      state.changed = changed;
+      purgeBundleRuns.mockClear();
+      await runRetentionPurge(enabledConfig({ dryRun, batchSize }), NOW);
+      expect(purgeBundleRuns.mock.calls).toEqual([
+        [
+          {
+            windows: new Map([
+              ["org-free", 7],
+              ["org-ent", 365],
+            ]),
+            deferred: new Set(changed),
+            now: NOW,
+            batchSize,
+            dryRun,
+            isExhausted: expect.any(Function),
+          },
+        ],
+      ]);
+    }
+  );
 
   it("advances to the cutoff when it skipped nothing", async () => {
     const startedAt = new Date(FREE_CUTOFF.getTime() - SLICE_MS / 2);
