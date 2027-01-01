@@ -39,6 +39,7 @@ import {
   pendingTransactions,
   walletLocks,
 } from "@/lib/db/schema-extensions";
+import type { Tx } from "@/lib/db/tx";
 import {
   ErrorCategory,
   logSystemWarn,
@@ -1311,6 +1312,8 @@ export class NonceManager {
       gasPrice?: string;
       node?: BundleRun["node"];
       valueReservationId?: string;
+      // Runs last in the record's transaction; a throw undoes the record.
+      inTransaction?: (tx: Tx) => Promise<void>;
     }
   ): Promise<string[]> {
     const [first] = bundle.hashes;
@@ -1334,28 +1337,33 @@ export class NonceManager {
         },
       },
     };
-    const { valueReservationId } = bundle;
+    const { valueReservationId, inTransaction } = bundle;
     // The reservation learns the row's key in the same transaction, so the
     // cap never sees one without the other.
-    const runs = valueReservationId
-      ? await db.transaction(async (tx) => {
-          const linked = await linkBundleReservation(
-            valueReservationId,
-            {
-              chainId: session.chainId,
-              walletAddress: session.walletAddress,
-              nonce,
-            },
-            tx
-          );
-          if (!linked) {
-            throw new Error(
-              "The step's value reservation is recorded at another nonce"
-            );
-          }
-          return await this.upsertPending(session, nonce, row, tx);
-        })
-      : await this.upsertPending(session, nonce, row);
+    const runs =
+      valueReservationId || inTransaction
+        ? await db.transaction(async (tx) => {
+            const linked =
+              !valueReservationId ||
+              (await linkBundleReservation(
+                valueReservationId,
+                {
+                  chainId: session.chainId,
+                  walletAddress: session.walletAddress,
+                  nonce,
+                },
+                tx
+              ));
+            if (!linked) {
+              throw new Error(
+                "The step's value reservation is recorded at another nonce"
+              );
+            }
+            const recorded = await this.upsertPending(session, nonce, row, tx);
+            await inTransaction?.(tx);
+            return recorded;
+          })
+        : await this.upsertPending(session, nonce, row);
     const sending = bundleEntryStep({
       executionId: session.executionId,
       node: bundle.node,

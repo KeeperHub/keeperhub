@@ -61,6 +61,7 @@ import {
   orgHourlyBundleLimit,
 } from "@/lib/web3/bundles/org-quota";
 import { isBundleSendEnabledForOrg } from "@/lib/web3/bundles/rollout";
+import type { BundleRunRecorder } from "@/lib/web3/bundles/run-recorder";
 import {
   getOrgSearcherWallet,
   SearcherKeyError,
@@ -96,6 +97,7 @@ import {
 } from "@/lib/web3/decode-revert-error";
 import { buildErrorDecodeInterface } from "@/lib/web3/extra-error-abis";
 import { preflightGasBalance } from "@/lib/web3/gas-preflight";
+import { isRevertAnswer } from "@/lib/web3/gas-limit-error";
 import { maxFeeCapFailure } from "@/lib/web3/max-fee-cap-failure";
 import type { TriggerBlock } from "@/lib/web3/next-block-limits";
 import {
@@ -157,6 +159,7 @@ export type BundleStep = {
   executionId: string;
   node: { id: string; name: string } & BundleStepPosition;
   valueLease?: ValueLease;
+  recorder?: BundleRunRecorder;
 };
 
 /** Everything checked before the wallet is touched. */
@@ -200,6 +203,7 @@ function bundleStepOf(
       ...bundleStepPosition(context),
     },
     ...(context.valueLease && { valueLease: context.valueLease }),
+    ...(context.bundleRecorder && { recorder: context.bundleRecorder }),
   };
 }
 
@@ -743,6 +747,9 @@ function failureOf(
     buildErrorDecodeInterface(contractInterface, write.errorAbis)
   );
   const rejection = classifyRevert(error, contractInterface);
+  if (rejection.kind !== "unknown" || isRevertAnswer(error)) {
+    write.route.recorder?.notSent("call-failed");
+  }
   return {
     success: false,
     error: TIMING_ADVICE_RE.test(message)
@@ -908,6 +915,7 @@ async function replayResult(
   replay: Extract<InFlight, { kind: "replay" }>,
   contractInterface: ethers.Interface
 ): Promise<WriteContractResult> {
+  write.route.recorder?.replayed();
   await linkReplayReservation(write, replay.nonce);
   const { landedHash, missed, publicHash } = replay;
   // Outside the lock, but still inside the run: a slow RPC must not take the run past its deadline.
@@ -1301,6 +1309,7 @@ async function sendAsBundle(write: BundleWrite): Promise<WriteContractResult> {
   if (maxFeeOverride !== undefined && !ahead.sendsAhead) {
     const capFailure = await maxFeeCapFailure(write.rpcManager, maxFeeOverride);
     if (capFailure) {
+      write.route.recorder?.notSent("gas-too-high");
       return capFailure;
     }
   }
@@ -1312,6 +1321,7 @@ async function sendAsBundle(write: BundleWrite): Promise<WriteContractResult> {
     valueWei: write.value,
   });
   if (!gasCheck.affordable) {
+    write.route.recorder?.notSent("wallet-too-low");
     return { success: false, error: gasCheck.message };
   }
 
@@ -1474,6 +1484,7 @@ async function sendInSession(
           workflowId: route.workflowId,
           node: route.node,
           ...(route.valueLease && { valueLease: route.valueLease }),
+          ...(route.recorder && { recorder: route.recorder }),
           runDeadline,
           progress,
         });

@@ -103,7 +103,7 @@ export function maxFeeForTips(options: {
 }
 
 /** The highest base fee `blocksAhead` blocks after one with `baseFee`. */
-function projectedBaseFee(baseFee: bigint, blocksAhead: number): bigint {
+export function projectedBaseFee(baseFee: bigint, blocksAhead: number): bigint {
   const steps = BigInt(blocksAhead);
   return ceilDiv(
     baseFee * BASE_FEE_GROWTH_NUM ** steps,

@@ -64,9 +64,11 @@ import {
 import { reportPaidRevert } from "./paid-revert";
 import {
   maxFeeForTips,
+  nextBaseFee,
   type PlannedTarget,
   planSendAhead,
   planTips,
+  projectedBaseFee,
   type SendAheadPlan,
   type SkippedTarget,
   toGwei,
@@ -78,6 +80,7 @@ import {
   sendPublicCopy,
   stillNeeded,
 } from "./public-copy";
+import type { BundleRunRecorder } from "./run-recorder";
 import {
   BUNDLE_FALLBACK,
   type BundleFallback,
@@ -191,6 +194,8 @@ export type BundleSendInput = {
   node: NonNullable<BundleRun["node"]>;
   // The step's value reservation, asked once at the signing key; the record stores it. A refusal sends nothing.
   valueLease?: ValueLease;
+  // Keeps the step's row in bundle_step_runs; none outside the rollout.
+  recorder?: BundleRunRecorder;
   // Read again before the public fallback: minutes may have passed since the bundle was signed.
   isHalted: () => Promise<boolean>;
   // When the run is stopped (epoch ms), if known: the hold must end before it.
@@ -514,6 +519,7 @@ async function refusalBeforeSigning(
       required,
       holder: call.from,
     });
+    input.recorder?.notSent("wallet-too-low");
     return { kind: "refused", error: shortfall.message, report: {} };
   }
   const mined = await rpcManager.executeWithFailover((provider) =>
@@ -801,6 +807,7 @@ async function sendInBudget(
         report: { bundleTargetsSkipped: sortedSkips(skipped), ...aheadReport },
       };
     }
+    input.recorder?.notSent("gas-too-high");
     return {
       kind: "refused",
       error: maxFeeRefusal(maxFee, plan.lowestSkippedBaseFee, userMaxFeeBinds),
@@ -828,6 +835,7 @@ async function sendInBudget(
   }
   const reserved = await reservationFor(input, nonce);
   if (!reserved.allowed) {
+    input.recorder?.notSent("value-cap");
     return {
       kind: "refused",
       error: reserved.reason,
@@ -838,12 +846,31 @@ async function sendInBudget(
   if (Date.now() >= preRecordEnd) {
     return TOO_SLOW;
   }
-  const allSigned = await inBudget(
-    signTargets(input, plan.targets, {
-      nonce,
-      gasLimit: gasConfig.gasLimit,
-      maxFee,
-    })
+  // With a fixed fee nothing depends on the claim, so it runs beside the signing and adds no time.
+  const [allSigned] = await inBudget(
+    Promise.all([
+      signTargets(input, plan.targets, {
+        nonce,
+        gasLimit: gasConfig.gasLimit,
+        maxFee,
+      }),
+      input.recorder?.claim({
+        chainId: input.chainId,
+        walletAddress: input.session.walletAddress,
+        nonce,
+        lastTargetBlock: Math.max(...plan.targets.map(({ block }) => block)),
+        tipWei: plan.targets[0].tip,
+        maxFeeWei: maxFee,
+        projectedBaseFeeWei:
+          parent &&
+          projectedBaseFee(
+            nextBaseFee(parent),
+            Math.max(...plan.targets.map(({ block }) => block)) - latest - 1
+          ),
+        gasEstimate: estimates.reduce((max, gas) => (gas > max ? gas : max)),
+        gasLimit: gasConfig.gasLimit,
+      }),
+    ])
   );
   const live = await inBudget(
     dropPassedTargets(input, plan.targets, allSigned)
@@ -879,6 +906,7 @@ async function sendInBudget(
       report: skippedField,
     };
   }
+  const { recorder } = input;
   let stepHashes: string[];
   try {
     stepHashes = await nonceManager.recordBundle(input.session, nonce, {
@@ -889,6 +917,17 @@ async function sendInBudget(
       node: input.node,
       ...(reserved.reservationId && {
         valueReservationId: reserved.reservationId,
+      }),
+      ...(recorder && {
+        inTransaction: (tx) =>
+          recorder.signed(
+            tx,
+            live.targets.map((target, index) => ({
+              number: target.block,
+              tipWei: target.tip.toString(),
+              hash: ethers.keccak256(live.signed[index]),
+            }))
+          ),
       }),
     });
   } catch (error) {
@@ -1054,21 +1093,23 @@ async function afterRecord(
   markBroadcast();
   let answers: BuilderAnswer[] | undefined;
   try {
-    answers = (
-      await Promise.all(
-        recorded.targets.map((target, index) =>
-          sendBundle({
-            builders: input.builders,
-            signedTxs: [recorded.signed[index]],
-            targetBlock: target.block,
-            searcher: input.searcher,
-            ...(recorded.minTimestamp !== undefined && {
-              minTimestamp: recorded.minTimestamp,
-            }),
-          })
-        )
+    const perTarget = await Promise.all(
+      recorded.targets.map((target, index) =>
+        sendBundle({
+          builders: input.builders,
+          signedTxs: [recorded.signed[index]],
+          targetBlock: target.block,
+          searcher: input.searcher,
+          ...(recorded.minTimestamp !== undefined && {
+            minTimestamp: recorded.minTimestamp,
+          }),
+        })
       )
-    ).flat();
+    );
+    for (const [index, target] of recorded.targets.entries()) {
+      input.recorder?.answered(target.block, perTarget[index]);
+    }
+    answers = perTarget.flat();
   } catch (error) {
     // Some builders may have the bundle: watch the chain as if they all do.
     logAfterSend(

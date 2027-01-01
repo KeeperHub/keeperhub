@@ -1,7 +1,7 @@
 import type { ethers } from "ethers";
 
 // A load-balanced URL's nodes can be a block or two apart.
-const NONCE_LAG_BLOCKS = 3;
+export const NONCE_LAG_BLOCKS = 3;
 
 // Blocks a nonce search reads at most: a use further back is never looked for block by block.
 export const NONCE_SEARCH_WINDOW_BLOCKS = 64;

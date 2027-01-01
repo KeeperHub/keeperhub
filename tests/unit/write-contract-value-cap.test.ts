@@ -65,6 +65,15 @@ vi.mock("@/plugins/web3/steps/write-contract-core", () => ({
     mockApplyFailOnError(result, failOnError),
 }));
 
+const recorder = vi.hoisted(() => ({
+  current: undefined as
+    | undefined
+    | { notSent: (reason: string) => void; finish: (result: unknown) => void },
+}));
+vi.mock("@/lib/web3/bundles/run-recorder", () => ({
+  bundleRunRecorder: () => recorder.current,
+}));
+
 import {
   type WriteContractInput,
   writeContractStep,
@@ -134,6 +143,56 @@ describe("writeContractStep value-cap interaction", () => {
       unknown
     >;
     expect("payerParam" in coreInput).toBe(false);
+  });
+
+  describe("the bundle run's recorder", () => {
+    const input = {
+      contractAddress: "0x1234567890123456789012345678901234567890",
+      network: "ethereum",
+      abi: "[]",
+      abiFunction: "kick",
+      failOnError: false,
+      _context: { nodeId: "node-1", nodeName: "Write", nodeType: "web3" },
+    } as WriteContractInput;
+    const notSent = vi.fn();
+    const finish = vi.fn();
+
+    beforeEach(() => {
+      recorder.current = { notSent, finish };
+      mockWithStepValueCap.mockImplementation(
+        async (_args: unknown, run: () => Promise<unknown>) => run()
+      );
+      return () => {
+        recorder.current = undefined;
+      };
+    });
+
+    it("reaches the core, and ends with the result before it is softened", async () => {
+      const failure = { success: false, error: "reverted" };
+      mockWriteContractCore.mockResolvedValue(failure);
+      await writeContractStep(input);
+      expect(mockWriteContractCore.mock.calls[0][0]._context).toMatchObject({
+        nodeId: "node-1",
+        bundleRecorder: recorder.current,
+      });
+      expect(finish).toHaveBeenCalledWith(failure);
+      expect(notSent).not.toHaveBeenCalled();
+    });
+
+    it("is told of a value-cap denial", async () => {
+      const denial = { success: false, error: "Daily spending cap exceeded" };
+      mockWithStepValueCap.mockResolvedValue(denial);
+      await writeContractStep(input);
+      expect(notSent).toHaveBeenCalledWith("value-cap");
+      expect(finish).toHaveBeenCalledWith(denial);
+    });
+
+    it("ends a step that throws, whose error stays the step's", async () => {
+      mockWriteContractCore.mockRejectedValue(new Error("boom"));
+      await expect(writeContractStep(input)).rejects.toThrow("boom");
+      expect(finish).toHaveBeenCalledWith(undefined);
+      expect(notSent).not.toHaveBeenCalled();
+    });
   });
 
   it("applies failOnError softening to a genuine writeContractCore result", async () => {

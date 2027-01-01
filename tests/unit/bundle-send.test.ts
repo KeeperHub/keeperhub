@@ -572,6 +572,190 @@ describe("sendBundleInSession", () => {
     );
   });
 
+  it("gives the run's recorder its offer before the record, its hashes in it, then each builder's answer", async () => {
+    const recorder = {
+      notSent: vi.fn(),
+      claim: vi.fn(async () => {
+        h.events.push("claim");
+      }),
+      signed: vi.fn(async () => undefined),
+      answered: vi.fn(),
+      replayed: vi.fn(),
+      finish: vi.fn(),
+    };
+    h.recordBundle.mockImplementationOnce(
+      async (
+        _session: unknown,
+        _nonce: unknown,
+        bundle: { inTransaction: (tx: unknown) => unknown }
+      ) => {
+        await bundle.inTransaction("tx");
+        return [];
+      }
+    );
+    await sendBundleInSession(input({ recorder }));
+    expect(recorder.claim).toHaveBeenCalledWith({
+      chainId: 1,
+      walletAddress: wallet.address,
+      nonce: NONCE,
+      lastTargetBlock: 1003,
+      tipWei: gwei("1"),
+      maxFeeWei: gwei("30.44"),
+      // A parent at its gas target keeps 10 gwei; then at most 1/8 more, twice.
+      projectedBaseFeeWei: BigInt(12_656_250_000),
+      gasEstimate: BigInt(50_000),
+      gasLimit: BigInt(60_000),
+    });
+    expect(h.events.indexOf("claim")).toBeLessThan(h.events.indexOf("record"));
+    expect(recorder.signed).toHaveBeenCalledWith(
+      "tx",
+      ["1", "1.2", "1.44"].map((tip, index) => ({
+        number: LATEST + 1 + index,
+        tipWei: gwei(tip).toString(),
+        hash: ethers.keccak256(signed[index]),
+      }))
+    );
+    expect(recorder.answered.mock.calls.map(([block]) => block)).toEqual([
+      1001, 1002, 1003,
+    ]);
+    expect(recorder.notSent).not.toHaveBeenCalled();
+  });
+
+  // Every fee and block setting: what the recorder gets is what was signed.
+  const LOWEST = BigInt(1);
+  const HIGHEST = gwei("10000");
+  const feeChoices = [undefined, LOWEST, gwei("2.5"), HIGHEST];
+  const SETTINGS = feeChoices.flatMap((priority) =>
+    feeChoices.flatMap((max) =>
+      [0, 20, 100].flatMap((increase) =>
+        [1, 3, 5].flatMap((blocks) =>
+          [undefined, 24].map((ahead) => ({
+            priority,
+            max,
+            increase,
+            blocks,
+            ahead,
+          }))
+        )
+      )
+    )
+  );
+  it.each(SETTINGS)(
+    "records what it signs: Priority Fee $priority, Max Fee $max, tip increase $increase%, $blocks blocks, Not before $ahead",
+    async ({ priority, max, increase, blocks, ahead }) => {
+      h.getGasConfig.mockResolvedValue({
+        gasLimit: BigInt(60_000),
+        maxPriorityFeePerGas: priority ?? gwei("1"),
+        maxFeePerGas: max ?? gwei("29") + (priority ?? gwei("1")),
+      });
+      chain.balance = ethers.parseEther("100");
+      const claim = vi.fn(async (_offer: unknown) => undefined);
+      const signedRows = vi.fn(
+        async (_tx: unknown, _rows: unknown) => undefined
+      );
+      const notSent = vi.fn();
+      h.recordBundle.mockImplementationOnce(
+        async (
+          _session: unknown,
+          _nonce: unknown,
+          bundle: { inTransaction: (tx: unknown) => unknown }
+        ) => {
+          await bundle.inTransaction("tx");
+          return [];
+        }
+      );
+      h.sendBundle.mockImplementation(() => [
+        { builder: "alpha", delivery: "refused" },
+      ]);
+      const progress = { sent: false };
+      const outcome = await sendBundleInSession(
+        input({
+          progress,
+          blocks,
+          tipIncreasePercent: increase,
+          gas: { priorityFeeOverride: priority, maxFeeOverride: max },
+          ...(ahead !== undefined && {
+            sendAhead: { notBefore: LATEST_TIME + ahead, blocks: 2 },
+          }),
+          recorder: {
+            claim,
+            signed: signedRows,
+            notSent,
+            answered: vi.fn(),
+          } as unknown as BundleSendInput["recorder"],
+        })
+      );
+      h.recordBundle.mockReset();
+      if (!progress.sent) {
+        // Max Fee under the base fee: a later run may fit when the blocks are ahead.
+        expect(max !== undefined && max < gwei("10")).toBe(true);
+        expect(claim).not.toHaveBeenCalled();
+        expect(notSent.mock.calls.flat()).toEqual(
+          outcome.kind === "waiting" ? [] : ["gas-too-high"]
+        );
+        return;
+      }
+      const txs = signed.map((raw) => ethers.Transaction.from(raw));
+      const stored = signedRows.mock.calls[0][1] as {
+        number: number;
+        tipWei: string;
+        hash: string;
+      }[];
+      const first = ahead === undefined ? LATEST + 1 : LATEST + 2;
+      expect(stored.map((row) => row.number)).toEqual(
+        Array.from({ length: stored.length }, (_, index) => first + index)
+      );
+      for (const row of stored) {
+        const tx = txs.find((each) => each.hash === row.hash);
+        expect(tx?.maxPriorityFeePerGas?.toString()).toBe(row.tipWei);
+      }
+      const offer = claim.mock.calls[0][0] as Record<string, unknown>;
+      expect(offer).toMatchObject({
+        nonce: NONCE,
+        gasLimit: txs[0].gasLimit,
+        maxFeeWei: txs[0].maxFeePerGas,
+        tipWei: BigInt(stored[0].tipWei),
+        lastTargetBlock: stored.at(-1)?.number,
+      });
+      expect(
+        txs.every((tx) => (tx.maxFeePerGas ?? BigInt(0)) <= (max ?? HIGHEST))
+      ).toBe(true);
+      expect(notSent).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each<[string, string, () => Partial<BundleSendInput>]>([
+    [
+      "a low wallet",
+      "wallet-too-low",
+      () => {
+        chain.balance = BigInt(1);
+        return {};
+      },
+    ],
+    [
+      "gas above the cap",
+      "gas-too-high",
+      () => ({ gas: { maxFeeOverride: gwei("5") } }),
+    ],
+    [
+      "the organization's value cap",
+      "value-cap",
+      () => ({
+        valueLease: {
+          at: async () => ({ allowed: false, reason: "cap" }),
+        } as unknown as BundleSendInput["valueLease"],
+      }),
+    ],
+  ])("tells the recorder nothing was sent: %s", async (_why, reason, setUp) => {
+    const notSent = vi.fn();
+    const recorder = { notSent } as unknown as BundleSendInput["recorder"];
+    const progress = { sent: false };
+    await sendBundleInSession(input({ ...setUp(), recorder, progress }));
+    expect(notSent.mock.calls).toEqual([[reason]]);
+    nothingSigned(progress);
+  });
+
   it("records the row with every hash before the first builder request, and marks the broadcast first", async () => {
     await sendBundleInSession(input());
     const record = h.events.indexOf("record");
