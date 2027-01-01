@@ -19,7 +19,7 @@ function gwei(value: number): string {
 }
 
 const TEMPLATE_MARK = "{{";
-const FEE_FORMAT = `Use a number above 0 and up to ${MAX_FEE_GWEI}, such as 1.5.`;
+const FEE_FORMAT = `Use a number above 0 and up to ${MAX_FEE_GWEI} gwei, such as 1.5, with at most 9 decimals.`;
 
 /** What to correct when the step would refuse the two fees, by field. A template is left to the run. */
 export function bundleFeeErrors(

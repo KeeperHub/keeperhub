@@ -109,7 +109,9 @@ export function MultiSelectPicker({
     ...unlisted.map((name) => ({ value: name, label: name })),
   ];
   const rows = [...sortedRows(known), ...listed.slice(known.length)];
-  const checked = (name: string): boolean => all || picked.includes(name);
+  // Nothing is ticked for an unreadable list, so one tick repairs it.
+  const checked = (name: string): boolean =>
+    !unreadable && (all || picked.includes(name));
   const checkedCount = rows.filter((row) => checked(row.value)).length;
 
   let summary = unreadable ? "Not readable" : "All";
@@ -121,7 +123,9 @@ export function MultiSelectPicker({
   }
 
   const toggle = (name: string, on: boolean): void => {
-    const current = all ? [...knownValues] : [...picked];
+    const current = all
+      ? knownValues.filter((value) => checked(value))
+      : [...picked];
     const next = on
       ? [...current, name]
       : current.filter((entry) => entry !== name);
@@ -144,7 +148,7 @@ export function MultiSelectPicker({
               // The value is part of the name, as a label replaces the content.
               aria-labelledby={`${nameId} ${summaryId}`}
               className="h-auto min-h-9 w-full justify-between whitespace-normal px-3 py-2 text-left font-normal"
-              disabled={disabled || rows.length === 0}
+              disabled={disabled || (rows.length === 0 && !unreadable)}
               id={id}
               type="button"
               variant="outline"
@@ -170,9 +174,9 @@ export function MultiSelectPicker({
             >
               <legend className="sr-only">{label}</legend>
               <PickerRow
-                checked={all}
+                checked={all && !unreadable}
                 describedBy={allHintId}
-                disabled={disabled || choices === undefined}
+                disabled={disabled || (choices === undefined && !unreadable)}
                 label={allLabel}
                 onChange={(on) => onChange(on ? undefined : [...knownValues])}
               />
@@ -232,8 +236,10 @@ export function MultiSelectPicker({
     >
       {unreadable && (
         <p className="text-red-400 text-xs" id={problemId}>
-          This list cannot be read, so the step would fail. Pick the {noun}{" "}
-          again.
+          This list cannot be read, so the step would fail.{" "}
+          {choices === undefined
+            ? `Open it and choose ${allLabel}, or pick a network first.`
+            : `Pick the ${noun} again.`}
         </p>
       )}
       {missing.length > 0 && (

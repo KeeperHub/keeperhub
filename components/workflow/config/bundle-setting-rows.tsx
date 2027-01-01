@@ -206,7 +206,7 @@ function notBeforeError(text: string, reason: string): string {
     return asUtc.reason;
   }
   return reason === UNIX_TIME_FORMAT_REASON || DATE_ONLY_RE.test(text.trim())
-    ? "Type a date and a time, such as 2027-12-01 14:00 (your time zone) or 2027-12-01 14:00Z (UTC), or unix seconds."
+    ? "Type a date and a time, such as 2027-12-01 14:00 (your time zone) or 2027-12-01 14:00Z (UTC), with an offset such as +01:00, or unix seconds."
     : reason;
 }
 
@@ -240,9 +240,10 @@ export function NotBeforeSetting({
       : undefined;
   const readsAs = check.kind === "time" ? check.seconds : undefined;
   const passed = readsAs !== undefined && readsAs * 1000 <= Date.now();
+  const showsStart = saved !== "" && check.kind !== "error";
   const describedBy = [
     error !== undefined || readsAs !== undefined ? messageId : undefined,
-    saved === "" ? undefined : startId,
+    showsStart ? startId : undefined,
   ]
     .filter(Boolean)
     .join(" ");
@@ -299,7 +300,7 @@ export function NotBeforeSetting({
           ).
         </p>
       )}
-      {saved !== "" && (
+      {showsStart && (
         <p
           className="text-foreground/70 text-xs"
           data-testid="not-before-start"

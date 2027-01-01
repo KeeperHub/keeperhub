@@ -329,6 +329,13 @@ describe("Not before in the bundle box", () => {
       await new Promise((resolve) => setTimeout(resolve, 250));
     });
     expect(notBeforeBox()?.textContent).toBe("1900000000");
+    // Judged at once, also while the field still has the focus.
+    await typeIn("2027-12-01 15:00");
+    await act(async () => {
+      setFromOutside("notBefore", "tomorrow");
+      await Promise.resolve();
+    });
+    expect(byTestId("time-field-notBefore-error")).not.toBeNull();
   });
 
   it("leaves a template to the run, and shows Send ahead for it", async () => {

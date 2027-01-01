@@ -22,6 +22,7 @@ const BUILDERS = ["flashbots", "titan", "quasar"];
 const MODES = ["bundle", "bundle-and-public"] as const;
 const GWEI = BigInt(1_000_000_000);
 const MAX_FEE_GWEI = 10_000;
+const FUTURE = "1800000000";
 
 let container: HTMLDivElement;
 let root: Root;
@@ -48,21 +49,27 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+let latest: Record<string, unknown> = {};
+
 function Box({
+  builders,
   mode,
   initial,
   disabled,
   tipLimitGwei,
 }: {
+  /** null: the network is not known, so neither are its builders. */
+  builders?: string[] | null;
   mode: BundleSendMode;
   initial: Record<string, unknown>;
   disabled?: boolean;
   tipLimitGwei?: number;
 }) {
   const [config, setConfig] = useState(initial);
+  latest = config;
   return (
     <BundleSettingsBox
-      builders={BUILDERS}
+      builders={builders === null ? undefined : (builders ?? BUILDERS)}
       config={config}
       disabled={disabled}
       mode={mode}
@@ -74,9 +81,19 @@ function Box({
   );
 }
 
-function draw(mode: BundleSendMode, config: Record<string, unknown>): string {
+function draw(
+  mode: BundleSendMode,
+  config: Record<string, unknown>,
+  builders?: null
+): string {
   act(() =>
-    root.render(<Box initial={{ sendMode: mode, ...config }} mode={mode} />)
+    root.render(
+      <Box
+        builders={builders}
+        initial={{ sendMode: mode, ...config }}
+        mode={mode}
+      />
+    )
   );
   return container.textContent ?? "";
 }
@@ -179,7 +196,8 @@ describe("the public copy: what the page says", () => {
 
 describe.each(MODES)("the two fees with %s", (mode) => {
   const PAIR = "Max Fee is below Priority Fee, so the step would fail.";
-  const NUMBER = "Use a number above 0 and up to 10000, such as 1.5.";
+  const NUMBER =
+    "Use a number above 0 and up to 10000 gwei, such as 1.5, with at most 9 decimals.";
   const T = "{{@a:A.b}}";
   const cases: [unknown, unknown, string | undefined, string | undefined][] = [
     [undefined, undefined, undefined, undefined],
@@ -312,19 +330,25 @@ describe("the network's tip limit on the page", () => {
   });
 });
 
-describe("Already filled in", () => {
+describe.each(MODES)("Already filled in with %s", (mode) => {
   it.each([
     [{}, true],
     [{ bundleFallback: "public" }, true],
     [{ bundleFallback: "{{@a:A.b}}" }, false],
     [{ bundleBuilders: ["titan"] }, true],
     [{ bundleBuilders: ["titan", "gone"] }, false],
+    [{ notBefore: FUTURE, bundleBlocks: "4", sendAheadBlocks: "1" }, true],
+    [{ notBefore: FUTURE, bundleBlocks: "4", sendAheadBlocks: "2" }, false],
   ])("%j: %s", (config, filled) => {
-    expect(draw("bundle", config).includes("Already filled in")).toBe(filled);
+    // If not won is not used here, so a wrong one saved earlier does not count.
+    const unused = mode === "bundle-and-public" && "bundleFallback" in config;
+    expect(draw(mode, config).includes("Already filled in")).toBe(
+      filled || unused
+    );
   });
 });
 
-describe("Block builders", () => {
+describe.each(MODES)("Block builders with %s", (mode) => {
   it.each([
     [undefined, "All", false],
     [[], "All", false],
@@ -333,6 +357,8 @@ describe("Block builders", () => {
     [BUILDERS, "3 of 3", false],
     [["titan", "gone"], "1 of 3", true],
     [["gone"], "0 of 3", true],
+    [["gone", "old"], "0 of 3", true],
+    [["titan", "gone", "old"], "1 of 3", true],
     // What the step cannot read is never shown as All.
     [42, "Not readable", false],
     ["titan", "Not readable", false],
@@ -344,7 +370,7 @@ describe("Block builders", () => {
     ],
     ['["titan"]', "1 of 3", false],
   ])("%j shows %s", (value, summary, missing) => {
-    const text = draw("bundle", { bundleBuilders: value });
+    const text = draw(mode, { bundleBuilders: value });
     const button = container.querySelector("button[aria-expanded]");
     const named = (button?.getAttribute("aria-labelledby") ?? "")
       .split(" ")
@@ -359,6 +385,108 @@ describe("Block builders", () => {
     expect(describedBy(button).length).toBe(missing || unreadable ? 1 : 0);
     expect(text.includes("Already filled in")).toBe(!(missing || unreadable));
   });
+
+  const UNREADABLE = [42, "titan", "{{@a:A.b}}", { a: 1 }];
+
+  const unknownNetwork: [unknown, string, boolean][] = [
+    [undefined, "All", false],
+    [["titan"], "1 picked", true],
+    ...UNREADABLE.map((value): [unknown, string, boolean] => [
+      value,
+      "Not readable",
+      true,
+    ]),
+  ];
+  it.each(unknownNetwork)(
+    "%j while the network is not known: %s",
+    (value, summary, opens) => {
+      const text = draw(mode, { bundleBuilders: value }, null);
+      const button = container.querySelector<HTMLButtonElement>(
+        "button[aria-expanded]"
+      );
+      expect(button?.textContent).toBe(summary);
+      expect(button?.disabled).toBe(!opens);
+      expect(
+        text.includes(
+          "Open it and choose All builders, or pick a network first."
+        )
+      ).toBe(summary === "Not readable");
+    }
+  );
+
+  const open = (): HTMLElement[] => {
+    act(() =>
+      container
+        .querySelector<HTMLButtonElement>("button[aria-expanded]")
+        ?.click()
+    );
+    return [...document.querySelectorAll<HTMLElement>("[role=checkbox]")];
+  };
+
+  it.each(UNREADABLE)("%j is repaired with one tick", (value) => {
+    draw(mode, { bundleBuilders: value });
+    const rows = open();
+    expect(rows.length).toBe(BUILDERS.length + 1);
+    expect(rows.map((row) => row.getAttribute("aria-checked"))).toEqual(
+      rows.map(() => "false")
+    );
+    act(() => rows[1].click());
+    expect(latest.bundleBuilders).toHaveLength(1);
+  });
+
+  it.each([
+    ["known", undefined],
+    ["not known", null],
+  ] as const)("All clears an unreadable list, network %s", (_, builders) => {
+    draw(mode, { bundleBuilders: 42 }, builders as null);
+    const [all] = open();
+    act(() => all.click());
+    expect(latest.bundleBuilders).toBeUndefined();
+    expect(container.textContent).not.toContain("This list cannot be read");
+  });
+});
+
+describe.each(MODES)("Send ahead and Not before with %s", (mode) => {
+  const times = [
+    ["future", FUTURE],
+    ["passed", "1700000000"],
+    ["template", "{{@a:A.b}}"],
+  ] as const;
+  const says = [
+    "Starts in the first block at or after the time above.",
+    "up to 1 block earlier",
+    "up to 2 blocks earlier",
+    "up to 3 blocks earlier",
+  ];
+  it.each(
+    times.flatMap(([name, notBefore]) =>
+      says.flatMap((text, ahead) =>
+        [1, 2].map((blocks) => [name, ahead, blocks, notBefore, text] as const)
+      )
+    )
+  )("%s time, %s ahead, %s blocks", (name, ahead, blocks, notBefore, text) => {
+    const page = draw(mode, {
+      notBefore,
+      sendAheadBlocks: String(ahead),
+      bundleBlocks: String(blocks),
+    });
+    for (const line of says) {
+      expect(page.includes(line), line).toBe(
+        name !== "passed" && line === text
+      );
+    }
+  });
+});
+
+describe("the hints in empty fields", () => {
+  it.each(["priorityFeeGwei", "maxFeeGwei", "notBefore"])(
+    "%s uses the brighter color",
+    (key) => {
+      draw("bundle", {});
+      const hint = document.getElementById(key)?.querySelector("span");
+      expect(hint?.className).toContain("text-foreground/70");
+    }
+  );
 });
 
 describe.each(MODES)("Not before with %s", (mode) => {
@@ -393,6 +521,9 @@ describe.each(MODES)("Not before with %s", (mode) => {
       container.querySelector('[data-testid="time-field-notBefore-error"]') !==
       null;
     expect(text.includes("Already filled in")).toBe(!wrong);
+    expect(text.includes(WAITS)).toBe(
+      says.length > 0 && !wrong && !says.includes(PASSED)
+    );
     expect(text.includes("Starts in the first block at or after")).toBe(
       says.length > 0 && !wrong && !says.includes(PASSED)
     );

@@ -15,7 +15,7 @@ const NO_ZONE_RE =
   /^(\d{4}-\d{2}-\d{2})(?:[Tt ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?)?$/;
 // A date and time in UTC, as people write it.
 const UTC_NAME_RE =
-  /^(\d{4}-\d{2}-\d{2})[Tt ](\d{2}:\d{2}(?::\d{2})?) ?(?:UTC|GMT)$/i;
+  /^(\d{4}-\d{2}-\d{2})[Tt ](\d{2}:\d{2}(?::\d{2})?)(?: ?(?:UTC|GMT)| Z)$/i;
 const OFFSET_RE = /^([+-])(\d{2}):?(\d{2})$/;
 // Digit counts of unix milliseconds, microseconds and nanoseconds, and their units per second.
 const SUBSECOND_UNITS = new Map<number, { name: string; perSecond: bigint }>([
