@@ -555,8 +555,8 @@ export async function recordEnding(
     const undecided =
       row.result === null ||
       row.reason === "public-pending" ||
-      // The sweep took the run for cut off while its step still ran.
-      (row.sendOutcome === null && row.landedHash === null);
+      // The sweep took the run for cut off while its step still ran; once closed, its landing is another run's.
+      (row.reserveOpen && row.sendOutcome === null && row.landedHash === null);
     await tx
       .update(bundleStepRuns)
       .set({
