@@ -547,6 +547,22 @@ describe("runRetentionPurge", () => {
     }
   );
 
+  it.each([
+    [60_000, false],
+    [0, true],
+  ])(
+    "tells the bundle runs when the time is up: %i ms",
+    async (maxRuntimeMs, exhausted) => {
+      state.selectPages = [ORG_ROWS];
+      purgeBundleRuns.mockClear();
+      await runRetentionPurge(enabledConfig({ maxRuntimeMs }), NOW);
+      const { isExhausted } = purgeBundleRuns.mock.calls[0][0] as {
+        isExhausted: () => boolean;
+      };
+      expect(isExhausted()).toBe(exhausted);
+    }
+  );
+
   it("advances to the cutoff when it skipped nothing", async () => {
     const startedAt = new Date(FREE_CUTOFF.getTime() - SLICE_MS / 2);
     state.selectPages = [
