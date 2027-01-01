@@ -28,6 +28,21 @@ Each organization signs `X-Flashbots-Signature` with its own key, derived from t
 
 The searcher key, hourly limit, builder rate, rollout and waiter limit are passed to runner pods (`JOB_ACTIVE_DEADLINE` is not: pods have their own deadline). At startup with the rollout on, the app logs `[Bundle] Bundle sends are on for the rollout; searcher key ok`, or an error naming the missing or invalid key.
 
+## Bundle run records
+
+For organizations in `BUNDLE_AUTO_FEE_ROLLOUT` (migration 0199). Outside it a bundle step writes and reads neither table.
+
+- `bundle_steps`: one row per workflow step that sends bundles, with what later runs need from earlier ones.
+- `bundle_step_runs`: one row per step run that signed something (unique `ref`, as the value reservation's), and one per streak of runs that sent nothing for the same reason (`ref` null, `runs` counts them).
+
+Life of a row, lib/web3/bundles/run-recorder.ts: added with its reserve while the transactions are signed, its hashes in the transaction that records the nonce, its result at the end of the step. With a fixed fee all of it is best effort: each write is bounded in time and a failure only logs `[Bundle] The bundle run's record failed (...)`; the send goes on.
+
+- **Cost.** While `reserve_open` is true the run can still cost up to `highest_cost_wei`; once false it cost `paid_wei` (null: nothing), on the UTC day of `paid_at`, the time of its block. Rows at one nonce exclude each other: count only the dearest open one.
+- **Closing.** Only a mined hash, or proof that another transaction used the nonce, closes a reserve. The step closes its own landing; the reconciler closes the rest (`sweepBundleRuns`), at any age, on KeeperHub's endpoints. A nonce older than a day is read once an hour. An unreadable chain leaves the reserve open.
+- **Late landings** get their cost and `landed_late`; the result stays.
+- **Cut-off runs** (older than 15 minutes with no result) end as not sent when nothing was signed, else as not counted.
+- **Retention.** The retention job (pass `bundle_runs`) deletes runs past the organization's step-log window, at most 90 days, but never an open reserve or the last 20 races of a step. It removes a step's row a day after its workflow or node is gone, once no reserve is open. It runs with the rollout off too; the sweep does not, so open rows wait until it is on again.
+
 ## Kill switch
 
 Table `platform_switches` (`name`, `off`, `note`, `changed_by`, `changed_at`). No row or `off = false` means on. `name` must be one of the four below (a CHECK constraint), so a typo such as `bundle-send` fails the insert instead of doing nothing. Each process re-reads it at most every 15 s; a failed read keeps the last answer. Before a process's first good read (the table missing before migration 0179, or the DB down), `bundle_send` counts as off (fails closed, retried after 15 s) and the others as on.
