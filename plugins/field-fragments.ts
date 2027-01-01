@@ -143,7 +143,6 @@ export function bundleSettingsFields(): ActionConfigFieldBase[] {
   return [
     {
       editorRenderer: "bundle-setting",
-      helpText: "Each block keeps the wallet busy for about 12 seconds more.",
       helpTip: `Bundle or Bundle and public only: how many blocks to try, starting with the next one, one signed transaction each. A whole number from 1 to ${MAX_BUNDLE_BLOCKS}; empty means ${DEFAULT_BUNDLE_BLOCKS}. Each block adds about 12 seconds while the wallet waits for the result.`,
       key: BUNDLE_SETTING_KEYS.blocks,
       label: BUNDLE_SETTING_LABELS.blocks,

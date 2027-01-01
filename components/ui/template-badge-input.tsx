@@ -8,6 +8,7 @@ export interface TemplateBadgeInputProps {
   value?: string;
   onChange?: (value: string) => void;
   placeholder?: string;
+  placeholderClassName?: string;
   disabled?: boolean;
   className?: string;
   id?: string;

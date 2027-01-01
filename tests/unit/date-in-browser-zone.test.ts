@@ -65,11 +65,22 @@ describe("dateInBrowserZone", () => {
     }
   });
 
-  it("lets a date that is not real be refused as one", () => {
-    const text = dateInBrowserZone("2026-02-31 10:00");
-    expect(readUnixTime(text, { strict: true })).toEqual({
-      ok: false,
-      reason: "This is not a real date and time.",
-    });
+  it.each([
+    "2026-02-31 10:00",
+    "2027-02-29 14:00",
+    "2026-12-01 24:00",
+    "2026-12-01 14:60",
+  ])("adds no zone to %s, which is not real", (text) => {
+    expect(dateInBrowserZone(text)).toBeUndefined();
+  });
+
+  it.each([
+    ["2026-12-01 14:00 UTC", "2026-12-01T14:00Z"],
+    ["2026-12-01 14:00utc", "2026-12-01T14:00Z"],
+    ["2026-12-01T14:00:05 GMT", "2026-12-01T14:00:05Z"],
+  ])("reads %s as UTC in any zone", (text, out) => {
+    vi.stubEnv("TZ", "America/New_York");
+    expect(dateInBrowserZone(text)).toBe(out);
+    expect(readUnixTime(out, { strict: true }).ok).toBe(true);
   });
 });

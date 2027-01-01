@@ -725,7 +725,7 @@ A Condition that compares an absent field fails the run. Put `exists` on the fie
 
 ### Send as
 
-**Send as**, under "How to send it", picks how the transaction goes out. A write step is filled in from top to bottom: Network, then what to call or send, then how to send it. Fail workflow on error and Advanced come last. It is listed only on networks that offer more than a normal send, such as Ethereum with its private relay.
+**Send as** picks how the transaction goes out. Write Contract, Batch Write Contract, the two transfers and Approve ERC20 Token are filled in from top to bottom: Network, then what to call or send, then "How to send it" with Send as. Fail workflow on error and Advanced come last. On protocol actions, Send as is right under Network. It is listed only on networks that offer more than a normal send, such as Ethereum with its private relay.
 
 | Send as | What it does |
 |---------|--------------|
@@ -756,7 +756,7 @@ Through the API, Send as is the `sendMode` key (see [Direct-API field names](#di
 
 **When to use it:** for calls that race other senders for the same block, such as a keeper job that anyone can run once it unlocks, or a call that only pays off if it lands before someone else's. A builder that follows the bundle rules never includes a transaction that would revert, so a losing or failed send costs nothing, unless a missed bundle's signed transaction is mined later (see below). Builders are trusted with your signed transactions: see [What builders can do](#what-builders-can-do). For a call that only has to land eventually, Normal transaction or Private relay is simpler: they do not hold your wallet while waiting.
 
-**Settings** (in a box under Send as, for Bundle and for Bundle and public):
+**Settings** (under Send as, in the groups Tip and Sending, for Bundle and for Bundle and public):
 
 | Setting | API `config` field | What it does |
 |---------|--------------------|--------------|
@@ -895,6 +895,8 @@ Most runs send nothing and end Skipped (waiting). About 12 seconds before the un
 
 These checks come after the replay and in-flight checks, so a step that already sent its bundle still returns that result, and a run behind another run's bundle still ends skipped in flight. If the time can be unset (0) or set to a "never" value, put a Condition before the step that checks both bounds, such as `{{Read Contract.result}} > 0 && {{Read Contract.result}} < 9999999999`, so those runs stop there instead of failing on every block.
 
+**A one-time event.** For an auction that opens once, turn the workflow on shortly before it opens, with a Block Trigger at every block. Once Not before has passed, every run tries again, also after you have won: turn the workflow off afterwards, or put a Condition in front that checks whether the job is still open.
+
 **Schedule advice for every-block keepers.** A Block Trigger at every block starts one run per block, about 7,200 a day, and nearly all of them end waiting. Each waiting run counts toward your plan. A Block Interval of up to Send ahead + 1 still reaches the first allowed block on time: at the default Send ahead 0 that is every block; Send ahead 2 with Interval 3 runs about a third as often, but hands builders the signed transactions two blocks earlier (see [What builders can do](#what-builders-can-do)). A larger interval can send up to Interval - (Send ahead + 1) blocks late. A Read Contract + Condition in front keeps runs from waiting, but each run still counts. Keep "Skip if the previous run is still running" on, so blocks that fire while a bundle holds the wallet do not start runs. With Send ahead 0 the run that sends starts one block before the first allowed block, so it has about one slot (12 seconds) to start, check and send; a warm runner pool keeps the start of each run short. Each block of Send ahead adds 12 seconds of slack.
 
 **Refused before anything is sent** (at save, by `validate_workflow`, and at run time), for Bundle and for Bundle and public, each with a message that names the editor setting and the API value:
@@ -925,7 +927,7 @@ The Advanced section has three optional gas settings. Leave them empty to use th
 | [Priority Fee (gwei)](/wallet-management/gas#priority-fee) | Tip paid to the block builder; a higher tip puts the transaction ahead of others in the same block | Disabled. Turn off Sponsor gas to set it |
 | [Max Fee (gwei)](/wallet-management/gas#max-fee) | Ceiling on the total fee per gas; a cap below the next block's base fee fails the step before sending (with Send as Bundle, only on a run about to send for the next block: for a run that waits or sends ahead, see [Send ahead with Not before](#send-ahead-with-not-before)) | Disabled. Turn off Sponsor gas to set it |
 
-Sponsored transactions cannot carry a custom priority fee or max fee, so those two fields stay visible but disabled while the node would be sponsored. They become editable once the node pays its own gas: Sponsor gas off, Simulate at set to Next block, a network that gas sponsorship does not cover, Send as set to Private relay, or a Safe. Any change that disables them, such as turning Sponsor gas on or setting Simulate at back to Latest block, clears them, and the editor says so. A value saved while they are disabled, for example through the API, is not used, and the editor shows a warning with a **Clear** button. With either one set, make sure the sending wallet holds enough of the network's native token to pay for gas. See [Custom gas settings and sponsorship](/wallet-management/gas#custom-gas-settings-and-sponsorship) for the full rules.
+Sponsored transactions cannot carry a custom priority fee or max fee, so those two fields stay visible but disabled while the node would be sponsored. They become editable once the node pays its own gas: Sponsor gas off, Simulate at set to Next block, a network that gas sponsorship does not cover, Send as set to Private relay, Bundle or Bundle and public, or a Safe. Any change that disables them, such as turning Sponsor gas on or setting Simulate at back to Latest block, clears them, and the editor says so. A value saved while they are disabled, for example through the API, is not used, and the editor shows a warning with a **Clear** button. With either one set, make sure the sending wallet holds enough of the network's native token to pay for gas. See [Custom gas settings and sponsorship](/wallet-management/gas#custom-gas-settings-and-sponsorship) for the full rules.
 
 ### Simulate at the next block
 

@@ -1,4 +1,4 @@
-// Builder block shares as the Builders picker shows them. For information only.
+// Builder block shares as the Block builders list shows them. For information only.
 
 import { DAY_MS } from "@/lib/utils/duration";
 import { LABEL_BUILDERS } from "@/lib/web3/bundles/builder-coverage";

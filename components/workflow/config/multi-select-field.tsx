@@ -234,7 +234,7 @@ export function MultiSelectPicker({
       )}
       {choices === undefined && !all && (
         <p
-          className="text-muted-foreground text-xs"
+          className="text-foreground/70 text-xs"
           data-testid={`${testId}-unchecked`}
         >
           {unknownNote}

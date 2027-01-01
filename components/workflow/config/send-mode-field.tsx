@@ -693,6 +693,7 @@ export function SendModeField({
         )}
         {announcement && <span className="sr-only">{announcement}</span>}
       </div>
+      {/* The same rule as hasBundleSettings, which moves the fees in here. */}
       {isBundleMode(mode) &&
         !unsupportedSendMode(config.actionType, mode) && (
           <BundleSettingsBox

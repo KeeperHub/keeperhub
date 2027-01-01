@@ -101,14 +101,16 @@ export function SettingRow({
 }): ReactNode {
   return (
     <div className="space-y-1.5 px-3 py-2.5">
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 touch-ui:gap-y-2.5">
         <div className="flex items-center gap-0.5">
           <Label htmlFor={htmlFor} id={nameId}>
             {name}
           </Label>
           <FieldHelp name={name} text={help} />
         </div>
-        <div className={cn("relative min-w-0", wide ? "w-full" : "w-40")}>
+        <div
+          className={cn("relative min-w-0", wide ? "w-full" : "ml-auto w-40")}
+        >
           {control}
         </div>
       </div>

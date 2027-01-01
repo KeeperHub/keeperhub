@@ -13,6 +13,9 @@ const ISO_RE =
 // The same without a zone (the time optional), to suggest the UTC form.
 const NO_ZONE_RE =
   /^(\d{4}-\d{2}-\d{2})(?:[Tt ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?)?$/;
+// A date and time in UTC, as people write it.
+const UTC_NAME_RE =
+  /^(\d{4}-\d{2}-\d{2})[Tt ](\d{2}:\d{2}(?::\d{2})?) ?(?:UTC|GMT)$/i;
 const OFFSET_RE = /^([+-])(\d{2}):?(\d{2})$/;
 // Digit counts of unix milliseconds, microseconds and nanoseconds, and their units per second.
 const SUBSECOND_UNITS = new Map<number, { name: string; perSecond: bigint }>([
@@ -138,10 +141,15 @@ function laterLocal(parts: number[]): Date {
 
 /**
  * A date and time without a time zone, read in the browser's and written with
- * its offset; undefined for any other text. One that is not real gets Z, so
- * readUnixTime says so.
+ * its offset; one that ends with UTC is written with Z. Undefined for any other
+ * text and for a date that is not real, so correcting it never leaves a zone
+ * nobody typed.
  */
 export function dateInBrowserZone(text: string): string | undefined {
+  const utc = UTC_NAME_RE.exec(text.trim());
+  if (utc) {
+    return `${utc[1]}T${utc[2]}Z`;
+  }
   const match = NO_ZONE_RE.exec(text.trim());
   if (match?.[2] === undefined) {
     return;
@@ -149,7 +157,7 @@ export function dateInBrowserZone(text: string): string | undefined {
   const [, day, hour, minute, second = "00"] = match;
   const parts = [...day.split("-"), hour, minute, second].map(Number);
   if (!isRealDate(parts)) {
-    return `${day}T${hour}:${minute}:${second}Z`;
+    return;
   }
   // A fraction rounds up, so the time is never early.
   if (FRACTION_RE.test(text)) {

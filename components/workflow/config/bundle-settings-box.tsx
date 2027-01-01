@@ -20,7 +20,10 @@ import {
   sharesCaption,
   usableShares,
 } from "@/lib/web3/bundles/builder-shares";
-import { bundleTipsText } from "@/lib/web3/bundles/editor-text";
+import {
+  bundleFeeErrors,
+  bundleTipsText,
+} from "@/lib/web3/bundles/editor-text";
 import {
   BUNDLE_FALLBACK,
   BUNDLE_SETTING_KEYS,
@@ -31,6 +34,7 @@ import {
   isUnset,
   MAX_BUNDLE_BLOCKS,
   readInteger,
+  readNameList,
 } from "@/lib/web3/bundles/settings";
 import {
   type BundleSendMode,
@@ -90,19 +94,19 @@ const SECONDS_AFTER_LAST_BLOCK = 50;
 
 const HELP = {
   priorityFee:
-    "The tip for the builder, in gwei. Empty: the standard of the network.",
+    "Your offer to the builder (the tip), in gwei. Empty: the standard of the network.",
   tipIncrease:
     "How much more the next block offers. Example: 20 makes 3 gwei into 3.6 and then 4.32. Higher offers need more ETH in your wallet. Empty: every block gets the same offer.",
   maxFee:
-    "The highest gas price you accept, in gwei: network fee and tip together. If the network fee alone is higher, nothing is sent. Empty: no cap of your own. Your wallet must hold the Gas Limit times the highest price the step may pay, plus any ETH your call sends.",
+    "The highest gas price you accept, in gwei: network fee and tip together. The most gas can cost is Gas Limit x Max Fee. A block where the network fee could be higher is left out. Empty: no cap of your own. Your wallet must hold enough for the highest price, plus any ETH your call sends.",
   tryFor: `From 1 to ${MAX_BUNDLE_BLOCKS} blocks. One block takes about ${SECONDS_PER_BLOCK} seconds. More blocks give more chances, but your wallet is busy for longer. Empty: ${DEFAULT_BUNDLE_BLOCKS} blocks.`,
   notBefore:
-    "Only for a job that opens at a known time. Example: an auction that starts at 14:00. Type a date and a time, such as 2027-12-01 14:00, unix seconds, or a template such as {{Read Contract.result}}. A date without a time zone is read in yours. If the call must not run earlier, also check block.timestamp in the contract. Left empty: every run starts at once.",
+    "Only for a job that opens at a known time, such as an auction that starts at 14:00. Type 2027-12-01 14:00 (your time zone), 2027-12-01 14:00Z (UTC), unix seconds, or a template. If too early would hurt, also check the time in your contract. Empty: every run starts at once.",
   sendAhead: `How many blocks earlier the offer goes to the builders, so that they have it in time. Example: 1 means about ${SECONDS_PER_BLOCK} seconds earlier. A builder that breaks the bundle rules could then include it too early. Empty: ${DEFAULT_SEND_AHEAD_BLOCKS}.`,
   builders:
     "Builders are the companies that build Ethereum blocks. The more of them get your offer, the more chances you have. Each one can see your call and your fee. All: also the builders that are added later.",
   fallback:
-    "What happens when your offer is in none of these blocks. Stop: the run ends Not landed. Send publicly: if the call still works, one more try that everybody can see. Anyone can read the call and trade around it, and it can cost gas even if you lose, up to Gas Limit x Max Fee. If every builder refuses the offer, the step fails and nothing is sent publicly.",
+    "What happens when your offer is in none of these blocks. Stop: the run ends Not landed. Send publicly: if the call still works, one more try that everybody can see and trade around. It can cost gas even if you lose; Max Fee limits that. If every builder refuses the offer, the step fails and nothing is sent publicly.",
 } as const;
 
 function tryForText(
@@ -123,7 +127,7 @@ function sendAheadText(ahead: number | undefined): string | undefined {
     return;
   }
   return ahead === 0
-    ? "Starts in the first block after the time above."
+    ? "Starts in the first block at or after the time above."
     : `The builders get the offer up to ${ahead} ${ahead === 1 ? "block" : "blocks"} earlier.`;
 }
 
@@ -205,19 +209,40 @@ export function BundleSettingsBox({
     mode === SEND_MODE.BUNDLE_AND_PUBLIC ||
     config[fallbackField.key] === BUNDLE_FALLBACK.PUBLIC;
   const overSum = sum > MAX_BUNDLE_BLOCKS;
-  const notBeforeWrong =
-    checkUnixTime(config[notBeforeField.key]).kind === "error";
+  const startTime = checkUnixTime(config[notBeforeField.key]);
+  const notBeforeWrong = startTime.kind === "error";
+  const notBeforePassed =
+    startTime.kind === "time" && startTime.seconds * 1000 <= now;
+  const fallbackValue = config[fallbackField.key];
+  const fallbackWrong =
+    isFieldShown(fallbackField, config) &&
+    !isUnset(fallbackValue) &&
+    fallbackValue !== BUNDLE_FALLBACK.STOP &&
+    fallbackValue !== BUNDLE_FALLBACK.PUBLIC;
+  const picked = readNameList(
+    config[buildersField.key],
+    buildersField.max ?? Number.MAX_SAFE_INTEGER
+  );
+  const builderMissing =
+    builders !== undefined &&
+    (picked ?? []).some((name) => !builders.includes(name));
   const sendingIsWrong =
     overSum ||
     blocksRead === undefined ||
     (showAhead && aheadRead === undefined) ||
-    notBeforeWrong;
+    notBeforeWrong ||
+    fallbackWrong ||
+    builderMissing;
   // The short line is under Try for; the full one is under Send ahead.
-  const blocksSumText = `With Send ahead, at most ${MAX_BUNDLE_BLOCKS} (now ${sum}).`;
+  const blocksSumText = `${BUNDLE_SETTING_LABELS.blocks} and Send ahead together: at most ${MAX_BUNDLE_BLOCKS} blocks (now ${sum}).`;
   const sumText = `Send ahead (${aheadRead}) + ${BUNDLE_SETTING_LABELS.blocks} (${blocksRead}) is ${sum}. Together they can be at most ${MAX_BUNDLE_BLOCKS}, so lower one of them.`;
-  // The line follows both numbers, so it waits until both are in range.
+  const feeErrors = bundleFeeErrors(config.priorityFeeGwei, config.maxFeeGwei);
+  // The line follows all four values, so it waits until each can be used.
   const tipText =
-    blocksRead === undefined || increaseRead === undefined
+    blocksRead === undefined ||
+    increaseRead === undefined ||
+    feeErrors.priorityFee ||
+    feeErrors.maxFee
       ? undefined
       : bundleTipsText({
           blocks: blocksRead,
@@ -249,6 +274,7 @@ export function BundleSettingsBox({
       <SettingsGroup icon={Coins} title="Tip">
         <FeeSetting
           disabled={disabled}
+          error={feeErrors.priorityFee}
           field={PRIORITY_FEE_FIELD}
           help={HELP.priorityFee}
           name={FEE_LABELS.priorityFee}
@@ -266,6 +292,7 @@ export function BundleSettingsBox({
         />
         <FeeSetting
           disabled={disabled}
+          error={feeErrors.maxFee}
           field={MAX_FEE_FIELD}
           help={HELP.maxFee}
           name={FEE_LABELS.maxFee}
@@ -304,7 +331,11 @@ export function BundleSettingsBox({
             help={HELP.sendAhead}
             onChange={(next) => onUpdateConfig(aheadField.key, next)}
             shared={overSum ? { id: sumErrorId, text: sumText } : undefined}
-            text={notBeforeWrong ? undefined : sendAheadText(aheadRead)}
+            text={
+              notBeforeWrong || notBeforePassed
+                ? undefined
+                : sendAheadText(aheadRead)
+            }
             unit="blocks"
             value={aheadValue}
           />

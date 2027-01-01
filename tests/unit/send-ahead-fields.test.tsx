@@ -48,6 +48,8 @@ let container: HTMLDivElement;
 let root: Root;
 
 beforeEach(() => {
+  // Before every date used here; only the clock is fixed, timers run.
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-01T00:00:00Z") });
   vi.stubEnv("NEXT_PUBLIC_GAS_SPONSORSHIP_ENABLED", "true");
   (
     globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -74,6 +76,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   container.remove();
+  vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
@@ -102,10 +105,13 @@ function fieldsOf(actionType: string): ActionConfigField[] {
 }
 
 let latest: Record<string, unknown> = {};
+let setFromOutside: (key: string, value: unknown) => void = () => undefined;
 
 function Harness({ initial }: { initial: Record<string, unknown> }) {
   const [config, setConfig] = useState(initial);
   latest = config;
+  setFromOutside = (key, value) =>
+    setConfig((current) => ({ ...current, [key]: value }));
   return (
     <ActionConfigRenderer
       config={config}
@@ -189,7 +195,8 @@ describe("Not before in the bundle box", () => {
     expect(ahead).not.toBeNull();
     expect(ahead?.placeholder).toBe("0");
     expect(describedBy(ahead)).toEqual([
-      "Starts in the first block after the time above.",
+      "blocks",
+      "Starts in the first block at or after the time above.",
     ]);
     expect(boxText()).toContain("5, then 6, then 7.2 gwei.");
   });
@@ -251,6 +258,79 @@ describe("Not before in the bundle box", () => {
     );
   });
 
+  async function typeIn(text: string): Promise<void> {
+    const box = notBeforeBox();
+    await act(async () => {
+      box?.focus();
+      if (box) {
+        box.textContent = text;
+      }
+      box?.dispatchEvent(new Event("input", { bubbles: true }));
+      await Promise.resolve();
+    });
+  }
+
+  async function leave(): Promise<void> {
+    await act(async () => {
+      notBeforeBox()?.blur();
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    });
+  }
+
+  it("judges a half-typed date only once it is left", async () => {
+    await render(BUNDLE);
+    await typeIn("2027-12-01 14");
+    expect(byTestId("time-field-notBefore-error")).toBeNull();
+    await leave();
+    expect(byTestId("time-field-notBefore-error")?.textContent).toContain(
+      "Type a date and a time"
+    );
+  });
+
+  it("gives a corrected typo the browser's zone, never UTC", async () => {
+    await render(BUNDLE);
+    await typeIn("2027-02-29 14:00");
+    await leave();
+    expect(latest.notBefore).toBe("2027-02-29 14:00");
+    expect(byTestId("time-field-notBefore-error")?.textContent).toBe(
+      "This is not a real date and time."
+    );
+    await typeIn(String(latest.notBefore).replace("-29", "-28"));
+    await leave();
+    expect(latest.notBefore).toBe(dateInBrowserZone("2027-02-28 14:00"));
+  });
+
+  it("keeps the typed text when the whole window loses the focus", async () => {
+    await render(BUNDLE);
+    await typeIn("2027-12-01 14:00");
+    await act(async () => {
+      // The field stays the active element, as in a browser.
+      notBeforeBox()?.dispatchEvent(
+        new FocusEvent("focusout", { bubbles: true })
+      );
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    });
+    expect(notBeforeBox()?.textContent).toBe("2027-12-01 14:00");
+  });
+
+  it("keeps the zone of a saved date when only its hour is edited", async () => {
+    await render({ ...BUNDLE, notBefore: "2027-12-01T14:00:00+05:45" });
+    await typeIn("2027-12-01T15:00:00+05:45");
+    await leave();
+    expect(latest.notBefore).toBe("2027-12-01T15:00:00+05:45");
+  });
+
+  it("shows a value changed from outside instead of the typed one", async () => {
+    await render(BUNDLE);
+    await typeIn("2027-12-01 14:00");
+    await act(async () => {
+      setFromOutside("notBefore", "1900000000");
+      notBeforeBox()?.blur();
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    });
+    expect(notBeforeBox()?.textContent).toBe("1900000000");
+  });
+
   it("leaves a template to the run, and shows Send ahead for it", async () => {
     await render({
       ...BUNDLE,
@@ -281,10 +361,12 @@ describe("Send ahead", () => {
     // Try for shows its own short line, tied to it.
     const blocks = setting("bundleBlocks");
     const short = byTestId("bundleBlocks-shared-error");
-    expect(short?.textContent).toBe("With Send ahead, at most 5 (now 6).");
+    expect(short?.textContent).toBe(
+      "Try for and Send ahead together: at most 5 blocks (now 6)."
+    );
     expect(short?.className).toContain("text-red-400");
     expect(blocks?.getAttribute("aria-invalid")).toBe("true");
-    expect(describedBy(blocks)[0]).toBe(short?.textContent);
+    expect(describedBy(blocks)[1]).toBe(short?.textContent);
   });
 
   it("fits at 5, with 0 sending only from the first allowed block", async () => {
@@ -297,14 +379,15 @@ describe("Send ahead", () => {
     expect(byTestId("sendAheadBlocks-shared-error")).toBeNull();
     expect(byTestId("bundleBlocks-shared-error")).toBeNull();
     expect(setting("bundleBlocks")?.getAttribute("aria-invalid")).toBeNull();
-    expect(describedBy(setting("sendAheadBlocks"))[0]).toContain(
-      "Starts in the first block after the time above."
+    expect(describedBy(setting("sendAheadBlocks"))[1]).toContain(
+      "Starts in the first block at or after the time above."
     );
   });
 
   it("says builders hold the bundle early above 0", async () => {
     await render({ ...BUNDLE, notBefore: "1796126400", sendAheadBlocks: "2" });
     expect(describedBy(setting("sendAheadBlocks"))).toEqual([
+      "blocks",
       "The builders get the offer up to 2 blocks earlier.",
     ]);
   });
@@ -319,7 +402,7 @@ describe("Send ahead", () => {
     await render({ ...BUNDLE, sendAheadBlocks: "9" });
     const ahead = setting("sendAheadBlocks");
     expect(ahead?.getAttribute("aria-invalid")).toBe("true");
-    expect(describedBy(ahead)[0]).toBe("Use a whole number from 0 to 3.");
+    expect(describedBy(ahead)[1]).toBe("Use a whole number from 0 to 3.");
   });
 });
 

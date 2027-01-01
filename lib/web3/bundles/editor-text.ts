@@ -1,6 +1,6 @@
 // What the editor's bundle box says about its tips; safe in the browser.
 import { isUnset } from "@/lib/web3/bundles/settings";
-import { MAX_FEE_GWEI } from "@/lib/web3/gas-defaults";
+import { MAX_FEE_GWEI, resolveFeeOverrides } from "@/lib/web3/gas-defaults";
 
 const DECIMAL_RE = /^\d+(\.\d+)?$/;
 
@@ -18,6 +18,35 @@ function gwei(value: number): string {
   return String(Number(value < 1 ? value.toPrecision(3) : value.toFixed(2)));
 }
 
+const TEMPLATE_MARK = "{{";
+
+/** The step's own refusal of the two fees, by the field to correct. A template is left to the run. */
+export function bundleFeeErrors(
+  priorityFeeGwei: unknown,
+  maxFeeGwei: unknown
+): { priorityFee?: string; maxFee?: string } {
+  const literal = (value: unknown): unknown =>
+    typeof value === "string" && value.includes(TEMPLATE_MARK)
+      ? undefined
+      : value;
+  const first = resolveFeeOverrides(literal(priorityFeeGwei), undefined);
+  const cap = resolveFeeOverrides(undefined, literal(maxFeeGwei));
+  if ("error" in first || "error" in cap) {
+    return {
+      ...("error" in first && { priorityFee: `${first.error}.` }),
+      ...("error" in cap && { maxFee: `${cap.error}.` }),
+    };
+  }
+  const both = resolveFeeOverrides(
+    literal(priorityFeeGwei),
+    literal(maxFeeGwei)
+  );
+  return "error" in both
+    ? { maxFee: "Max Fee is below Priority Fee, so the step would fail." }
+    : {};
+}
+
+// Only for fees the step takes (see bundleFeeErrors).
 // Display only: the step computes tips in wei, rounded up, so the last digit can differ.
 export function bundleTipsText(input: {
   blocks: number;
@@ -43,7 +72,7 @@ export function bundleTipsText(input: {
   const capNote = isUnset(input.maxFeeGwei)
     ? ""
     : " Max Fee also covers the network fee, so the tip paid can be lower.";
-  if (first === undefined || first <= 0) {
+  if (first === undefined) {
     const stop =
       cap !== undefined && cap <= (limit ?? cap)
         ? `your Max Fee of ${gwei(cap)} gwei`

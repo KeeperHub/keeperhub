@@ -51,15 +51,18 @@ afterEach(() => {
 function Box({
   mode,
   initial,
+  disabled,
 }: {
   mode: BundleSendMode;
   initial: Record<string, unknown>;
+  disabled?: boolean;
 }) {
   const [config, setConfig] = useState(initial);
   return (
     <BundleSettingsBox
       builders={BUILDERS}
       config={config}
+      disabled={disabled}
       mode={mode}
       onUpdateConfig={(key, value) =>
         setConfig((current) => ({ ...current, [key]: value }))
@@ -77,6 +80,13 @@ function draw(mode: BundleSendMode, config: Record<string, unknown>): string {
 
 const setting = (key: string): HTMLInputElement | null =>
   container.querySelector(`[data-setting="${key}"]`);
+
+/** The texts an element is described by, in order. */
+const describedBy = (element: Element | null): string[] =>
+  (element?.getAttribute("aria-describedby") ?? "")
+    .split(" ")
+    .filter(Boolean)
+    .map((id) => document.getElementById(id)?.textContent ?? `missing ${id}`);
 
 // Each pair: the saved value, and whether the page must mark it.
 const NUMBERS: [string, unknown, boolean][] = [
@@ -164,6 +174,133 @@ describe("the public copy: what the page says", () => {
   });
 });
 
+describe.each(MODES)("the two fees with %s", (mode) => {
+  const PAIR = "Max Fee is below Priority Fee, so the step would fail.";
+  const NUMBER = "must be a positive decimal number in gwei";
+  const ZERO = "must be greater than 0 gwei";
+  const HIGH = "must not exceed 10000 gwei";
+  const T = "{{@a:A.b}}";
+  const cases: [unknown, unknown, string | undefined, string | undefined][] = [
+    [undefined, undefined, undefined, undefined],
+    ["", "", undefined, undefined],
+    ["3", undefined, undefined, undefined],
+    [undefined, "50", undefined, undefined],
+    ["3", "50", undefined, undefined],
+    [3, 50, undefined, undefined],
+    ["3", "3", undefined, undefined],
+    ["0.000000001", "10000", undefined, undefined],
+    [T, T, undefined, undefined],
+    [T, "50", undefined, undefined],
+    ["3", T, undefined, undefined],
+    ["50", "30", undefined, PAIR],
+    ["0", undefined, ZERO, undefined],
+    [undefined, "0", undefined, ZERO],
+    ["abc", "50", NUMBER, undefined],
+    ["3,5", T, NUMBER, undefined],
+    ["-3", "abc", NUMBER, NUMBER],
+    [T, "-1", undefined, NUMBER],
+    ["0.0000000001", undefined, NUMBER, undefined],
+    ["10001", undefined, HIGH, undefined],
+    ["3", "10001", undefined, HIGH],
+  ];
+  it.each(
+    cases.flatMap((fees) =>
+      [
+        [3, 20],
+        [3, 0],
+        [1, 20],
+      ].map(([blocks, increase]) => [...fees, blocks, increase] as const)
+    )
+  )(
+    "Priority Fee %j, Max Fee %j: errors %j and %j, %s blocks, +%s%%",
+    (priorityFeeGwei, maxFeeGwei, first, cap, blocks, increase) => {
+      const text = draw(mode, {
+        priorityFeeGwei,
+        maxFeeGwei,
+        bundleBlocks: String(blocks),
+        bundleTipIncreasePercent: String(increase),
+      });
+      for (const [key, error] of [
+        ["priorityFeeGwei", first],
+        ["maxFeeGwei", cap],
+      ] as const) {
+        const field = container.querySelector(`#${key}`);
+        const said = describedBy(field);
+        expect(said[0]).toBe("gwei");
+        expect(said.length).toBe(error ? 2 : 1);
+        expect(said[1] ?? "").toContain(error ?? "");
+        expect(field?.getAttribute("aria-invalid")).toBe(error ? "true" : null);
+      }
+      // No offers for fees the step refuses.
+      expect(
+        text.includes("offer.") ||
+          text.includes("offer to raise") ||
+          text.includes(" then ") ||
+          text.includes("Each later block")
+      ).toBe(!(first || cap));
+    }
+  );
+});
+
+describe.each(MODES)(
+  "the fields for a screen reader and a viewer, %s",
+  (mode) => {
+    const config = { notBefore: "1800000000", bundleBlocks: "3" };
+    it("says each number's unit", () => {
+      draw(mode, config);
+      for (const [key, unit] of [
+        ["bundleBlocks", "blocks"],
+        ["sendAheadBlocks", "blocks"],
+        ["bundleTipIncreasePercent", "%"],
+      ]) {
+        expect(describedBy(setting(key))[0], key).toBe(unit);
+      }
+    });
+
+    it("locks every field when the form is read only", () => {
+      act(() =>
+        root.render(
+          <Box disabled initial={{ sendMode: mode, ...config }} mode={mode} />
+        )
+      );
+      for (const key of [
+        "bundleBlocks",
+        "sendAheadBlocks",
+        "bundleTipIncreasePercent",
+      ]) {
+        expect(setting(key)?.disabled, key).toBe(true);
+      }
+      for (const key of ["priorityFeeGwei", "maxFeeGwei", "notBefore"]) {
+        expect(
+          container.querySelector(`#${key}`)?.getAttribute("contenteditable"),
+          key
+        ).not.toBe("true");
+      }
+      expect(
+        container.querySelector<HTMLButtonElement>(
+          "button[aria-controls], button[aria-expanded]"
+        )?.disabled
+      ).toBe(true);
+      const fallback = container.querySelector<HTMLButtonElement>(
+        '[data-setting="bundleFallback"]'
+      );
+      expect(fallback?.disabled).toBe(mode === "bundle" ? true : undefined);
+    });
+  }
+);
+
+describe("Already filled in", () => {
+  it.each([
+    [{}, true],
+    [{ bundleFallback: "public" }, true],
+    [{ bundleFallback: "{{@a:A.b}}" }, false],
+    [{ bundleBuilders: ["titan"] }, true],
+    [{ bundleBuilders: ["titan", "gone"] }, false],
+  ])("%j: %s", (config, filled) => {
+    expect(draw("bundle", config).includes("Already filled in")).toBe(filled);
+  });
+});
+
 describe("Block builders", () => {
   it.each([
     [undefined, "All", false],
@@ -190,7 +327,7 @@ describe.each(MODES)("Not before with %s", (mode) => {
   const ASK = "Type a date and a time";
   const WAITS = "The step does not wait for this time.";
   const PASSED = "This time has passed, so every run starts at once.";
-  it.each([
+  const cases: [unknown, string[]][] = [
     [undefined, []],
     ["", []],
     ["1800000000", [WAITS, "your time zone (Europe/Paris)"]],
@@ -203,7 +340,9 @@ describe.each(MODES)("Not before with %s", (mode) => {
     ["2027-12-01", [ASK]],
     ["2027-12-01 14:00", ["Add a time zone, such as Z for UTC"]],
     ["2027-02-31T14:00:00Z", ["This is not a real date and time."]],
-  ])("%j", (notBefore, says) => {
+    ["2027-02-31 14:00", ["This is not a real date and time."]],
+  ];
+  it.each(cases)("%j", (notBefore, says) => {
     const text = draw(mode, { notBefore });
     for (const part of says) {
       expect(text).toContain(part);
@@ -216,25 +355,27 @@ describe.each(MODES)("Not before with %s", (mode) => {
       container.querySelector('[data-testid="time-field-notBefore-error"]') !==
       null;
     expect(text.includes("Already filled in")).toBe(!wrong);
-    expect(text.includes("Starts in the first block after")).toBe(
-      says.length > 0 && !wrong
+    expect(text.includes("Starts in the first block at or after")).toBe(
+      says.length > 0 && !wrong && !says.includes(PASSED)
     );
   });
 });
 
 describe("the offer line against the step's own plan", () => {
   const unset = undefined;
-  const cases = [0.004, 0.05, 3, 8, 600].flatMap((first) =>
-    [1, 20, 100].flatMap((increase) =>
-      [unset, 5, 50].flatMap((maxFee) =>
-        [unset, 5, 500].flatMap((limit) =>
-          [2, 3, 5].map(
-            (blocks) => [first, increase, maxFee, limit, blocks] as const
+  const cases = [0.004, 0.05, 3, 8, 600]
+    .flatMap((first) =>
+      [1, 20, 100].flatMap((increase) =>
+        [unset, 5, 50].flatMap((maxFee) =>
+          [unset, 5, 500].flatMap((limit) =>
+            [2, 3, 5].map(
+              (blocks) => [first, increase, maxFee, limit, blocks] as const
+            )
           )
         )
       )
     )
-  );
+    .filter(([first, , maxFee]) => maxFee === undefined || maxFee >= first);
   it.each(cases)(
     "Priority Fee %s, +%s%%, Max Fee %s, limit %s, %s blocks",
     (first, increase, maxFee, limit, blocks) => {
@@ -280,7 +421,7 @@ describe("the offer line against the step's own plan", () => {
   ])(
     "no first tip, Max Fee %s, limit %s: up to %s",
     (maxFeeGwei, tipLimitGwei, ends) => {
-      for (const priorityFeeGwei of [unset, "", "{{@a:A.b}}", "abc"]) {
+      for (const priorityFeeGwei of [unset, "", "{{@a:A.b}}"]) {
         const text = bundleTipsText({
           blocks: 3,
           increasePercent: 20,
@@ -313,7 +454,15 @@ describe("the five write steps with every Send as", () => {
     "write-contract",
     "batch-write-contract",
   ];
-  const sends = [undefined, "normal", "private-relay", ...MODES];
+  // "normal" is no value of Send as, so it reads as Normal transaction.
+  const sends = [
+    undefined,
+    "transaction",
+    "normal",
+    "private-relay",
+    "old private relay",
+    ...MODES,
+  ];
   it.each(steps.flatMap((step) => sends.map((send) => [step, send] as const)))(
     "%s, Send as %s",
     (step, sendMode) => {
@@ -336,7 +485,9 @@ describe("the five write steps with every Send as", () => {
             config={{
               actionType: `web3/${step}`,
               network: "1",
-              sendMode,
+              ...(sendMode === "old private relay"
+                ? { usePrivateMempool: true }
+                : { sendMode }),
               sponsorGas: false,
             }}
             fields={fields}

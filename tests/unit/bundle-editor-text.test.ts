@@ -42,7 +42,7 @@ describe("bundleTipsText", () => {
   });
 
   it("gives the rule when Priority Fee is empty or a template", () => {
-    for (const priorityFeeGwei of ["", undefined, "{{@n:N.tip}}", "0"]) {
+    for (const priorityFeeGwei of ["", undefined, "{{@n:N.tip}}"]) {
       expect(text({ priorityFeeGwei })).toBe(
         "Each later block offers 20% more, up to the network's tip limit."
       );

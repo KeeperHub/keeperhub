@@ -74,9 +74,12 @@ export function isBadgeClipped({ right, visibleWidth }: BadgeExtent): boolean {
 
 // Placeholders can carry workflow data (an ABI input type), so they are set as
 // text and never parsed as HTML.
-export function createPlaceholderNode(placeholder: string | undefined): HTMLSpanElement {
+export function createPlaceholderNode(
+  placeholder: string | undefined,
+  className = "text-muted-foreground"
+): HTMLSpanElement {
   const span = document.createElement("span");
-  span.className = "text-muted-foreground pointer-events-none";
+  span.className = `${className} pointer-events-none`;
   span.textContent = placeholder ?? "";
   return span;
 }
@@ -96,6 +99,8 @@ export type TemplateBadgeEditorProps = {
   value?: string;
   onChange?: (value: string) => void;
   placeholder?: string;
+  /** The placeholder's text color, for a surface where the usual one is too faint. */
+  placeholderClassName?: string;
   disabled?: boolean;
   className?: string;
   id?: string;
@@ -195,6 +200,7 @@ export function TemplateBadgeEditor({
   value = "",
   onChange,
   placeholder,
+  placeholderClassName,
   disabled,
   className,
   id,
@@ -488,7 +494,9 @@ export function TemplateBadgeEditor({
 
     if (!text && !isFocused) {
       // Show placeholder
-      container.appendChild(createPlaceholderNode(placeholder));
+      container.appendChild(
+        createPlaceholderNode(placeholder, placeholderClassName)
+      );
       return;
     }
 

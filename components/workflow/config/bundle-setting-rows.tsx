@@ -20,6 +20,7 @@ import {
 } from "@/lib/web3/bundles/settings";
 import {
   dateInBrowserZone,
+  readUnixTime,
   UNIX_TIME_FORMAT_REASON,
 } from "@/lib/web3/unix-time";
 import {
@@ -28,11 +29,12 @@ import {
 } from "@/lib/web3/unix-time-display";
 import type { ActionConfigFieldBase } from "@/plugins/registry";
 
-function Unit({ text }: { text: string }): ReactNode {
+// Part of the field's description, so "3" is also read out with its unit.
+function Unit({ id, text }: { id: string; text: string }): ReactNode {
   return (
     <span
-      aria-hidden="true"
       className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-foreground/70 text-sm"
+      id={id}
     >
       {text}
     </span>
@@ -68,12 +70,14 @@ export function NumberSetting({
   const id = useId();
   const textId = `${id}-text`;
   const errorId = `${id}-error`;
+  const unitId = `${id}-unit`;
   const min = field.min ?? 0;
   const max = field.max ?? Number.MAX_SAFE_INTEGER;
   const outOfRange =
     !isUnset(value) && readInteger(value, { min, max }) === undefined;
   const invalid = outOfRange || shared !== undefined;
   const describedBy = [
+    unitId,
     outOfRange ? errorId : undefined,
     shared?.id,
     text ? textId : undefined,
@@ -85,7 +89,7 @@ export function NumberSetting({
       control={
         <>
           <Input
-            aria-describedby={describedBy || undefined}
+            aria-describedby={describedBy}
             aria-invalid={invalid || undefined}
             className="pr-16 placeholder:text-foreground/70"
             data-setting={field.key}
@@ -97,7 +101,7 @@ export function NumberSetting({
             type="text"
             value={isUnset(value) ? "" : String(value)}
           />
-          <Unit text={unit} />
+          <Unit id={unitId} text={unit} />
         </>
       }
       help={help}
@@ -135,6 +139,7 @@ export function FeeSetting({
   name,
   help,
   value,
+  error,
   disabled,
   onChange,
 }: {
@@ -142,25 +147,32 @@ export function FeeSetting({
   name: string;
   help: string;
   value: unknown;
+  /** Why the step would refuse the value. */
+  error?: string;
   disabled?: boolean;
   onChange: (value: string) => void;
 }): ReactNode {
   const nameId = useId();
+  const unitId = useId();
+  const errorId = useId();
   const shown = isUnset(value) ? "" : String(value);
   return (
     <SettingRow
       control={
         <>
           <TemplateBadgeInput
+            ariaDescribedBy={error ? `${unitId} ${errorId}` : unitId}
+            ariaInvalid={error !== undefined}
             ariaLabelledBy={nameId}
-            className="pr-14"
+            className={cn("pr-14", error !== undefined && "border-destructive")}
             disabled={disabled}
             id={field.key}
             onChange={onChange}
             placeholder={field.placeholder}
+            placeholderClassName="text-foreground/70"
             value={shown}
           />
-          <Unit text="gwei" />
+          <Unit id={unitId} text="gwei" />
         </>
       }
       help={help}
@@ -168,7 +180,17 @@ export function FeeSetting({
       name={name}
       nameId={nameId}
       wide={shown.includes(TEMPLATE_MARK)}
-    />
+    >
+      {error && (
+        <p
+          className="text-red-400 text-xs"
+          data-testid={`${field.key}-error`}
+          id={errorId}
+        >
+          {error}
+        </p>
+      )}
+    </SettingRow>
   );
 }
 
@@ -178,8 +200,13 @@ const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 /** Why a typed time is refused, asking for the easiest form that is taken here. */
 function notBeforeError(text: string, reason: string): string {
+  // A date that is not real has no zone added, so it is read as one here.
+  const asUtc = readUnixTime(`${text.trim()}Z`, { strict: true });
+  if (!asUtc.ok && asUtc.reason !== UNIX_TIME_FORMAT_REASON) {
+    return asUtc.reason;
+  }
   return reason === UNIX_TIME_FORMAT_REASON || DATE_ONLY_RE.test(text.trim())
-    ? "Type a date and a time, such as 2027-12-01 14:00, or unix seconds."
+    ? "Type a date and a time, such as 2027-12-01 14:00 (your time zone) or 2027-12-01 14:00Z (UTC), or unix seconds."
     : reason;
 }
 
@@ -242,6 +269,7 @@ export function NotBeforeSetting({
               onChange(dateInBrowserZone(next) ?? next);
             }}
             placeholder="Starts at once"
+            placeholderClassName="text-foreground/70"
             value={editing ? typed : saved}
           />
         </div>
