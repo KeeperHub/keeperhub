@@ -225,9 +225,9 @@ describe("Send as and If not won", () => {
 // Priority Fee and Max Fee count for every Send as, so leaving a bundle says they stay.
 describe("Send as away from a bundle keeps the two fees, and says so", () => {
   const ONE = (name: string): string =>
-    `${name} stays set and still counts. It is under Advanced.`;
+    `${name} was kept, because it also counts for this choice. It is under Advanced.`;
   const BOTH =
-    "Priority Fee and Max Fee stay set and still count. They are under Advanced.";
+    "Priority Fee and Max Fee were kept, because they also count for this choice. They are under Advanced.";
   const FEES: [Record<string, unknown>, string | undefined][] = [
     [{}, undefined],
     [{ priorityFeeGwei: "", maxFeeGwei: "" }, undefined],
@@ -283,9 +283,29 @@ describe("Send as away from a bundle keeps the two fees, and says so", () => {
 
   it("says nothing when the sends become sponsored, which ignores the fees", () => {
     const config = { ...step("bundle"), priorityFeeGwei: "50" };
-    expect(switchSponsorGas(config, true).notice).not.toContain("stays set");
+    expect(switchSponsorGas(config, true).notice).not.toContain("was kept");
     const saved = { ...config, sponsorGas: true };
     expect(pickSendMode(saved, "transaction").notice).toBeUndefined();
+    // A private relay send is never sponsored, whatever was saved.
+    expect(pickSendMode(saved, "private-relay").notice).toContain(
+      ONE("Priority Fee")
+    );
+  });
+
+  it.each([
+    ["a network without sponsorship", { network: "17000" }, "true"],
+    ["sponsorship off", {}, "false"],
+    ["a Safe", { web3Connection: "safe:abc" }, "true"],
+  ])("still says it with Sponsor gas saved on and %s", (_, over, enabled) => {
+    vi.stubEnv("NEXT_PUBLIC_GAS_SPONSORSHIP_ENABLED", enabled);
+    setEditorSendModeChains([ethereum, { ...ethereum, chainId: 17_000 }]);
+    const saved = {
+      ...step("bundle"),
+      sponsorGas: true,
+      priorityFeeGwei: "50",
+      ...over,
+    };
+    expect(pickSendMode(saved, "transaction").notice).toBe(ONE("Priority Fee"));
   });
 
   it("says nothing when the step was not a bundle", () => {

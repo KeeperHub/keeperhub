@@ -32,6 +32,7 @@ import {
   editorSendModeOn,
   getEditorBundlesEnabled,
 } from "@/lib/workflow/editor/send-mode-chains";
+import { wouldBeSponsored } from "@/lib/workflow/editor/show-when";
 import { valueContainsTemplate } from "@/lib/workflow/template-ref";
 import { FEE_LABELS } from "@/plugins/field-fragments";
 import {
@@ -355,29 +356,30 @@ function toNormalWrites(config: Record<string, unknown>): ConfigWrites {
 
 /**
  * The bundle's Priority Fee and Max Fee also count for the other choices, so
- * leaving a bundle says that they stay. Sponsored sends do not use them.
+ * leaving a bundle says that they stay. A sponsored send ignores them.
  */
-function keptFeesNotice(config: Record<string, unknown>): string | undefined {
+function keptFeesNotice(
+  config: Record<string, unknown>,
+  writes: ConfigWrites
+): string | undefined {
   const names = [
     ["priorityFeeGwei", FEE_LABELS.priorityFee],
     ["maxFeeGwei", FEE_LABELS.maxFee],
   ]
     .filter(([key]) => isConfigValueSet(config[key]))
     .map(([, name]) => name);
-  if (!isBundleMode(editorSendMode(config)) || names.length === 0) {
+  const networkKey = sendModeNetworkField(config);
+  const after = { ...config, ...Object.fromEntries(writes) };
+  if (
+    !isBundleMode(editorSendMode(config)) ||
+    names.length === 0 ||
+    (networkKey !== undefined && wouldBeSponsored(after, networkKey))
+  ) {
     return;
   }
   return names.length === 1
-    ? `${names[0]} stays set and still counts. It is under Advanced.`
-    : `${listNames(names)} stay set and still count. They are under Advanced.`;
-}
-
-/** As keptFeesNotice, for Normal: a saved Sponsor gas that is on ignores them. */
-function normalKeepsFees(config: Record<string, unknown>): string | undefined {
-  const saved = config[SPONSOR_GAS_KEY];
-  const sponsored =
-    saved !== undefined && saved !== null && resolveSponsorGas(saved);
-  return sponsored ? undefined : keptFeesNotice(config);
+    ? `${names[0]} was kept, because it also counts for this choice. It is under Advanced.`
+    : `${listNames(names)} were kept, because they also count for this choice. They are under Advanced.`;
 }
 
 /** Picking a Send as choice. Anything but Normal turns Sponsor gas off. */
@@ -389,10 +391,11 @@ export function pickSendMode(
   const cleared = isBundleMode(mode) ? [] : bundleOnlyClears(config);
   const clearNotice = bundleOnlyClearedNotice(cleared);
   if (mode === SEND_MODE.TRANSACTION) {
+    const normal = toNormalWrites(config);
     return changeOf(
       config,
-      toNormalWrites(config),
-      joinNotices(clearNotice, normalKeepsFees(config))
+      normal,
+      joinNotices(clearNotice, keptFeesNotice(config, normal))
     );
   }
   const writes = [...sendModeUpdates(mode), ...cleared];
@@ -407,7 +410,7 @@ export function pickSendMode(
     joinNotices(
       sponsorNotice,
       clearNotice,
-      isBundleMode(mode) ? undefined : keptFeesNotice(config)
+      isBundleMode(mode) ? undefined : keptFeesNotice(config, writes)
     )
   );
 }
@@ -463,7 +466,7 @@ export function chooseNetwork(
     joinNotices(
       networkChangeNotice(shown, target),
       bundleOnlyClearedNotice(bundleOnlyClears(config)),
-      normalKeepsFees(config)
+      keptFeesNotice(config, [...network, ...writes])
     )
   );
   return {

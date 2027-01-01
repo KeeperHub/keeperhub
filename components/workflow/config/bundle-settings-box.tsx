@@ -98,7 +98,7 @@ const HELP = {
   tipIncrease:
     "How much more the next block offers. Example: 20 makes 3 gwei into 3.6 and then 4.32. Higher offers need more ETH in your wallet. Empty: every block gets the same offer.",
   maxFee:
-    "The highest gas price you accept, in gwei: network fee and tip together. The most gas can cost is Gas Limit x Max Fee. A block where the network fee could be higher is left out; if none is left, the step fails and sends nothing. Empty: no cap of your own. Your wallet must hold enough for the highest price, plus any ETH your call sends.",
+    "The highest gas price you accept, in gwei: network fee and tip together. The most gas can cost is Gas Limit x Max Fee. A block where the network fee could be higher is left out; if none is left, nothing is sent and the step normally fails. Empty: no cap of your own. Your wallet must hold enough for the highest price, plus any ETH your call sends.",
   tryFor: `From 1 to ${MAX_BUNDLE_BLOCKS} blocks. One block takes about ${SECONDS_PER_BLOCK} seconds. More blocks give more chances, but your wallet is busy for longer. Empty: ${DEFAULT_BUNDLE_BLOCKS} blocks.`,
   notBefore:
     "Only for a job that opens at a known time, such as an auction that starts at 14:00. Type 2027-12-01 14:00 (your time zone), 2027-12-01 14:00Z (UTC), unix seconds, or a template. If too early would hurt, also check the time in your contract. Empty: every run starts at once.",
@@ -376,7 +376,7 @@ export function BundleSettingsBox({
           unknownNote="The network's builders are checked when the step runs."
           value={config[buildersField.key]}
         />
-        {/* Last: it acts once every block has been tried. Bundle only. */}
+        {/* Last: it acts once every block has been tried. Bundle only, or a wrong value to fix. */}
         {(fallbackWrong || isFieldShown(fallbackField, config)) && (
           <FallbackSetting
             disabled={disabled}
