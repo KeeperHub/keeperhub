@@ -27,8 +27,12 @@ const {
   mockRecordSkipped,
   mockSweepLateBundles,
   mockMinedBundleHashFor,
+  mockSweepTraces,
+  mockSweepRuns,
 } = vi.hoisted(() => ({
   mockMinedBundleHashFor: vi.fn(),
+  mockSweepTraces: vi.fn(async (..._args: unknown[]) => undefined),
+  mockSweepRuns: vi.fn(async (..._args: unknown[]) => undefined),
   mockLoadSignals: vi.fn(),
   mockLoadHashes: vi.fn(),
   mockRecordSkipped: vi.fn(),
@@ -149,6 +153,12 @@ vi.mock("@/lib/workflow/executor/success-log-facts", () => ({
   }),
 }));
 
+vi.mock("@/lib/web3/bundles/bundle-trace", () => ({
+  sweepBundleTraces: mockSweepTraces,
+}));
+vi.mock("@/lib/web3/bundles/run-settle", () => ({
+  sweepBundleRuns: mockSweepRuns,
+}));
 vi.mock("@/lib/web3/bundles/late-landing-sweep", () => ({
   sweepLateBundles: mockSweepLateBundles,
 }));
@@ -704,6 +714,39 @@ describe("workflow runs", () => {
       replaced: 1,
       runsChecked: 3,
     });
+  });
+
+  it.each([
+    [undefined, 0],
+    ["off", 0],
+    ["percent:50", 0],
+    ["orgs:org-1", 10_000],
+    ["all", 10_000],
+  ])(
+    "sweeps the bundle runs last; the sweeps before it leave it a share only with the rollout %s on",
+    async (rollout, shareMs) => {
+      vi.stubEnv("BUNDLE_AUTO_FEE_ROLLOUT", rollout);
+      await run([], []);
+      vi.unstubAllEnvs();
+      const [late, traces, runs] = [
+        mockSweepLateBundles,
+        mockSweepTraces,
+        mockSweepRuns,
+      ].map((sweep) => ({
+        order: sweep.mock.invocationCallOrder.at(-1) ?? 0,
+        deadline: sweep.mock.calls.at(-1)?.[1] as number,
+      }));
+      expect(late.order).toBeLessThan(traces.order);
+      expect(traces.order).toBeLessThan(runs.order);
+      expect(traces.deadline).toBe(late.deadline);
+      expect(runs.deadline - traces.deadline).toBe(shareMs);
+    }
+  );
+
+  it("keeps the report when the bundle run sweep fails", async () => {
+    mockSweepRuns.mockRejectedValueOnce(new Error("db down"));
+    await expect(run([], [])).resolves.toBeDefined();
+    expect(mockLogSystemWarn).toHaveBeenCalled();
   });
 
   it("keeps the report when the late bundle sweep fails", async () => {
