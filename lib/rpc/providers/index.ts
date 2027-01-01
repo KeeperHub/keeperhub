@@ -19,6 +19,7 @@ import {
   isTransportFailure,
   RPC_CONNECTION_ERROR_PATTERNS,
 } from "./error-classification";
+import { createNativeDecodeProvider } from "./native-decode-provider";
 import {
   PrivateRelayUnavailableError,
   RpcRedirectError,
@@ -399,7 +400,7 @@ export class RpcProviderManager {
     // The socket closes when the manager stops waiting for an attempt.
     fetchRequest.getUrlFunc = safeEthersGetUrlWithin(this.config.timeoutMs);
 
-    const provider = new ethers.JsonRpcProvider(
+    const provider = createNativeDecodeProvider(
       fetchRequest,
       ethers.Network.from(this.config.chainId),
       {

@@ -595,6 +595,7 @@ Query historical smart contract events across a block range with automatic batch
 | `abi` | `string` | Yes, when shown |  |  | Contract ABI. Shown when `queryMode` is `address-list`. |
 | `eventName` | `string` | Yes, when shown |  |  | Event Name. Shown when `queryMode` is not `multiple`. |
 | `eventArgs` | `string` | No |  |  | Filter by Indexed Arguments. Optional. Filters at the RPC, so only matching logs are fetched. Only indexed parameters can be filtered this way. Omit a parameter to match any value for it. Shown when `queryMode` is not `multiple`. |
+| `argConditions` | `string` | No |  |  | Keep Events Where. Optional. A JSON array of conditions, all of which must match. Works on any parameter, indexed or not, and is checked on each event as it is read, so only matching events are returned and count toward the step output limit. op is one of ==, !=, \>, \>=, \<, \<=; integers support every op, other types only == and !=. Integer values are in the token's smallest unit. Shown when `queryMode` is not `multiple`. |
 | `eventQueries` | `string` | Yes, when shown |  |  | Events. Up to 20 contract and event pairs, all on the network above. Each has its own contract address, ABI, event and optional indexed argument filter. Events without a filter on the same contract share one RPC call. Shown when `queryMode` is `multiple`. |
 | `blockCount` | `string` | No |  |  | Block Lookback. How many blocks to scan backwards from the end block. Default: 6500 (~1 day on Ethereum). Ignored if From Block is set. |
 | `fromBlock` | `string` | No |  |  | From Block. Explicit start block. If set, Block Lookback is ignored. |
@@ -610,7 +611,7 @@ Query historical smart contract events across a block range with automatic batch
 | `events` | Array of decoded event objects with blockNumber, transactionHash, logIndex, and args. With multiple events or a contract address list, each object also carries contractAddress and eventName, and the list is ordered by blockNumber then logIndex across every entry. |
 | `fromBlock` | Actual start block used |
 | `toBlock` | Actual end block used (resolved from latest). With multiple events or a contract address list, a latest end stops a few blocks behind the head so every entry is scanned through the same block. |
-| `eventCount` | Number of events returned. Counts events matching the indexed argument filter when one is set, not every occurrence of the event. With multiple events or a contract address list, counts the merged list. |
+| `eventCount` | Number of events returned. Counts events matching the indexed argument filter and Keep Events Where conditions when set, not every occurrence of the event. With multiple events or a contract address list, counts the merged list. |
 | `error` | Error message if the query failed. Also set when failOnError is off and a failed query was softened into success=true. |
 
 ## Query Transaction History

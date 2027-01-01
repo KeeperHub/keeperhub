@@ -176,6 +176,35 @@ describe("queryEventsStep - single event (existing configs)", () => {
     expect(await queryEventsStep(legacyInput)).toEqual(legacyResult);
   });
 
+  it("keeps only events passing Keep Events Where on a non-indexed parameter", async () => {
+    const result = await queryEventsStep({
+      ...legacyInput,
+      argConditions: JSON.stringify([{ arg: "value", op: ">=", value: "7" }]),
+    });
+
+    expect(result).toEqual({
+      ...legacyResult,
+      events: [
+        transfer(160, 0, BOB, ALICE, "7"),
+        transfer(997, 1, ALICE, BOB, "8"),
+      ],
+      eventCount: 2,
+    });
+  });
+
+  it("refuses a Keep Events Where condition before asking for a provider", async () => {
+    const result = await queryEventsStep({
+      ...legacyInput,
+      argConditions: JSON.stringify([{ arg: "amount", op: ">", value: "1" }]),
+    });
+
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error).toContain('no parameter named "amount"');
+    }
+    expect(mockRpcManager).not.toHaveBeenCalled();
+  });
+
   it("runs the single-event query for an explicit single mode and for leftovers from other actions", async () => {
     // Leftovers from batch-read-contract, and hidden eventQueries from multiple mode.
     for (const extra of [
@@ -400,6 +429,35 @@ describe("queryEventsStep - one event on an address list", () => {
       toBlock: HEAD - TIP_SAFETY_MARGIN_BLOCKS,
       eventCount: 2,
     });
+  });
+
+  it("applies Keep Events Where to every listed contract", async () => {
+    node = new FakeLogNode(HEAD, [
+      emitted(VAULT, PAUSABLE, "Paused", [ALICE], 150, 1),
+      emitted(TOKEN, PAUSABLE, "Paused", [BOB], 160, 0),
+    ]);
+    mockRpcManager.mockResolvedValue(singleNodeRpc(node));
+
+    const result = await queryEventsStep({
+      ...listInput,
+      argConditions: [
+        {
+          arg: "account",
+          op: "==",
+          value: BOB.toUpperCase().replace("0X", "0x"),
+        },
+      ],
+    });
+
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.events).toEqual([
+        expect.objectContaining({
+          contractAddress: TOKEN,
+          args: { account: BOB },
+        }),
+      ]);
+    }
   });
 
   it("accepts the list as a native array and returns each event once when addresses repeat", async () => {

@@ -13,6 +13,10 @@ import {
   type BlockRange,
   resolveBlockRange,
 } from "./block-range-helpers";
+import {
+  buildArgConditions,
+  type EventArgPredicate,
+} from "./event-arg-condition-core";
 import { buildEventArgTopics } from "./event-arg-filter-core";
 import {
   type AbiEntry,
@@ -74,6 +78,8 @@ export type QueryEventsCoreInput = ReadFailOnErrorInput & {
   abi?: string;
   eventName?: string;
   eventArgs?: string | Record<string, unknown>;
+  // Conditions on decoded args, any parameter: a JSON array of {arg, op, value}.
+  argConditions?: string | unknown[];
   eventQueries?: string | unknown[];
   // Read when queryMode is "address-list": one event on each listed contract.
   contractAddresses?: string | unknown[];
@@ -101,7 +107,8 @@ async function queryEventBatches(
   eventName: string,
   eventFragment: ethers.EventFragment,
   range: BlockRange,
-  topics: EventTopicFilter
+  topics: EventTopicFilter,
+  keep: EventArgPredicate | null
 ): Promise<EventBatchesResult> {
   const batchSize = QUERY_BATCH_SIZE;
   const allEvents: DecodedEvent[] = [];
@@ -128,14 +135,19 @@ async function queryEventBatches(
     );
 
     for (const event of batchEvents) {
-      if (event instanceof ethers.EventLog) {
-        allEvents.push({
-          blockNumber: event.blockNumber,
-          transactionHash: event.transactionHash,
-          logIndex: event.index,
-          args: decodeEventArgs(event.args, eventFragment),
-        });
+      if (!(event instanceof ethers.EventLog)) {
+        continue;
       }
+      const args = decodeEventArgs(event.args, eventFragment);
+      if (keep && !keep(args)) {
+        continue;
+      }
+      allEvents.push({
+        blockNumber: event.blockNumber,
+        transactionHash: event.transactionHash,
+        logIndex: event.index,
+        args,
+      });
     }
 
     actualToBlock = actualEnd;
@@ -273,6 +285,19 @@ async function singleEventHandler(
     );
   }
 
+  const conditionResult = buildArgConditions(
+    input.argConditions,
+    eventFragment
+  );
+  if (!conditionResult.success) {
+    return { success: false, error: conditionResult.error };
+  }
+  if (conditionResult.applied.length > 0) {
+    console.log(
+      `[Query Events] Keeping events where ${conditionResult.applied.join(" and ")}`
+    );
+  }
+
   const opened = await openBlockRange(input, chainId, 0);
   if (!opened.success) {
     return opened;
@@ -293,7 +318,8 @@ async function singleEventHandler(
       eventAbiEntry.name,
       eventFragment,
       range,
-      topicResult.topics
+      topicResult.topics,
+      conditionResult.keep
     );
 
     console.log("[Query Events] Query complete. Events found:", events.length);
