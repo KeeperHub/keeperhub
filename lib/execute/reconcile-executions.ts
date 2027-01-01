@@ -43,6 +43,7 @@ import {
   type LateBundleSweep,
   sweepLateBundles,
 } from "@/lib/web3/bundles/late-landing-sweep";
+import { sweepBundleRuns } from "@/lib/web3/bundles/run-settle";
 import {
   describeVerificationFailure,
   hasUnreadableReceipt,
@@ -893,6 +894,17 @@ export async function reconcileUnconfirmedExecutions(
     );
     return { examined: 0, landed: 0, replaced: 0, runsChecked: 0 };
   });
+
+  // What recorded bundle runs cost, and reserves whose nonce was used.
+  await sweepBundleRuns(now, startedAt + timeBudgetMs).catch(
+    (error: unknown) => {
+      logSystemWarn(
+        ErrorCategory.DATABASE,
+        "[Reconciler] Bundle run sweep failed; retried next run",
+        error instanceof Error ? error : new Error(String(error))
+      );
+    }
+  );
 
   // Builder status of tracked bundles, read back once the builder has it.
   await sweepBundleTraces(now, startedAt + timeBudgetMs).catch(
