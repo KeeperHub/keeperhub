@@ -878,21 +878,21 @@ export async function reconcileUnconfirmedExecutions(
       .limit(sliceRows),
   ]);
 
-  const workflows = await drain(
-    tailFirst(oldestWorkflows, newestWorkflows),
-    startedAt + timeBudgetMs,
-    (execution) => reconcileWorkflow(execution, now),
-    "[Reconciler] Failed to re-verify an unconfirmed workflow run; leaving it open"
-  );
-
   // Kept for the bundle run sweep, last in line; nothing while its rollout is off.
   const runSweepShareMs = isBundleAutoFeeActive()
     ? timeBudgetMs / RUN_SWEEP_SHARE
     : 0;
-  const lateSweepsEnd = startedAt + timeBudgetMs - runSweepShareMs;
+  const othersEnd = startedAt + timeBudgetMs - runSweepShareMs;
+
+  const workflows = await drain(
+    tailFirst(oldestWorkflows, newestWorkflows),
+    othersEnd,
+    (execution) => reconcileWorkflow(execution, now),
+    "[Reconciler] Failed to re-verify an unconfirmed workflow run; leaving it open"
+  );
 
   // Not landed runs whose bundle was mined later; uses what the budget left.
-  const lateBundles = await sweepLateBundles(now, lateSweepsEnd).catch(
+  const lateBundles = await sweepLateBundles(now, othersEnd).catch(
     (error: unknown): LateBundleSweep => {
       logSystemWarn(
         ErrorCategory.DATABASE,
@@ -904,7 +904,7 @@ export async function reconcileUnconfirmedExecutions(
   );
 
   // Builder status of tracked bundles, read back once the builder has it.
-  await sweepBundleTraces(now, lateSweepsEnd).catch((error: unknown) => {
+  await sweepBundleTraces(now, othersEnd).catch((error: unknown) => {
     logSystemWarn(
       ErrorCategory.DATABASE,
       "[Reconciler] Bundle trace sweep failed; retried next run",

@@ -1152,6 +1152,26 @@ describe("scheduling safety", () => {
     expect(report.workflows.deferred).toBe(7);
   });
 
+  it.each([
+    [undefined, 6],
+    ["all", 5],
+  ])(
+    "ends the workflow rows before the bundle run sweep's share, with the rollout %s",
+    async (rollout, examined) => {
+      vi.stubEnv("BUNDLE_AUTO_FEE_ROLLOUT", rollout);
+      mockVerify.mockImplementation(async () => {
+        vi.setSystemTime(Date.now() + 10_000);
+        return { allVerified: true, results: [receipt("success")] };
+      });
+      const workflows = Array.from({ length: 10 }, (_, i) =>
+        workflowRow({ id: `we_${i}` })
+      );
+      const report = await run([], workflows, { budgetMs: 60_000 });
+      vi.unstubAllEnvs();
+      expect(report.workflows.examined).toBe(examined);
+    }
+  );
+
   it("does not warn when everything was examined", async () => {
     verifyResolves("success");
 
