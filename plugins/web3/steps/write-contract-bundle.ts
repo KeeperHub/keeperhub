@@ -638,11 +638,20 @@ function fallbackRefusedResult(
   };
 }
 
+/** The send's own name for how it ended, for the run's row. */
+function outcomeName(outcome: BundleSendOutcome): string {
+  if (outcome.kind === "included") {
+    return outcome.mined.succeeded ? "included" : "reverted";
+  }
+  return outcome.kind === "not-included" ? outcome.reason : outcome.kind;
+}
+
 async function resultOf(
   write: BundleWrite,
   outcome: BundleSendOutcome,
   contractInterface: ethers.Interface | undefined
 ): Promise<WriteContractResult> {
+  write.route.recorder?.outcome(outcomeName(outcome));
   switch (outcome.kind) {
     case "included":
       return await includedResult(write, outcome, contractInterface);

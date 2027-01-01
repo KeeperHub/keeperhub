@@ -21,7 +21,6 @@ import {
   pendingTransactions,
 } from "@/lib/db/schema-extensions";
 import { logInfo, logWarn } from "@/lib/logging";
-import { PlatformRpcPurpose, platformScope, rpc } from "@/lib/rpc/engine";
 import type { RpcProviderManager } from "@/lib/rpc/providers";
 import { extraRpcHasTransaction } from "@/lib/web3/extra-broadcast";
 import { laggedMinedCount } from "@/lib/web3/nonce-use";
@@ -50,6 +49,7 @@ import {
   settleLateLanding,
   settleRun,
 } from "./late-landing";
+import { sendCheckManager } from "./send-check-rpc";
 
 const SWEEP_ROWS = 200;
 
@@ -76,15 +76,6 @@ type Read = <T>(
  * went out are checked next (sweepPublicCopies). The deadline is checked
  * between rows and between reads.
  */
-/** KeeperHub's endpoints for a chain: the sweep runs for every organization. */
-async function sendCheckManager(chainId: number): Promise<RpcProviderManager> {
-  const client = await rpc.evm(
-    platformScope(PlatformRpcPurpose.SEND_CHECK),
-    chainId
-  );
-  return client.manager;
-}
-
 export async function sweepLateBundles(
   now: Date,
   deadline: number

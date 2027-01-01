@@ -244,10 +244,14 @@ const rows = vi.hoisted(() => ({
   notSent: vi.fn(async (..._args: unknown[]) => undefined),
 }));
 vi.mock("@/lib/web3/bundles/run-record", () => ({
+  claimRun: async () => "claimed",
+  recordSigned: vi.fn(),
+  recordSignedWithNonce: vi.fn(),
+  recordEthPrice: vi.fn(),
   recordEnding: rows.ending,
   recordNotSent: rows.notSent,
 }));
-vi.mock("@/lib/web3/bundles/run-settle", () => ({ settleNonce: vi.fn() }));
+vi.mock("@/lib/web3/bundles/run-settle", () => ({ settleLive: vi.fn() }));
 
 import { db } from "@/lib/db";
 import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
@@ -3090,8 +3094,11 @@ describe("the recorded run", () => {
   };
   const stored = () =>
     rows.ending.mock.calls.map((call) => {
-      const { result, reason } = call[1] as Record<string, unknown>;
-      return [result, reason];
+      const { result, reason, sendOutcome } = call[2] as Record<
+        string,
+        unknown
+      >;
+      return [result, reason, sendOutcome];
     });
   const notSent = () => rows.notSent.mock.calls.map((call) => call[1]);
 
@@ -3128,27 +3135,27 @@ describe("the recorded run", () => {
     report,
   });
 
-  const OUTCOMES: [string, unknown, [string, string | null]][] = [
-    ["landed", landed("0xcd"), ["won", null]],
+  const OUTCOMES: [string, unknown, [string, string | null, string]][] = [
+    ["landed", landed("0xcd"), ["won", null, "included"]],
     [
       "landed, public copy out",
       { ...landed("0xcd"), report: copyOut(true) },
-      ["not-counted", "public-won"],
+      ["not-counted", "public-won", "included"],
     ],
     [
       "landed, public copy unclear",
       { ...landed("0xcd"), report: copyOut(null) },
-      ["not-counted", "public-won"],
+      ["not-counted", "public-won", "included"],
     ],
     [
       "landed, public copy refused",
       { ...landed("0xcd"), report: copyOut(false) },
-      ["won", null],
+      ["won", null, "included"],
     ],
     [
       "reverted in the bundle",
       { ...landed("0xcd"), mined: reverted },
-      ["not-counted", "cannot-tell"],
+      ["not-counted", "reverted", "reverted"],
     ],
     [
       "public copy reverted",
@@ -3158,34 +3165,42 @@ describe("the recorded run", () => {
         report: copyOut(true),
         paidRevert: { publicCopy: true, lostRace: true },
       },
-      ["not-counted", "public-lost"],
+      ["not-counted", "public-lost", "reverted"],
     ],
-    ["not picked", missed("not-picked"), ["not-counted", "cannot-tell"]],
+    [
+      "not picked",
+      missed("not-picked"),
+      ["not-counted", "cannot-tell", "not-picked"],
+    ],
     [
       "no longer needed",
       missed("no-longer-needed"),
-      ["not-counted", "cannot-tell"],
+      ["not-counted", "cannot-tell", "no-longer-needed"],
     ],
-    ["not checked", missed("not-checked"), ["not-counted", "cannot-tell"]],
+    [
+      "not checked",
+      missed("not-checked"),
+      ["not-counted", "cannot-tell", "not-checked"],
+    ],
     [
       "public copy open",
       { kind: "public-pending", hash: "0xcd", report: copyOut(null) },
-      ["not-counted", "public-pending"],
+      ["not-counted", "public-pending", "public-pending"],
     ],
     [
       "public fallback refused",
       { kind: "fallback-refused", report: copyOut(false) },
-      ["not-counted", "cannot-tell"],
+      ["not-counted", "cannot-tell", "fallback-refused"],
     ],
     [
       "no builder took it",
       { kind: "no-builder-accepted", report: noneTook },
-      ["not-counted", "builder-without-offer"],
+      ["not-counted", "builder-without-offer", "no-builder-accepted"],
     ],
     [
       "nonce used elsewhere",
       { kind: "used-elsewhere", report: REPORT },
-      ["not-counted", "cannot-tell"],
+      ["not-counted", "cannot-tell", "used-elsewhere"],
     ],
   ];
 
@@ -3199,7 +3214,13 @@ describe("the recorded run", () => {
       }))
     )
   )("$config $name", async ({ config, outcome, expected }) => {
-    h.send.mockResolvedValue(outcome);
+    h.send.mockImplementation(async ({ recorder }) => {
+      // A bundle that went out was claimed and signed first.
+      recorder.claim({ chainId: 1, walletAddress: "0xabc", nonce: 7 });
+      await new Promise((resolve) => setImmediate(resolve));
+      await recorder.signed({}, []);
+      return outcome;
+    });
     await run(config);
     expect(stored()).toEqual([expected]);
     expect(notSent()).toEqual([]);
@@ -3388,6 +3409,16 @@ describe("the recorded run", () => {
       await run({ sendMode }, overrides);
       expect(notSent()).toEqual([reason]);
       expect(stored()).toEqual([]);
+    }
+  );
+
+  it.each(MODES)(
+    "%s outside BUNDLE_SEND_ROLLOUT is a refused run, though its runs are recorded",
+    async (sendMode) => {
+      vi.stubEnv("BUNDLE_SEND_ROLLOUT", "off");
+      await run({ sendMode });
+      expect(h.send).not.toHaveBeenCalled();
+      expect(notSent()).toEqual(["refused"]);
     }
   );
 

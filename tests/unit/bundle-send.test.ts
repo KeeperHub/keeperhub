@@ -47,6 +47,8 @@ const h = vi.hoisted(() => ({
   markNonceDropped: vi.fn(),
   getGasConfig: vi.fn(),
   priorityFeeLimit: vi.fn(),
+  claimRun: vi.fn(),
+  recordSignedWithNonce: vi.fn(),
   // Set: the real client posts through safeFetch below.
   realClient: false,
   safeFetch: vi.fn(),
@@ -78,6 +80,11 @@ vi.mock("@/lib/web3/gas-strategy", () => ({
     priorityFeeLimit: h.priorityFeeLimit,
   }),
 }));
+vi.mock("@/lib/web3/bundles/run-record", () => ({
+  claimRun: h.claimRun,
+  recordSignedWithNonce: h.recordSignedWithNonce,
+}));
+vi.mock("@/lib/web3/bundles/run-settle", () => ({ settleLive: vi.fn() }));
 vi.mock("@/lib/web3/nonce-manager", () => ({
   getNonceManager: () => ({
     getNextNonce: (session: { currentNonce: number }) => {
@@ -135,6 +142,7 @@ import {
   MAX_BUNDLE_WINDOW_MS,
 } from "@/lib/web3/bundles/bundle-history";
 import type { BuilderAnswer } from "@/lib/web3/bundles/client";
+import { bundleRunRecorder } from "@/lib/web3/bundles/run-recorder";
 import {
   BundleRecordError,
   BundleSigningError,
@@ -575,9 +583,11 @@ describe("sendBundleInSession", () => {
   it("gives the run's recorder its offer before the record, its hashes in it, then each builder's answer", async () => {
     const recorder = {
       notSent: vi.fn(),
-      claim: vi.fn(async () => {
+      claim: vi.fn(() => {
         h.events.push("claim");
+        return undefined;
       }),
+      outcome: vi.fn(),
       signed: vi.fn(async () => undefined),
       answered: vi.fn(),
       replayed: vi.fn(),
@@ -619,6 +629,66 @@ describe("sendBundleInSession", () => {
       1001, 1002, 1003,
     ]);
     expect(recorder.notSent).not.toHaveBeenCalled();
+  });
+
+  // Manual fee: whatever its row does, the send is the one without a recorder.
+  describe.each([
+    ["at the start of the budget", 0],
+    ["near the end of the budget", BUNDLE_PRE_RECORD_MS - 1000],
+  ])("a fixed fee's row never changes the send, %s", (_when, usedMs) => {
+    const sendWith = async (recorder: BundleSendInput["recorder"]) => {
+      signed.length = 0;
+      h.events = [];
+      chain.block = LATEST;
+      chain.sent = false;
+      chain.receipts.clear();
+      h.recordBundle.mockImplementationOnce(
+        async (
+          _session: unknown,
+          _nonce: unknown,
+          bundle: { inTransaction?: (tx: unknown) => unknown }
+        ) => {
+          await bundle.inTransaction?.("tx");
+          return [];
+        }
+      );
+      const send = input({ recorder });
+      send.session.startedAt = new Date(Date.now() - usedMs);
+      const started = Date.now();
+      const outcome = await sendBundleInSession(send);
+      return {
+        seen: { outcome, signed: [...signed], events: h.events },
+        ms: Date.now() - started,
+      };
+    };
+    it.each<[string, () => Promise<unknown>, number]>([
+      ["hangs", () => new Promise(() => undefined), 0],
+      ["takes 3 s", () => new Promise((end) => setTimeout(end, 3000)), 0],
+      ["fails", () => Promise.reject(new Error("db down")), 1],
+      ["is quick", () => Promise.resolve("claimed"), 1],
+    ])("its claim %s", async (_how, claim, hashWrites) => {
+      vi.stubEnv("BUNDLE_AUTO_FEE_ROLLOUT", "all");
+      const plain = await sendWith(undefined);
+      h.claimRun.mockReset().mockImplementation(claim);
+      const recorded = await sendWith(
+        bundleRunRecorder(
+          { sendMode: "bundle" },
+          {
+            organizationId: "org-1",
+            workflowId: "wf-1",
+            executionId: "exec-1",
+            nodeId: "write-1",
+          }
+        )
+      );
+      expect(h.claimRun).toHaveBeenCalledTimes(1);
+      expect(plain.seen.signed).toHaveLength(3);
+      expect(recorded.seen).toEqual(plain.seen);
+      expect(recorded.ms).toBeLessThan(plain.ms + 500);
+      // While the claim is out its row is not written to inside the nonce record.
+      expect(h.recordSignedWithNonce).toHaveBeenCalledTimes(hashWrites);
+      vi.unstubAllEnvs();
+    });
   });
 
   // Every fee and block setting: what the recorder gets is what was signed.

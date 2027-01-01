@@ -187,6 +187,17 @@ describe("writeContractStep value-cap interaction", () => {
       expect(finish).toHaveBeenCalledWith(denial);
     });
 
+    it.each(["abc", "{{@a:B.c}}", "-1"])(
+      "is not told of a cap when the ETH value cannot be read: %s",
+      async (ethValue) => {
+        const failure = { success: false, error: "Invalid ETH value" };
+        mockWithStepValueCap.mockResolvedValue(failure);
+        await writeContractStep({ ...input, ethValue });
+        expect(notSent).not.toHaveBeenCalled();
+        expect(finish).toHaveBeenCalledWith(failure);
+      }
+    );
+
     it("ends a step that throws, whose error stays the step's", async () => {
       mockWriteContractCore.mockRejectedValue(new Error("boom"));
       await expect(writeContractStep(input)).rejects.toThrow("boom");

@@ -1298,7 +1298,13 @@ describe("a stuck public copy", () => {
   it("names the public copy and its hash when a bundle cannot land behind it", async () => {
     chain.minedCount = NONCE - 1;
     h.pendingPublicCopyHash.mockResolvedValue("0xstuck");
-    const outcome = expectKind(await sendBundleInSession(input()), "refused");
+    const notSent = vi.fn();
+    const recorder = { notSent } as unknown as BundleSendInput["recorder"];
+    const outcome = expectKind(
+      await sendBundleInSession(input({ recorder })),
+      "refused"
+    );
+    expect(notSent.mock.calls).toEqual([["earlier-offer-open"]]);
     expect(h.pendingPublicCopyHash).toHaveBeenCalledWith(
       wallet.address,
       1,

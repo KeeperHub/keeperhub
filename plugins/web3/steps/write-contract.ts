@@ -2,6 +2,7 @@ import "server-only";
 
 import { withPluginMetrics } from "@/lib/metrics/instrumentation/plugin";
 import { withStepValueCap } from "@/lib/execute/value-ledger";
+import { parseNodeNativeValueWei } from "@/lib/execute/reserved-value";
 import { bundleRunRecorder } from "@/lib/web3/bundles/run-recorder";
 import { resolveExplorerLink } from "@/lib/web3/explorer-link";
 import {
@@ -116,7 +117,14 @@ export async function writeContractStep(
             bundleReservationEnd
           );
         } finally {
-          if (result && result !== coreResult) {
+          // Refused by the cap, not by an ETH value that cannot be read.
+          if (
+            result &&
+            result !== coreResult &&
+            parseNodeNativeValueWei("writeContractStep", {
+              ethValue: input.ethValue,
+            }).ok
+          ) {
             recorder?.notSent("value-cap");
           }
           await recorder?.finish(result ?? coreResult);

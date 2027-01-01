@@ -42,7 +42,7 @@ function readBefore(deadline: number) {
   };
 }
 
-function usedAt(
+export function usedAt(
   block: ethers.Block | null,
   sender: string,
   nonce: number
@@ -83,6 +83,24 @@ export async function hashAtNonce(
   return;
 }
 
+/** The first block whose count passes `nonce`, given count(low) <= nonce < count(high): halves down to it. */
+export async function firstBlockPast(
+  count: (block: number) => Promise<number>,
+  nonce: number,
+  range: { low: number; high: number }
+): Promise<number> {
+  let { low, high } = range;
+  while (high - low > 1) {
+    const mid = Math.floor((low + high) / 2);
+    if ((await count(mid)) > nonce) {
+      high = mid;
+    } else {
+      low = mid;
+    }
+  }
+  return high;
+}
+
 /** The reads of a nonce conflict proof, all from one provider. */
 export type NonceProofReads = BlockReads & {
   count: (block: number) => Promise<number>;
@@ -114,25 +132,20 @@ export async function nonceUseProof(
     if (await read(() => reads.receipt(ourHash))) {
       return "pending";
     }
-    let low = Math.max(0, lagged - NONCE_SEARCH_WINDOW_BLOCKS);
+    const low = Math.max(0, lagged - NONCE_SEARCH_WINDOW_BLOCKS);
     if ((await read(() => reads.count(low))) > nonce) {
       // No block to read here: a node that still knows our transaction may only have missed its receipt.
       return (await read(() => reads.transaction(ourHash)))
         ? "pending"
         : "conflict";
     }
-    // count(low) <= nonce < count(high): halve down to the block that used it.
-    let high = lagged;
-    while (high - low > 1) {
-      const mid = Math.floor((low + high) / 2);
-      if ((await read(() => reads.count(mid))) > nonce) {
-        high = mid;
-      } else {
-        low = mid;
-      }
-    }
+    const first = await firstBlockPast(
+      (block) => read(() => reads.count(block)),
+      nonce,
+      { low, high: lagged }
+    );
     const used = usedAt(
-      await read(() => reads.block(high)),
+      await read(() => reads.block(first)),
       from.toLowerCase(),
       nonce
     );

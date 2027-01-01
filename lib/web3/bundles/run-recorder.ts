@@ -1,8 +1,8 @@
 /**
- * What a bundle step tells its row while it runs. Recording for Manual fee is
- * best effort: every call here is bounded in time, logs its failure and never
- * throws, so it cannot stop, delay or change a send. A fee with limits needs
- * its own recorder whose `claim` can refuse: the send waits for it before signing.
+ * What a bundle step tells its row while it runs. For Manual fee it is best
+ * effort: nothing waits for the claim, the write in the nonce record's
+ * transaction is bounded to about 300 ms, and a failure is logged, never thrown.
+ * A fee with limits needs its own recorder, whose `claim` the send waits for.
  */
 import "server-only";
 
@@ -16,6 +16,7 @@ import type { Tx } from "@/lib/db/tx";
 import { bundleStepRef } from "@/lib/execute/value-ledger";
 import { ErrorCategory, logSystemError } from "@/lib/logging";
 import { orgScope } from "@/lib/rpc/engine";
+import { redactAllUrls } from "@/lib/rpc/scrub-rpc-urls";
 import {
   bundleModeOf,
   bundleStepPosition,
@@ -29,23 +30,26 @@ import {
   type BundleOffer,
   type BundleRunEnding,
   type BundleRunKey,
-  boundStatements,
   claimRun,
   recordEnding,
   recordEthPrice,
   recordNotSent,
   recordSigned,
+  recordSignedWithNonce,
 } from "./run-record";
-import { settleNonce } from "./run-settle";
+import { settleLive } from "./run-settle";
 
-// Most time a claim may add to a send; the database bounds each wait below it.
+// A claim still out after this is logged; the send never waits for it.
 const CLAIM_MS = 2000;
 // Most time the end of a step waits for its row and the landing's real cost; the sweep does the rest.
 const FINISH_MS = 5000;
+const DETAIL_MAX = 200;
+const NUMBERS = /0x[0-9a-f]+|\d+(?:[.,]\d+)*/gi;
 
 /** The part of a Write Contract result that says how its bundle ended. */
 export type BundleStepResult = {
   success: boolean;
+  error?: string;
   route?: unknown;
   included?: boolean;
   pending?: boolean;
@@ -59,12 +63,14 @@ export type BundleStepResult = {
 export type BundleRunRecorder = {
   /** Why nothing will be sent, where the result alone does not say it. */
   notSent: (reason: BundleNotSentReason) => void;
-  /** The reserve, before signing. */
-  claim: (offer: BundleOffer) => Promise<void>;
+  /** The reserve. Manual fee returns at once; a returned promise is waited for with the signing. */
+  claim: (offer: BundleOffer) => Promise<void> | undefined;
   /** The signed hashes, in the transaction that records the nonce. */
   signed: (tx: Tx, blocks: BundleRunBlock[]) => Promise<void>;
   /** The builders' answers for one target block. */
   answered: (block: number, answers: readonly BuilderAnswer[]) => void;
+  /** How the send ended, by its own name. */
+  outcome: (name: string) => void;
   /** This step sent its bundle in an earlier attempt: the row it has stays. */
   replayed: () => void;
   /** The step's end: its result, or undefined when it threw. */
@@ -90,12 +96,33 @@ function notSentReason(
   return result?.included === undefined ? (noted ?? "refused") : undefined;
 }
 
+/** Which failure "refused" was: the step's error without URLs and numbers, so the same cause reads the same. */
+function refusalDetail(result: BundleStepResult | undefined): string {
+  return redactAllUrls(result?.error ?? "The step failed unexpectedly")
+    .replace(NUMBERS, "#")
+    .slice(0, DETAIL_MAX);
+}
+
+/** The database's own code and message: the query error around them carries the parameters. */
+function plainDbError(error: unknown): Error {
+  const cause = error instanceof Error && error.cause ? error.cause : error;
+  if (!(cause instanceof Error)) {
+    return new Error("unknown database error");
+  }
+  const code = "code" in cause ? `${String(cause.code)}: ` : "";
+  const message = cause.message.startsWith("Failed query")
+    ? "query failed"
+    : cause.message;
+  return new Error(`${code}${message}`);
+}
+
 /**
  * A sent run's result with a fixed fee. A miss is not a loss here: nothing
  * checks yet whether someone else did the job.
  */
 function endingOf(
-  result: BundleStepResult
+  result: BundleStepResult,
+  named: string | undefined
 ): Pick<BundleRunEnding, "result" | "reason" | "sendOutcome" | "publicHash"> {
   const copy = result.publicCopy;
   if (copy && copy.accepted !== false) {
@@ -104,14 +131,14 @@ function endingOf(
       return {
         result: "not-counted",
         reason: result.success ? "public-won" : "public-lost",
-        sendOutcome: "included",
+        sendOutcome: result.success ? "included" : "reverted",
         publicHash,
       };
     }
     return {
       result: "not-counted",
       reason: result.pending ? "public-pending" : "cannot-tell",
-      sendOutcome: result.pending ? "public-pending" : "failed",
+      sendOutcome: result.pending ? "public-pending" : (named ?? "failed"),
       publicHash,
     };
   }
@@ -120,7 +147,7 @@ function endingOf(
       ? { result: "won", reason: null, sendOutcome: "included" }
       : {
           result: "not-counted",
-          reason: "cannot-tell",
+          reason: "reverted",
           sendOutcome: "reverted",
         };
   }
@@ -131,7 +158,7 @@ function endingOf(
   return {
     result: "not-counted",
     reason: refusedByAll ? "builder-without-offer" : "cannot-tell",
-    sendOutcome: result.notIncludedReason ?? "failed",
+    sendOutcome: named ?? result.notIncludedReason ?? "failed",
   };
 }
 
@@ -182,13 +209,15 @@ function manualRecorder(run: BundleRunKey): BundleRunRecorder {
   let blocks: BundleRunBlock[] = [];
   let replay = false;
   let hashesStored = false;
-  let claiming: Promise<void> | undefined;
+  let outcomeName: string | undefined;
+  let claiming: Promise<unknown> | undefined;
+  let claimOut = false;
 
   const logFailure = (what: string, error: unknown): void =>
     logSystemError(
       ErrorCategory.DATABASE,
       `[Bundle] The bundle run's record failed (${what}); the send goes on`,
-      error,
+      plainDbError(error),
       { workflow_id: run.workflowId, execution_id: run.executionId }
     );
 
@@ -206,68 +235,71 @@ function manualRecorder(run: BundleRunKey): BundleRunRecorder {
   };
 
   const finish = async (result: BundleStepResult | undefined) => {
+    // The earlier attempt's row stays; this one made no offer, and the sweep reads its nonce.
+    if (replay) {
+      return;
+    }
     // A claim still out would otherwise land after the row below is given back.
     await claiming?.catch(() => undefined);
     const reason = notSentReason(result, noted);
     if (reason) {
-      // A step that threw after signing keeps its row open for the sweep.
-      await recordNotSent(run, reason);
-      return;
-    }
-    if (!result) {
-      return;
-    }
-    if (!replay) {
-      const current = offer;
-      if (current && !hashesStored) {
-        await db.transaction((tx) => recordSigned(tx, run, current, blocks));
-      }
-      await recordEnding(run, {
-        ...endingOf(result),
-        builders: (result.builders ?? []).map(({ name, accepted }) => ({
-          name,
-          accepted,
-        })),
-        ...(blocks.length > 0 && { blocks }),
+      await recordNotSent(run, reason, {
+        offer,
+        blocks,
+        ...(reason === "refused" && { detail: refusalDetail(result) }),
       });
+      return;
     }
-    // A replay made no offer here: the sweep reads its nonce.
-    if (offer) {
-      await Promise.all([
-        storeEthPrice(run, offer.chainId),
-        result.included && result.transactionHash
-          ? settleNonce(offer, {
-              deadline: Date.now() + FINISH_MS,
-              live: { ref: run.ref, hash: result.transactionHash },
-            })
-          : undefined,
-      ]);
+    const current = offer;
+    if (!(result && current)) {
+      return;
     }
+    if (!hashesStored) {
+      await db.transaction((tx) => recordSigned(tx, run, current, blocks));
+    }
+    await recordEnding(run, current, {
+      ...endingOf(result, outcomeName),
+      builders: (result.builders ?? []).map(({ name, accepted }) => ({
+        name,
+        accepted,
+      })),
+      ...(blocks.length > 0 && { blocks }),
+    });
+    await Promise.all([
+      storeEthPrice(run, current),
+      result.included && result.transactionHash
+        ? settleLive(
+            current,
+            { ref: run.ref, hash: result.transactionHash },
+            Date.now() + FINISH_MS
+          )
+        : undefined,
+    ]);
   };
 
   return {
     notSent: (reason) => {
       noted = reason;
     },
-    claim: async (next) => {
+    claim: (next) => {
       offer = next;
-      await attempt("claim", CLAIM_MS, () => {
-        claiming = claimRun(run, next);
+      claimOut = true;
+      attempt("claim", CLAIM_MS, () => {
+        claiming = claimRun(run, next).finally(() => {
+          claimOut = false;
+        });
         return claiming;
-      });
+      }).catch(() => undefined);
+      return;
     },
     signed: async (tx, signedBlocks) => {
-      const current = offer;
-      if (!current) {
+      blocks = signedBlocks;
+      // The claim's uncommitted row would make this write wait for it; `finish` adds the hashes.
+      if (!offer || claimOut) {
         return;
       }
-      blocks = signedBlocks;
       try {
-        // A savepoint: a failure here leaves the nonce record's transaction whole.
-        await tx.transaction(async (inner) => {
-          await boundStatements(inner);
-          await recordSigned(inner, run, current, signedBlocks);
-        });
+        await recordSignedWithNonce(tx, run, offer, signedBlocks);
         hashesStored = true;
       } catch (error) {
         logFailure("hashes", error);
@@ -277,11 +309,22 @@ function manualRecorder(run: BundleRunKey): BundleRunRecorder {
       const bundleHash = answers.find(
         (answer) => answer.bundleHash
       )?.bundleHash;
-      if (bundleHash) {
-        blocks = blocks.map((block) =>
-          block.number === number ? { ...block, bundleHash } : block
-        );
-      }
+      blocks = blocks.map((block) =>
+        block.number === number
+          ? {
+              ...block,
+              ...(bundleHash && { bundleHash }),
+              answers: answers.map(({ builder, delivery }) => ({
+                name: builder,
+                accepted:
+                  delivery === "unknown" ? null : delivery === "accepted",
+              })),
+            }
+          : block
+      );
+    },
+    outcome: (name) => {
+      outcomeName = name;
     },
     replayed: () => {
       replay = true;
@@ -293,16 +336,18 @@ function manualRecorder(run: BundleRunKey): BundleRunRecorder {
 /** The run's ETH price, to show its amounts in dollars later; none when it cannot be read. */
 async function storeEthPrice(
   run: BundleRunKey,
-  chainId: number
+  offer: BundleOffer
 ): Promise<void> {
   let price: number;
   try {
     price = await getFreshGasTokenPriceUsd(
-      chainId,
+      offer.chainId,
       orgScope(run.organizationId)
     );
   } catch {
     return;
   }
-  await recordEthPrice(run, String(price));
+  if (Number.isFinite(price)) {
+    await recordEthPrice(run, offer, String(price));
+  }
 }

@@ -10,17 +10,18 @@ vi.mock("server-only", () => ({}));
 const h = vi.hoisted(() => ({
   claimRun: vi.fn(),
   recordSigned: vi.fn(),
+  recordSignedWithNonce: vi.fn(),
   recordEnding: vi.fn(),
   recordEthPrice: vi.fn(),
   recordNotSent: vi.fn(),
-  settleNonce: vi.fn(),
+  settleLive: vi.fn(),
   ethPrice: vi.fn(),
   logSystemError: vi.fn(),
 }));
 vi.mock("@/lib/web3/bundles/run-record", () => ({
-  boundStatements: vi.fn(),
   claimRun: h.claimRun,
   recordSigned: h.recordSigned,
+  recordSignedWithNonce: h.recordSignedWithNonce,
   recordEnding: h.recordEnding,
   recordEthPrice: h.recordEthPrice,
   recordNotSent: h.recordNotSent,
@@ -30,7 +31,7 @@ vi.mock("@/lib/db", () => ({
   db: { transaction: (work: (tx: unknown) => unknown) => work({}) },
 }));
 vi.mock("@/lib/web3/bundles/run-settle", () => ({
-  settleNonce: h.settleNonce,
+  settleLive: h.settleLive,
 }));
 vi.mock("@/lib/billing/gas-credits", () => ({
   getFreshGasTokenPriceUsd: h.ethPrice,
@@ -85,13 +86,25 @@ function recorder(
   return made;
 }
 
+/** The claim, let through: the send never waits for it. */
+async function claim(run: BundleRunRecorder): Promise<void> {
+  expect(run.claim(OFFER)).toBeUndefined();
+  await new Promise((resolve) => setImmediate(resolve));
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
-  for (const write of [h.claimRun, h.recordSigned, h.recordEnding]) {
-    write.mockResolvedValue(undefined);
+  for (const write of [
+    h.claimRun,
+    h.recordSigned,
+    h.recordSignedWithNonce,
+    h.recordEnding,
+    h.recordNotSent,
+    h.settleLive,
+  ]) {
+    write.mockReset().mockResolvedValue(undefined);
   }
   h.ethPrice.mockResolvedValue(3000);
-  h.settleNonce.mockResolvedValue("closed");
   vi.stubEnv("BUNDLE_AUTO_FEE_ROLLOUT", "all");
   return () => vi.unstubAllEnvs();
 });
@@ -164,7 +177,7 @@ describe("the row's key", () => {
       LEVELS.map(([where, context, ref]) => ({ mode, where, context, ref }))
     )
   )("$mode $where", async ({ mode, context, ref }) => {
-    await recorder(mode, context).claim(OFFER);
+    await claim(recorder(mode, context));
     expect(h.claimRun).toHaveBeenCalledWith(
       {
         ref,
@@ -183,7 +196,7 @@ describe("the row's key", () => {
   it.each([undefined, ""])(
     "a step without a name (%s) uses its id",
     async (nodeName) => {
-      await recorder("bundle", { nodeName }).claim(OFFER);
+      await claim(recorder("bundle", { nodeName }));
       expect(h.claimRun.mock.calls[0][0].stepName).toBe("node-1");
     }
   );
@@ -222,7 +235,7 @@ const ENDINGS: {
   {
     name: "reverted in a block",
     result: { success: false, included: true, transactionHash: "0xa" },
-    stored: ["not-counted", "cannot-tell"],
+    stored: ["not-counted", "reverted"],
     live: true,
   },
   ...["not-picked", "no-longer-needed", "not-checked"].map((reason) => ({
@@ -317,12 +330,13 @@ describe("a sent run's result", () => {
     "$mode $where: $name",
     async ({ mode, context, ref, result, stored, live }) => {
       const run = recorder(mode, context);
-      await run.claim(OFFER);
+      await claim(run);
       await run.signed(TX, BLOCKS);
       await run.finish({ route: mode, ...result });
       expect(h.recordNotSent).not.toHaveBeenCalled();
       expect(h.recordEnding).toHaveBeenCalledTimes(1);
-      const [key, ending] = h.recordEnding.mock.calls[0];
+      const [key, at, ending] = h.recordEnding.mock.calls[0];
+      expect(at).toBe(OFFER);
       expect(key).toMatchObject({ ref, sendMode: mode });
       expect([ending.result, ending.reason]).toEqual(stored);
       expect(ending.builders).toEqual(result.builders ?? []);
@@ -332,21 +346,21 @@ describe("a sent run's result", () => {
           : result.publicCopy?.hash
       );
       // Only what was mined has a cost now; the sweep finds the rest.
-      expect(h.settleNonce).toHaveBeenCalledTimes(live ? 1 : 0);
+      expect(h.settleLive).toHaveBeenCalledTimes(live ? 1 : 0);
       if (live) {
-        expect(h.settleNonce.mock.calls[0][1].live).toEqual({
-          ref,
-          hash: "0xa",
-        });
+        expect(h.settleLive.mock.calls[0].slice(0, 2)).toEqual([
+          OFFER,
+          { ref, hash: "0xa" },
+        ]);
       }
-      expect(h.recordEthPrice).toHaveBeenCalledWith(key, "3000");
+      expect(h.recordEthPrice).toHaveBeenCalledWith(key, OFFER, "3000");
       expect(h.logSystemError).not.toHaveBeenCalled();
     }
   );
 
   it("keeps each block's bundle hash from the first builder that gave one", async () => {
     const run = recorder();
-    await run.claim(OFFER);
+    await claim(run);
     await run.signed(TX, [...BLOCKS, { number: 13, tipWei: "1", hash: "0xb" }]);
     run.answered(12, [
       { builder: "b0", delivery: "refused" },
@@ -355,21 +369,64 @@ describe("a sent run's result", () => {
     ]);
     run.answered(13, [{ builder: "b0", delivery: "unknown" }]);
     await run.finish({ success: true, included: false });
-    expect(h.recordEnding.mock.calls[0][1].blocks).toEqual([
-      { ...BLOCKS[0], bundleHash: "0x1" },
-      { number: 13, tipWei: "1", hash: "0xb" },
+    expect(h.recordEnding.mock.calls[0][2].blocks).toEqual([
+      {
+        ...BLOCKS[0],
+        bundleHash: "0x1",
+        answers: [
+          { name: "b0", accepted: false },
+          { name: "b1", accepted: true },
+          { name: "b2", accepted: true },
+        ],
+      },
+      {
+        number: 13,
+        tipWei: "1",
+        hash: "0xb",
+        answers: [{ name: "b0", accepted: null }],
+      },
     ]);
   });
 
   it("is stored without a dollar price when none can be read", async () => {
     h.ethPrice.mockRejectedValue(new Error("stale"));
     const run = recorder();
-    await run.claim(OFFER);
+    await claim(run);
     await run.signed(TX, BLOCKS);
     await run.finish({ success: true, included: false });
     expect(h.recordEnding).toHaveBeenCalledTimes(1);
     expect(h.recordEthPrice).not.toHaveBeenCalled();
     expect(h.logSystemError).not.toHaveBeenCalled();
+  });
+
+  it.each([Number.POSITIVE_INFINITY, Number.NaN])(
+    "stores no dollar price that is not a number: %s",
+    async (price) => {
+      h.ethPrice.mockResolvedValue(price);
+      const run = recorder();
+      await claim(run);
+      await run.signed(TX, BLOCKS);
+      await run.finish({ success: true, included: false });
+      expect(h.recordEthPrice).not.toHaveBeenCalled();
+    }
+  );
+
+  it("writes the hashes at the end while the claim is still out at signing", async () => {
+    let through: () => void = () => undefined;
+    h.claimRun.mockReturnValue(
+      new Promise<void>((resolve) => {
+        through = resolve;
+      })
+    );
+    const run = recorder();
+    run.claim(OFFER);
+    await run.signed(TX, BLOCKS);
+    expect(h.recordSignedWithNonce).not.toHaveBeenCalled();
+    const end = run.finish({ success: true, included: false });
+    through();
+    await end;
+    expect(h.recordSigned.mock.calls[0].slice(2)).toEqual([OFFER, BLOCKS]);
+    expect(h.recordEnding).toHaveBeenCalledTimes(1);
   });
 
   it.each(ENDINGS)("a repeat decides nothing: $name", async ({ result }) => {
@@ -378,7 +435,7 @@ describe("a sent run's result", () => {
     await run.finish(result);
     expect(h.recordEnding).not.toHaveBeenCalled();
     expect(h.recordNotSent).not.toHaveBeenCalled();
-    expect(h.settleNonce).not.toHaveBeenCalled();
+    expect(h.settleLive).not.toHaveBeenCalled();
   });
 });
 
@@ -452,11 +509,34 @@ describe("a run that sent nothing", () => {
       }
       await run.finish(result);
       expect(h.recordNotSent.mock.calls).toEqual([
-        [expect.objectContaining({ sendMode: mode }), reason],
+        [
+          expect.objectContaining({ sendMode: mode }),
+          reason,
+          {
+            offer: undefined,
+            blocks: [],
+            ...(reason === "refused" && { detail: expect.any(String) }),
+          },
+        ],
       ]);
     }
     expect(h.recordEnding).not.toHaveBeenCalled();
-    expect(h.settleNonce).not.toHaveBeenCalled();
+    expect(h.settleLive).not.toHaveBeenCalled();
+  });
+
+  it("hands over what it had signed, for the nonce record to be asked", async () => {
+    const run = recorder();
+    await claim(run);
+    await run.signed(TX, BLOCKS);
+    await run.finish(undefined);
+    expect(h.recordNotSent.mock.calls[0].slice(1)).toEqual([
+      "refused",
+      {
+        offer: OFFER,
+        blocks: BLOCKS,
+        detail: "The step failed unexpectedly",
+      },
+    ]);
   });
 
   it("gives its claim back only once the claim is through", async () => {
@@ -467,12 +547,12 @@ describe("a run that sent nothing", () => {
       })
     );
     const run = recorder();
-    const claim = run.claim(OFFER);
+    run.claim(OFFER);
     const finish = run.finish({ success: false });
     await Promise.resolve();
     expect(h.recordNotSent).not.toHaveBeenCalled();
     claimed();
-    await Promise.all([claim, finish]);
+    await finish;
     expect(h.recordNotSent).toHaveBeenCalledTimes(1);
   });
 });
@@ -480,14 +560,14 @@ describe("a run that sent nothing", () => {
 describe("a failing write", () => {
   it.each([
     "claimRun",
-    "recordSigned",
+    "recordSignedWithNonce",
     "recordEnding",
     "recordEthPrice",
-    "settleNonce",
+    "settleLive",
   ] as const)("%s is logged, never thrown", async (name) => {
     h[name].mockRejectedValueOnce(new Error("db down"));
     const run = recorder();
-    await run.claim(OFFER);
+    await claim(run);
     await run.signed(TX, BLOCKS);
     await run.finish({
       success: true,
@@ -495,6 +575,24 @@ describe("a failing write", () => {
       transactionHash: "0xa",
     });
     expect(h.logSystemError).toHaveBeenCalledTimes(1);
+  });
+
+  it("is logged as the database's own code and message, without the query's parameters", async () => {
+    const cause = Object.assign(new Error("canceling statement"), {
+      code: "57014",
+    });
+    h.claimRun.mockRejectedValueOnce(
+      new Error("Failed query: insert ... params: secret", { cause })
+    );
+    await claim(recorder());
+    expect(h.logSystemError.mock.calls[0][2].message).toBe(
+      "57014: canceling statement"
+    );
+    h.claimRun.mockRejectedValueOnce(
+      new Error("Failed query: insert ... params: secret")
+    );
+    await claim(recorder());
+    expect(h.logSystemError.mock.calls[1][2].message).toBe("query failed");
   });
 
   it("recordNotSent is logged, never thrown", async () => {

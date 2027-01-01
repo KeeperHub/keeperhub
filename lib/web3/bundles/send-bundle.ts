@@ -527,6 +527,9 @@ async function refusalBeforeSigning(
   );
   if (nonce > mined) {
     const stuck = await stuckPublicCopy(input, mined);
+    if (stuck) {
+      input.recorder?.notSent("earlier-offer-open");
+    }
     return {
       kind: "refused",
       error: stuck
@@ -846,7 +849,7 @@ async function sendInBudget(
   if (Date.now() >= preRecordEnd) {
     return TOO_SLOW;
   }
-  // With a fixed fee nothing depends on the claim, so it runs beside the signing and adds no time.
+  // With a fixed fee the claim returns at once and nothing waits for it; a fee with limits returns a promise.
   const [allSigned] = await inBudget(
     Promise.all([
       signTargets(input, plan.targets, {
