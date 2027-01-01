@@ -610,6 +610,9 @@ describe("a run that sent nothing", () => {
       ],
       ["a key header", "sent x-api-key: SECRET now", "sent x-api-key ... now"],
       ["a key with =", "sent api key=SECRET", "sent api key ..."],
+      ["a key after is", "api key is sk_live_SECRET", "api key ..."],
+      ["a short name", "sent pwd=SECRET", "sent pwd ..."],
+      ["a digest", "authorization: Digest SECRET", "authorization ..."],
       [
         "a key after its name",
         "Invalid API key sk_live_SECRET",

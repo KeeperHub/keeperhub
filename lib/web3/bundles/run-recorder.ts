@@ -56,7 +56,7 @@ const BARE_ADDRESS =
   /(?:\[[\da-f:.]+\]|localhost|[\w.-]*\.[\w-]+|[\w-]+(?=:\d))\.?(?::\d+)?[/?#]\S+/gi;
 // What follows a name like "api key": any value after ":" or "=", else a word that looks like a key.
 const NAMED_SECRET =
-  /(key|token|secret|password|authorization)([\w-]*)(?:\s*[:=]\s*(?:(?:basic|bearer)\s+)?\S+|\s+(?=\S*[\d_])\S{8,})/gi;
+  /(key|token|secret|password|pwd|authorization)([\w-]*)(?:\s*[:=]\s*(?:(?:basic|bearer|digest)\s+)?\S+|\s+(?:is\s+)?(?=\S*[\d_])\S{8,})/gi;
 const SCHEME_SECRET = /\b(basic|bearer)\s+\S+/gi;
 const NUMBERS = /0x[0-9a-f]+|\d+(?:[.,]\d+)*/gi;
 
