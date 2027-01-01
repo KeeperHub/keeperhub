@@ -23,6 +23,7 @@ import {
   index,
   integer,
   jsonb,
+  numeric,
   pgTable,
   primaryKey,
   text,
@@ -650,6 +651,284 @@ export const pendingTransactions = pgTable(
 // Type exports for Pending Transactions table
 export type PendingTransaction = typeof pendingTransactions.$inferSelect;
 export type NewPendingTransaction = typeof pendingTransactions.$inferInsert;
+
+/** What a bundle step pays by: Manual fee is today's Priority Fee; "not-chosen" sends nothing until someone chooses. */
+export type BundleFeeMode =
+  | "manual"
+  | "save-money"
+  | "balanced"
+  | "win-more"
+  | "highest"
+  | "not-chosen";
+
+/** won and lost are races; everything else that was sent is not-counted. */
+export type BundleRunResult = "won" | "lost" | "not-counted" | "not-sent";
+
+/** Why a run sent nothing. With the last three the step failed; "refused" is every failure without a name here. */
+export type BundleNotSentReason =
+  | "limit-empty"
+  | "not-chosen"
+  | "daily-limit"
+  | "gas-too-high"
+  | "no-eth-price"
+  | "wallet-too-low"
+  | "too-early"
+  | "earlier-offer-open"
+  | "paused"
+  | "switch-unread"
+  | "value-cap"
+  | "call-failed"
+  | "refused";
+
+/** Why a sent bundle is not counted as a race. */
+export type BundleNotCountedReason =
+  | "builder-without-offer"
+  | "job-still-open"
+  | "cannot-tell"
+  | "public-pending"
+  | "public-won"
+  | "public-lost";
+
+/** One target block of a run: its tip and signed hash, then what is found out about it. */
+export type BundleRunBlock = {
+  number: number;
+  tipWei: string;
+  hash: string;
+  bundleHash?: string;
+  builder?: string | null;
+  // Whether that block's builder had the offer; null when it cannot be told.
+  hadOffer?: boolean | null;
+  outcome?: "won" | "taken" | "still-open" | "not-open" | "cannot-tell";
+};
+
+/** One day (UTC) of a step: its races, and the runs the daily limit stopped although their call would have worked. */
+export type BundleRaceDay = { day: string; races: number; stopped: number };
+
+// Wei and gas amounts are whole numbers of up to 256 bits; drizzle reads them as decimal text.
+const wei = (name: string) => numeric(name, { precision: 78, scale: 0 });
+
+/**
+ * Bundle steps: one row per workflow step that sends bundles, Manual fee included.
+ *
+ * What the step remembers between runs: the offer it learned, its strategy's
+ * counters, its races per day and whether it is losing. No foreign key to the
+ * workflow: the row goes with its workflow or step, but only once no offer of
+ * the step can still land (lib/retention/purge-bundle-runs.ts). Lock this row
+ * before the step's rows in bundle_step_runs.
+ */
+export const bundleSteps = pgTable(
+  "bundle_steps",
+  {
+    workflowId: text("workflow_id").notNull(),
+    nodeId: text("node_id").notNull(),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    stepName: text("step_name").notNull(),
+    // The settings of the last run, so a change starts the counts again.
+    feeMode: text("fee_mode").$type<BundleFeeMode>(),
+    hardToGuess: boolean("hard_to_guess"),
+    settingsKey: text("settings_key"),
+    // The tip the next run starts from; null until something was learned.
+    learnedTipWei: wei("learned_tip_wei"),
+    // The learned tip before a lower one was planned, to go back to after a loss.
+    tipBeforeTryWei: wei("tip_before_try_wei"),
+    pattern: text("pattern"),
+    // The draws of the pattern. Secret: never returned by a route.
+    patternState: jsonb("pattern_state").$type<Record<string, unknown>>(),
+    // Runs in a row where nobody did the job, and the steps up they caused since the last race.
+    openJobMisses: integer("open_job_misses").notNull().default(0),
+    openJobRaises: integer("open_job_raises").notNull().default(0),
+    raceDays: jsonb("race_days")
+      .$type<BundleRaceDay[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    lossesInRow: integer("losses_in_row").notNull().default(0),
+    missesInRow: integer("misses_in_row").notNull().default(0),
+    // How often each reason came up in that streak.
+    missReasons: jsonb("miss_reasons")
+      .$type<Partial<Record<BundleNotCountedReason, number>>>()
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+    missesSince: timestamp("misses_since", { withTimezone: true }),
+    notSentInRow: integer("not_sent_in_row").notNull().default(0),
+    notSentReason: text("not_sent_reason").$type<BundleNotSentReason>(),
+    notSentSince: timestamp("not_sent_since", { withTimezone: true }),
+    // The last 250 races, newest last, one letter each: w won, l lost.
+    recentRaces: text("recent_races").notNull().default(""),
+    losingKind: text("losing_kind").$type<"streak" | "share">(),
+    losingSince: timestamp("losing_since", { withTimezone: true }),
+    losingRaces: integer("losing_races").notNull().default(0),
+    // The share of wins before it fell, in percent.
+    losingOldShare: integer("losing_old_share"),
+    losingMessageAt: timestamp("losing_message_at", { withTimezone: true }),
+    losingReminders: integer("losing_reminders").notNull().default(0),
+    // Someone closed the hint about the automatic fee: hidden for the organization.
+    hintHiddenAt: timestamp("hint_hidden_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workflowId, table.nodeId] }),
+    index("idx_bundle_steps_organization").on(table.organizationId),
+  ]
+);
+
+export type BundleStepRow = typeof bundleSteps.$inferSelect;
+
+/**
+ * Bundle step runs: one row per bundle step run that signed something, and one
+ * per streak of runs that sent nothing for the same reason.
+ *
+ * `ref` (bundleStepRef) is unique on a run of its own and null on a streak,
+ * which keeps its newest refs in `counted_refs` so a repeat is not counted
+ * twice. Written before signing; the hashes are added in the transaction that
+ * records the nonce.
+ *
+ * `reserve_open`: one of the hashes can still be mined. While it is true the
+ * run may cost up to highest_cost_wei, whatever paid_wei says; once false it
+ * cost exactly paid_wei (null: nothing), on the UTC day of paid_at. It closes
+ * only when the nonce is proved used, never by time. Rows at one nonce
+ * exclude each other: only the dearest of them can be paid.
+ *
+ * No foreign key to workflow_executions: a run can be deleted while its row is
+ * still needed.
+ */
+export const bundleStepRuns = pgTable(
+  "bundle_step_runs",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => generateId()),
+    ref: text("ref"),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    workflowId: text("workflow_id").notNull(),
+    nodeId: text("node_id").notNull(),
+    stepName: text("step_name").notNull(),
+    // The run, or the streak's last run.
+    executionId: text("execution_id").notNull(),
+    sendMode: text("send_mode").notNull(),
+    firstAt: timestamp("first_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    lastAt: timestamp("last_at", { withTimezone: true }).notNull().defaultNow(),
+    runs: integer("runs").notNull().default(1),
+    countedRefs: jsonb("counted_refs")
+      .$type<string[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+
+    // Null from signing until the step or the late-landing sweep decides it.
+    result: text("result").$type<BundleRunResult>(),
+    reason: text("reason").$type<
+      BundleNotSentReason | BundleNotCountedReason
+    >(),
+    // How the send itself ended (BundleSendOutcome), before it is read as a result.
+    sendOutcome: text("send_outcome"),
+
+    chainId: integer("chain_id"),
+    walletAddress: text("wallet_address"),
+    nonce: integer("nonce"),
+    hashes: jsonb("hashes")
+      .$type<string[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    bundleHash: text("bundle_hash"),
+    publicHash: text("public_hash"),
+    lastTargetBlock: bigint("last_target_block", { mode: "number" }),
+    blocks: jsonb("blocks")
+      .$type<BundleRunBlock[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    // Each builder over every block: took it, refused it, or null when unclear.
+    builders: jsonb("builders")
+      .$type<{ name: string; accepted: boolean | null }[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+
+    feeMode: text("fee_mode").$type<BundleFeeMode>().notNull(),
+    hardToGuess: boolean("hard_to_guess"),
+    pattern: text("pattern"),
+    patternState: jsonb("pattern_state").$type<Record<string, unknown>>(),
+    raisePercent: numeric("raise_percent", { precision: 5, scale: 1 }),
+    lowerPercent: numeric("lower_percent", { precision: 5, scale: 1 }),
+    lowestTipWei: wei("lowest_tip_wei"),
+    tipBeforeTryWei: wei("tip_before_try_wei"),
+    planEnded: boolean("plan_ended"),
+
+    // The limits of this run, in limit_currency; null day limit: no daily limit.
+    limitCurrency: text("limit_currency").$type<"usd" | "eth">(),
+    maxPerWin: numeric("max_per_win"),
+    maxPerDay: numeric("max_per_day"),
+    spentToday: numeric("spent_today"),
+    leftToday: numeric("left_today"),
+    cutBy: text("cut_by").$type<"win-limit" | "day-limit" | "day-spread">(),
+
+    // Per gas: the offer (the first block's, then the landed one's), the most the limit allows, the next.
+    tipWei: wei("tip_wei"),
+    highestTipWei: wei("highest_tip_wei"),
+    nextTipWei: wei("next_tip_wei"),
+    maxFeeWei: wei("max_fee_wei"),
+    // The highest base fee the last target block could have; the real one once landed.
+    projectedBaseFeeWei: wei("projected_base_fee_wei"),
+    baseFeeWei: wei("base_fee_wei"),
+    gasEstimate: wei("gas_estimate"),
+    gasLimit: wei("gas_limit"),
+    gasUsed: wei("gas_used"),
+    highestCostWei: wei("highest_cost_wei"),
+    ethPriceUsd: numeric("eth_price_usd"),
+
+    reserveOpen: boolean("reserve_open").notNull().default(false),
+    settledAt: timestamp("settled_at", { withTimezone: true }),
+    // When the sweep last looked at its nonce.
+    checkedAt: timestamp("checked_at", { withTimezone: true }),
+    // Another transaction used the nonce, or another run's bundle at it landed: this run costs nothing.
+    nonceUsedBy: text("nonce_used_by"),
+    landedHash: text("landed_hash"),
+    landedBlock: bigint("landed_block", { mode: "number" }),
+    landedOk: boolean("landed_ok"),
+    // Mined after the run had counted it as missed: costs money, never moves the offer.
+    landedLate: boolean("landed_late").notNull().default(false),
+    paidWei: wei("paid_wei"),
+    paidAt: timestamp("paid_at", { withTimezone: true }),
+    // When this run moved the step's offer and counters: at most once.
+    learnedAt: timestamp("learned_at", { withTimezone: true }),
+  },
+  (table) => [
+    uniqueIndex("uq_bundle_step_runs_ref").on(table.ref),
+    index("idx_bundle_step_runs_step").on(
+      table.workflowId,
+      table.nodeId,
+      table.lastAt
+    ),
+    // The last 20 races of a step, which the purge keeps.
+    index("idx_bundle_step_runs_races")
+      .on(table.workflowId, table.nodeId, table.lastAt, table.id)
+      .where(sql`${table.result} IN ('won', 'lost')`),
+    // What a step paid on a day.
+    index("idx_bundle_step_runs_paid")
+      .on(table.workflowId, table.nodeId, table.paidAt)
+      .where(sql`${table.paidAt} IS NOT NULL`),
+    index("idx_bundle_step_runs_nonce").on(
+      table.walletAddress,
+      table.chainId,
+      table.nonce
+    ),
+    index("idx_bundle_step_runs_open_step")
+      .on(table.workflowId, table.nodeId)
+      .where(sql`${table.reserveOpen}`),
+    index("idx_bundle_step_runs_age").on(table.organizationId, table.lastAt),
+  ]
+);
+
+export type BundleStepRun = typeof bundleStepRuns.$inferSelect;
+export type NewBundleStepRun = typeof bundleStepRuns.$inferInsert;
 
 /**
  * Public Tags table
