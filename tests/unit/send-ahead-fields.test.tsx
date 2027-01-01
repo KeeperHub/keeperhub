@@ -9,7 +9,11 @@ vi.mock("server-only", () => ({}));
 import "@/lib/workflow/editor/extensions";
 import { ActionConfigRenderer } from "@/components/workflow/config/action-config-renderer";
 import { dateInBrowserZone, readUnixTime } from "@/lib/web3/unix-time";
-import { browserTimeZone, formatDateTime } from "@/lib/web3/unix-time-display";
+import {
+  browserTimeZone,
+  formatDateTime,
+  formatDateTimeWithZone,
+} from "@/lib/web3/unix-time-display";
 import {
   setEditorBundlesEnabled,
   setEditorSendModeChains,
@@ -176,7 +180,7 @@ describe("Not before in the bundle box", () => {
     });
     const readsAs = byTestId("time-field-notBefore-reads-as");
     expect(readsAs?.textContent).toBe(
-      `${formatDateTime(UNLOCK)} in your time zone, ${browserTimeZone()}.`
+      `${formatDateTimeWithZone(UNLOCK)}, your time zone (${browserTimeZone()}).`
     );
     expect(describedBy(notBeforeBox())[0]).toBe(readsAs?.textContent);
     expect(notBeforeBox()?.getAttribute("aria-invalid")).toBeNull();
@@ -205,7 +209,7 @@ describe("Not before in the bundle box", () => {
     expect(error?.textContent).toBe(
       "This looks like milliseconds. Use seconds: 1796126400."
     );
-    expect(error?.className).toContain("text-destructive");
+    expect(error?.className).toContain("text-red-400");
     expect(describedBy(box)[0]).toBe(error?.textContent);
     expect(byTestId("time-field-notBefore-reads-as")).toBeNull();
   });
@@ -243,7 +247,7 @@ describe("Not before in the bundle box", () => {
     });
     expect(notBeforeBox()?.textContent).toBe(latest.notBefore);
     expect(byTestId("time-field-notBefore-reads-as")?.textContent).toBe(
-      `${formatDateTime(local)} in your time zone, ${browserTimeZone()}.`
+      `${formatDateTimeWithZone(local)}, your time zone (${browserTimeZone()}).`
     );
   });
 
@@ -278,7 +282,7 @@ describe("Send ahead", () => {
     const blocks = setting("bundleBlocks");
     const short = byTestId("bundleBlocks-shared-error");
     expect(short?.textContent).toBe("With Send ahead, at most 5 (now 6).");
-    expect(short?.className).toContain("text-destructive");
+    expect(short?.className).toContain("text-red-400");
     expect(blocks?.getAttribute("aria-invalid")).toBe("true");
     expect(describedBy(blocks)[0]).toBe(short?.textContent);
   });

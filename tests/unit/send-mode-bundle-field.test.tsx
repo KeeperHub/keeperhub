@@ -364,7 +364,7 @@ describe("the bundle box", () => {
     expect(byTestId("bundle-settings")?.textContent).toContain(
       "Not on this network: gone. Runs skip it; changing these settings is refused until it is removed."
     );
-    expect(byTestId("bundle-settings")?.textContent).toContain("2 of 3");
+    expect(byTestId("bundle-settings")?.textContent).toContain("1 of 3");
   });
 
   it("does not flag builders while the network's list is not known (a template)", async () => {
@@ -379,7 +379,7 @@ describe("the bundle box", () => {
       "The network's builders are checked when the step runs."
     );
     expect(
-      byTestId("bundle-settings")?.querySelector(".text-destructive")
+      byTestId("bundle-settings")?.querySelector(".text-red-400")
     ).toBeNull();
   });
 });
@@ -503,7 +503,7 @@ const BUNDLE_AND_PUBLIC = { ...BUNDLE, sendMode: "bundle-and-public" };
 const PUBLIC_HINT =
   "Sent to the block builders and to the public mempool too, from the first target block (or Not before, when set). Only one copy can be mined. If the public copy is mined and reverts, your wallet pays its gas. Anyone can see the public copy, and it stays valid until the wallet's next transaction. Each builder sees the calldata and gets valid signed transactions.";
 const RISK_HINT =
-  "One more try that everybody can see. It can cost gas even if you lose.";
+  "One more try that everybody can see and trade around. It can cost gas even if you lose.";
 
 function describedText(element: Element | null | undefined): string[] {
   return (element?.getAttribute("aria-describedby") ?? "")
@@ -523,12 +523,17 @@ describe("what builders can do", () => {
     for (const sendMode of ["bundle", "bundle-and-public"]) {
       act(() => root.unmount());
       root = createRoot(container);
-      await render({ ...BUNDLE, sendMode, notBefore: "1796126400" });
+      await render({ ...BUNDLE, sendMode, notBefore: "4102444800" });
       const note = byTestId("bundle-settings-note");
       expect(note?.textContent?.match(TRUST), sendMode).not.toBeNull();
       expect(
         [...(note?.querySelectorAll("a") ?? [])].map((link) => link.textContent)
-      ).toEqual(["What builders can do", "Schedule advice"]);
+      ).toEqual(["What builders can do"]);
+      expect(
+        byTestId("not-before-start")?.querySelector("a")?.getAttribute("href")
+      ).toBe(
+        "https://docs.keeperhub.com/plugins/web3#send-ahead-with-not-before"
+      );
     }
   });
 

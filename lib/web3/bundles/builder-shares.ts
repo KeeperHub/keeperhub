@@ -170,7 +170,7 @@ function utcDate(time: number): string {
   return `${date.getUTCDate()} ${MONTHS[date.getUTCMonth()]} ${date.getUTCFullYear()}`;
 }
 
-/** The line under the Builders picker: the UTC date always, noted when over 2 days old. */
+/** The last line of the open Block builders list: the UTC date always, noted when over 2 days old. */
 export function sharesCaption(
   shares: BuilderShares | undefined,
   now: number

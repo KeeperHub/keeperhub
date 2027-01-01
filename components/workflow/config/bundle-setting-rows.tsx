@@ -1,9 +1,7 @@
 "use client";
 
-import type { LucideIcon } from "lucide-react";
 import { type ReactNode, useId, useState } from "react";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import {
   Select,
   SelectContent,
@@ -12,7 +10,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { TemplateBadgeInput } from "@/components/ui/template-badge-input";
-import { FieldHelp } from "@/components/workflow/config/config-section";
+import { SettingRow } from "@/components/workflow/config/config-section";
 import { checkUnixTime } from "@/components/workflow/config/unix-time-field";
 import { cn } from "@/lib/utils";
 import {
@@ -20,84 +18,15 @@ import {
   isUnset,
   readInteger,
 } from "@/lib/web3/bundles/settings";
-import { dateInBrowserZone } from "@/lib/web3/unix-time";
+import {
+  dateInBrowserZone,
+  UNIX_TIME_FORMAT_REASON,
+} from "@/lib/web3/unix-time";
 import {
   browserTimeZone,
-  formatDateTime,
+  formatDateTimeWithZone,
 } from "@/lib/web3/unix-time-display";
 import type { ActionConfigFieldBase } from "@/plugins/registry";
-
-/** A titled box of settings with a thin line between them. */
-export function SettingsGroup({
-  icon: Icon,
-  title,
-  note,
-  children,
-}: {
-  icon: LucideIcon;
-  title: string;
-  /** Muted text at the end of the title's line. */
-  note: string;
-  children: ReactNode;
-}): ReactNode {
-  const titleId = useId();
-  return (
-    <div
-      aria-labelledby={titleId}
-      className="divide-y rounded-lg border bg-card"
-      role="group"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 py-2.5">
-        <h4
-          className="flex items-center gap-2 font-medium text-sm"
-          id={titleId}
-        >
-          <Icon aria-hidden="true" className="size-4 text-foreground/70" />
-          {title}
-        </h4>
-        <span className="text-foreground/70 text-xs">{note}</span>
-      </div>
-      {children}
-    </div>
-  );
-}
-
-/** One setting: its name and help at the left, the control at the right, texts below. */
-export function SettingRow({
-  name,
-  nameId,
-  htmlFor,
-  help,
-  control,
-  wide,
-  children,
-}: {
-  name: string;
-  nameId?: string;
-  htmlFor?: string;
-  help: string;
-  control: ReactNode;
-  /** Gives the control a line of its own, for a long value. */
-  wide?: boolean;
-  children?: ReactNode;
-}): ReactNode {
-  return (
-    <div className="space-y-1.5 px-3 py-2.5">
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
-        <div className="flex items-center gap-0.5">
-          <Label htmlFor={htmlFor} id={nameId}>
-            {name}
-          </Label>
-          <FieldHelp name={name} text={help} />
-        </div>
-        <div className={cn("relative min-w-0", wide ? "w-full" : "w-40")}>
-          {control}
-        </div>
-      </div>
-      {children}
-    </div>
-  );
-}
 
 function Unit({ text }: { text: string }): ReactNode {
   return (
@@ -158,7 +87,7 @@ export function NumberSetting({
           <Input
             aria-describedby={describedBy || undefined}
             aria-invalid={invalid || undefined}
-            className="pr-16"
+            className="pr-16 placeholder:text-foreground/70"
             data-setting={field.key}
             disabled={disabled}
             id={id}
@@ -176,13 +105,13 @@ export function NumberSetting({
       name={field.label}
     >
       {outOfRange && (
-        <p className="text-destructive text-xs" id={errorId}>
+        <p className="text-red-400 text-xs" id={errorId}>
           Use a whole number from {min} to {max}.
         </p>
       )}
       {shared && (
         <p
-          className="text-destructive text-xs"
+          className="text-red-400 text-xs"
           data-testid={`${field.key}-shared-error`}
           id={shared.id}
         >
@@ -243,6 +172,17 @@ export function FeeSetting({
   );
 }
 
+const SCHEDULE_ADVICE_URL =
+  "https://docs.keeperhub.com/plugins/web3#send-ahead-with-not-before";
+const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Why a typed time is refused, asking for the easiest form that is taken here. */
+function notBeforeError(text: string, reason: string): string {
+  return reason === UNIX_TIME_FORMAT_REASON || DATE_ONLY_RE.test(text.trim())
+    ? "Type a date and a time, such as 2027-12-01 14:00, or unix seconds."
+    : reason;
+}
+
 /** Not before: a date, unix seconds or a template. A date without a zone is saved with the browser's. */
 export function NotBeforeSetting({
   field,
@@ -259,37 +199,50 @@ export function NotBeforeSetting({
 }): ReactNode {
   const nameId = useId();
   const messageId = useId();
-  // The typed date while it is edited; the saved one, with its zone, shows after.
+  const startId = useId();
+  // The text while it is edited; the saved one, with its zone, shows after.
   const [typed, setTyped] = useState<string>();
   const saved = isUnset(value) ? "" : String(value);
-  const shown =
-    typed !== undefined && dateInBrowserZone(typed) === saved ? typed : saved;
+  const editing =
+    typed !== undefined && (dateInBrowserZone(typed) ?? typed) === saved;
   const check = checkUnixTime(saved);
-  const error = check.kind === "error" ? check.reason : undefined;
+  // A date is wrong until it is complete, so it is judged once it is left.
+  const error =
+    check.kind === "error" && !editing
+      ? notBeforeError(saved, check.reason)
+      : undefined;
   const readsAs = check.kind === "time" ? check.seconds : undefined;
+  const passed = readsAs !== undefined && readsAs * 1000 <= Date.now();
+  const describedBy = [
+    error !== undefined || readsAs !== undefined ? messageId : undefined,
+    saved === "" ? undefined : startId,
+  ]
+    .filter(Boolean)
+    .join(" ");
   return (
     <SettingRow
       control={
-        // Focus leaving the box shows the date as it was saved.
-        <div onBlur={() => setTyped(undefined)}>
-          <TemplateBadgeInput
-            ariaDescribedBy={
-              error !== undefined || readsAs !== undefined
-                ? messageId
-                : undefined
+        <div
+          onBlur={(event) => {
+            // Another window can take the focus and give it back mid-date.
+            if (document.activeElement !== event.target) {
+              setTyped(undefined);
             }
+          }}
+        >
+          <TemplateBadgeInput
+            ariaDescribedBy={describedBy || undefined}
             ariaInvalid={error !== undefined}
             ariaLabelledBy={nameId}
             className={cn(error !== undefined && "border-destructive")}
             disabled={disabled}
             id={field.key}
             onChange={(next) => {
-              const withZone = dateInBrowserZone(next);
-              setTyped(withZone === undefined ? undefined : next);
-              onChange(withZone ?? next);
+              setTyped(next);
+              onChange(dateInBrowserZone(next) ?? next);
             }}
             placeholder="Starts at once"
-            value={shown}
+            value={editing ? typed : saved}
           />
         </div>
       }
@@ -301,7 +254,7 @@ export function NotBeforeSetting({
     >
       {error !== undefined && (
         <p
-          className="text-destructive text-xs"
+          className="text-red-400 text-xs"
           data-testid="time-field-notBefore-error"
           id={messageId}
         >
@@ -314,7 +267,34 @@ export function NotBeforeSetting({
           data-testid="time-field-notBefore-reads-as"
           id={messageId}
         >
-          {formatDateTime(readsAs)} in your time zone, {browserTimeZone()}.
+          {formatDateTimeWithZone(readsAs)}, your time zone ({browserTimeZone()}
+          ).
+        </p>
+      )}
+      {saved !== "" && (
+        <p
+          className="text-foreground/70 text-xs"
+          data-testid="not-before-start"
+          id={startId}
+        >
+          {passed ? (
+            "This time has passed, so every run starts at once."
+          ) : (
+            <>
+              The step does not wait for this time. Use a Block trigger: runs
+              that start too early send nothing and end Skipped, but count
+              toward your plan. See{" "}
+              <a
+                className="underline hover:text-primary"
+                href={SCHEDULE_ADVICE_URL}
+                rel="noopener noreferrer"
+                target="_blank"
+              >
+                Schedule advice
+              </a>
+              .
+            </>
+          )}
         </p>
       )}
     </SettingRow>
@@ -322,7 +302,7 @@ export function NotBeforeSetting({
 }
 
 const FALLBACK_TEXT =
-  "One more try that everybody can see. It can cost gas even if you lose.";
+  "One more try that everybody can see and trade around. It can cost gas even if you lose.";
 
 /** "If not won" on Bundle: Stop (the default, also when unset) or Send publicly. */
 export function FallbackSetting({
@@ -357,7 +337,11 @@ export function FallbackSetting({
   return (
     <SettingRow
       control={
-        <Select disabled={disabled} onValueChange={onChange} value={known ?? ""}>
+        <Select
+          disabled={disabled}
+          onValueChange={onChange}
+          value={known ?? ""}
+        >
           <SelectTrigger
             aria-describedby={describedBy}
             aria-invalid={invalid || undefined}
@@ -381,7 +365,7 @@ export function FallbackSetting({
       name={field.label}
     >
       {invalid && (
-        <p className="text-destructive text-xs" id={errorId}>
+        <p className="text-red-400 text-xs" id={errorId}>
           Pick {options.map((option) => option.label).join(" or ")}.
         </p>
       )}

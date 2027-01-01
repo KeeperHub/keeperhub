@@ -1066,8 +1066,11 @@ function FieldGroup({
   disabled,
   defaultExpanded = false,
   nodeId,
+  note,
 }: {
   label: string;
+  /** A last line under the fields. */
+  note?: string;
   fields: ActionConfigFieldBase[];
   config: Record<string, unknown>;
   onUpdateConfig: (key: string, value: unknown) => void;
@@ -1131,6 +1134,7 @@ function FieldGroup({
           {fields.map((field) =>
             renderField(field, config, onUpdateConfig, disabled, nodeId)
           )}
+          {note && <p className="text-foreground/70 text-xs">{note}</p>}
         </div>
       )}
     </div>
@@ -1160,19 +1164,22 @@ export function ActionConfigRenderer({
     <>
       {fields.map((field) => {
         if (isFieldGroup(field)) {
+          // While Send as is a bundle, the fees are in its group Tip.
+          const inGroup = hasBundleSettings(config)
+            ? field.fields.filter(
+                (inner) => !UNSPONSORED_ONLY_FIELD_KEYS.includes(inner.key)
+              )
+            : field.fields;
           const group = (
             <FieldGroup
               config={config}
               defaultExpanded={field.defaultExpanded}
               disabled={disabled}
-              // While Send as is a bundle, the fees are in its group Tip.
-              fields={
-                hasBundleSettings(config)
-                  ? field.fields.filter(
-                      (inner) =>
-                        !UNSPONSORED_ONLY_FIELD_KEYS.includes(inner.key)
-                    )
-                  : field.fields
+              fields={inGroup}
+              note={
+                inGroup.length < field.fields.length
+                  ? "Priority Fee and Max Fee are in the group Tip, under Send as."
+                  : undefined
               }
               key={`group-${field.label}`}
               label={field.label}

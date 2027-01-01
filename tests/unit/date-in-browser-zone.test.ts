@@ -1,38 +1,59 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { dateInBrowserZone, readUnixTime } from "@/lib/web3/unix-time";
 
-const ZONE = process.env.TZ;
-
 afterEach(() => {
-  process.env.TZ = ZONE;
+  vi.unstubAllEnvs();
 });
 
 describe("dateInBrowserZone", () => {
   it("adds the zone's offset on that day, summer and winter", () => {
-    process.env.TZ = "Europe/Paris";
+    vi.stubEnv("TZ", "Europe/Paris");
     expect(dateInBrowserZone("2026-12-01 14:00")).toBe(
       "2026-12-01T14:00:00+01:00"
     );
     expect(dateInBrowserZone(" 2026-07-01T14:00:05 ")).toBe(
       "2026-07-01T14:00:05+02:00"
     );
-    process.env.TZ = "America/St_Johns";
-    expect(dateInBrowserZone("2026-12-01")).toBe("2026-12-01T00:00:00-03:30");
-    process.env.TZ = "UTC";
+    vi.stubEnv("TZ", "America/St_Johns");
+    expect(dateInBrowserZone("2026-12-01 00:00")).toBe(
+      "2026-12-01T00:00:00-03:30"
+    );
+    vi.stubEnv("TZ", "UTC");
     expect(dateInBrowserZone("2026-12-01 14:00")).toBe(
       "2026-12-01T14:00:00+00:00"
     );
   });
 
   it("moves an hour the clocks skip forward, never back", () => {
-    process.env.TZ = "Europe/Paris";
+    vi.stubEnv("TZ", "Europe/Paris");
     expect(dateInBrowserZone("2026-03-29 02:30")).toBe(
       "2026-03-29T03:30:00+02:00"
     );
   });
 
+  it.each([
+    ["Europe/Paris", "2026-10-25 02:30", "2026-10-25T02:30:00+01:00"],
+    ["America/New_York", "2026-11-01 01:30", "2026-11-01T01:30:00-05:00"],
+    ["Australia/Lord_Howe", "2026-04-05 01:45", "2026-04-05T01:45:00+10:30"],
+    ["Asia/Kathmandu", "2026-06-01 09:00", "2026-06-01T09:00:00+05:45"],
+  ])("%s: %s, the later one of an hour that comes twice", (zone, text, out) => {
+    vi.stubEnv("TZ", zone);
+    expect(dateInBrowserZone(text)).toBe(out);
+  });
+
+  it("rounds a fraction up, so it is never early", () => {
+    vi.stubEnv("TZ", "UTC");
+    expect(dateInBrowserZone("2026-12-31 23:59:59.1")).toBe(
+      "2027-01-01T00:00:00+00:00"
+    );
+    expect(dateInBrowserZone("2026-12-01 14:00:00.0")).toBe(
+      "2026-12-01T14:00:00+00:00"
+    );
+  });
+
   it("leaves any other text alone", () => {
     for (const text of [
+      "2026-12-01",
       "",
       "1796126400",
       "2026-12-01T12:00:00Z",

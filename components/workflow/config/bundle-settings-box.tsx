@@ -7,8 +7,9 @@ import {
   FeeSetting,
   NotBeforeSetting,
   NumberSetting,
-  SettingsGroup,
 } from "@/components/workflow/config/bundle-setting-rows";
+import { SettingsGroup } from "@/components/workflow/config/config-section";
+import { checkUnixTime } from "@/components/workflow/config/unix-time-field";
 import {
   type MultiSelectChoice,
   MultiSelectPicker,
@@ -21,6 +22,7 @@ import {
 } from "@/lib/web3/bundles/builder-shares";
 import { bundleTipsText } from "@/lib/web3/bundles/editor-text";
 import {
+  BUNDLE_FALLBACK,
   BUNDLE_SETTING_KEYS,
   BUNDLE_SETTING_LABELS,
   builderDisplayName,
@@ -30,7 +32,11 @@ import {
   MAX_BUNDLE_BLOCKS,
   readInteger,
 } from "@/lib/web3/bundles/settings";
-import { type BundleSendMode, sendModeOption } from "@/lib/web3/send-mode";
+import {
+  type BundleSendMode,
+  SEND_MODE,
+  sendModeOption,
+} from "@/lib/web3/send-mode";
 import {
   bundleSettingsFields,
   FEE_LABELS,
@@ -75,36 +81,41 @@ const PRIORITY_FEE_FIELD = {
 };
 const MAX_FEE_FIELD = maxFeeConfigField();
 
-const SCHEDULE_ADVICE_URL =
-  "https://docs.keeperhub.com/plugins/web3#send-ahead-with-not-before";
 const BUILDER_TRUST_URL =
   "https://docs.keeperhub.com/plugins/web3#what-builders-can-do";
 
 const SECONDS_PER_BLOCK = 12;
-// How long a missed bundle's run goes on after its last block.
-const SECONDS_AFTER_LAST_BLOCK = 45;
+// A miss is known four blocks after the last one tried.
+const SECONDS_AFTER_LAST_BLOCK = 50;
 
 const HELP = {
   priorityFee:
     "The tip for the builder, in gwei. Empty: the standard of the network.",
   tipIncrease:
-    "How much more the next block offers. Example: 20 makes 3 gwei into 3.6 and then 4.32. Empty: every block gets the same offer.",
+    "How much more the next block offers. Example: 20 makes 3 gwei into 3.6 and then 4.32. Higher offers need more ETH in your wallet. Empty: every block gets the same offer.",
   maxFee:
-    "The highest gas price you accept, in gwei: network fee and tip together. Your wallet must hold enough to pay this price for the whole Gas Limit. Empty: no cap of your own.",
+    "The highest gas price you accept, in gwei: network fee and tip together. If the network fee alone is higher, nothing is sent. Empty: no cap of your own. Your wallet must hold the Gas Limit times the highest price the step may pay, plus any ETH your call sends.",
   tryFor: `From 1 to ${MAX_BUNDLE_BLOCKS} blocks. One block takes about ${SECONDS_PER_BLOCK} seconds. More blocks give more chances, but your wallet is busy for longer. Empty: ${DEFAULT_BUNDLE_BLOCKS} blocks.`,
   notBefore:
-    "Only for a job that opens at a known time. Example: an auction that starts at 14:00. Type a date, such as 2026-12-01 14:00, unix seconds, or a template such as {{Read Contract.result}}. A date without a time zone is read in yours. A run that comes too early sends nothing, but still counts toward your plan. Left empty: every run starts at once.",
+    "Only for a job that opens at a known time. Example: an auction that starts at 14:00. Type a date and a time, such as 2027-12-01 14:00, unix seconds, or a template such as {{Read Contract.result}}. A date without a time zone is read in yours. If the call must not run earlier, also check block.timestamp in the contract. Left empty: every run starts at once.",
   sendAhead: `How many blocks earlier the offer goes to the builders, so that they have it in time. Example: 1 means about ${SECONDS_PER_BLOCK} seconds earlier. A builder that breaks the bundle rules could then include it too early. Empty: ${DEFAULT_SEND_AHEAD_BLOCKS}.`,
   builders:
     "Builders are the companies that build Ethereum blocks. The more of them get your offer, the more chances you have. Each one can see your call and your fee. All: also the builders that are added later.",
   fallback:
-    "What happens when no builder took your offer. Stop: nothing more. Send publicly: if the call still works, one more try that everybody can see. Anyone can read the call and trade around it, and it can cost gas even if you lose, up to Gas Limit x Max Fee.",
+    "What happens when your offer is in none of these blocks. Stop: the run ends Not landed. Send publicly: if the call still works, one more try that everybody can see. Anyone can read the call and trade around it, and it can cost gas even if you lose, up to Gas Limit x Max Fee. If every builder refuses the offer, the step fails and nothing is sent publicly.",
 } as const;
 
-function tryForText(blocks: number | undefined): string | undefined {
-  return blocks === undefined
-    ? undefined
-    : `Tries for about ${blocks * SECONDS_PER_BLOCK} seconds. After a miss, the run ends about ${SECONDS_AFTER_LAST_BLOCK} seconds later.`;
+function tryForText(
+  blocks: number | undefined,
+  publicCopy: boolean
+): string | undefined {
+  if (blocks === undefined) {
+    return;
+  }
+  const end = publicCopy
+    ? "With a public copy out, the step can take about 2 minutes."
+    : `After a miss, the step ends about ${SECONDS_AFTER_LAST_BLOCK} seconds later.`;
+  return `Tries for about ${blocks * SECONDS_PER_BLOCK} seconds. ${end}`;
 }
 
 function sendAheadText(ahead: number | undefined): string | undefined {
@@ -190,7 +201,17 @@ export function BundleSettingsBox({
     notBeforeSet && blocksRead !== undefined && aheadRead !== undefined
       ? blocksRead + aheadRead
       : 0;
+  const publicCopy =
+    mode === SEND_MODE.BUNDLE_AND_PUBLIC ||
+    config[fallbackField.key] === BUNDLE_FALLBACK.PUBLIC;
   const overSum = sum > MAX_BUNDLE_BLOCKS;
+  const notBeforeWrong =
+    checkUnixTime(config[notBeforeField.key]).kind === "error";
+  const sendingIsWrong =
+    overSum ||
+    blocksRead === undefined ||
+    (showAhead && aheadRead === undefined) ||
+    notBeforeWrong;
   // The short line is under Try for; the full one is under Send ahead.
   const blocksSumText = `With Send ahead, at most ${MAX_BUNDLE_BLOCKS} (now ${sum}).`;
   const sumText = `Send ahead (${aheadRead}) + ${BUNDLE_SETTING_LABELS.blocks} (${blocksRead}) is ${sum}. Together they can be at most ${MAX_BUNDLE_BLOCKS}, so lower one of them.`;
@@ -214,18 +235,18 @@ export function BundleSettingsBox({
       role="group"
     >
       <div className="ml-1 space-y-0.5">
-        <h3
+        <h4
           className="flex items-center gap-2 font-semibold text-base"
           id={headingId}
         >
           <Boxes aria-hidden="true" className="size-4" />
           Bundle settings
-        </h3>
+        </h4>
         <p className="text-foreground/70 text-xs">
           Only used when Send as is {sendModeOption(mode).shortLabel}.
         </p>
       </div>
-      <SettingsGroup icon={Coins} note="No limit in dollars" title="Tip">
+      <SettingsGroup icon={Coins} title="Tip">
         <FeeSetting
           disabled={disabled}
           field={PRIORITY_FEE_FIELD}
@@ -252,7 +273,11 @@ export function BundleSettingsBox({
           value={config[MAX_FEE_FIELD.key]}
         />
       </SettingsGroup>
-      <SettingsGroup icon={Send} note="Already filled in" title="Sending">
+      <SettingsGroup
+        icon={Send}
+        note={sendingIsWrong ? undefined : "Already filled in"}
+        title="Sending"
+      >
         <NumberSetting
           disabled={disabled}
           field={blocksField}
@@ -261,7 +286,7 @@ export function BundleSettingsBox({
           shared={
             overSum ? { id: blocksSumErrorId, text: blocksSumText } : undefined
           }
-          text={tryForText(blocksRead)}
+          text={tryForText(blocksRead, publicCopy)}
           unit="blocks"
           value={config[blocksField.key]}
         />
@@ -279,7 +304,7 @@ export function BundleSettingsBox({
             help={HELP.sendAhead}
             onChange={(next) => onUpdateConfig(aheadField.key, next)}
             shared={overSum ? { id: sumErrorId, text: sumText } : undefined}
-            text={sendAheadText(aheadRead)}
+            text={notBeforeWrong ? undefined : sendAheadText(aheadRead)}
             unit="blocks"
             value={aheadValue}
           />
@@ -322,32 +347,21 @@ export function BundleSettingsBox({
         className="ml-1 text-foreground/70 text-xs"
         data-testid="bundle-settings-note"
       >
+        {mode === SEND_MODE.BUNDLE_AND_PUBLIC &&
+          "Everybody can see the public copy. If it fails in a block, your wallet pays the gas. "}
         Each builder can read your call and gets valid signed transactions.
         Rarely, a missed offer still lands later and costs gas. If your call
         must not run late, put a deadline in it. See{" "}
-        <DocsLink href={BUILDER_TRUST_URL}>What builders can do</DocsLink>
-        {notBeforeSet && (
-          <>
-            {" "}
-            and{" "}
-            <DocsLink href={SCHEDULE_ADVICE_URL}>Schedule advice</DocsLink>
-          </>
-        )}
+        <a
+          className="underline hover:text-primary"
+          href={BUILDER_TRUST_URL}
+          rel="noopener noreferrer"
+          target="_blank"
+        >
+          What builders can do
+        </a>
         .
       </p>
     </div>
-  );
-}
-
-function DocsLink({ href, children }: { href: string; children: string }) {
-  return (
-    <a
-      className="underline hover:text-primary"
-      href={href}
-      rel="noopener noreferrer"
-      target="_blank"
-    >
-      {children}
-    </a>
   );
 }

@@ -92,7 +92,7 @@ The priority fee (tip) is what you pay the block builder on top of the base fee.
 The setting is available on Write Contract and Batch Write Contract:
 
 1. Open the action node configuration
-2. Expand the **Advanced** section
+2. Expand the **Advanced** section. With Send as set to Bundle or Bundle and public, the field is in the group **Tip** under Send as instead
 3. On Write Contract, turn off **Sponsor gas** if it is shown. The priority fee field is disabled until the node pays its own gas
 4. Set **Priority Fee (gwei)** to a value in gwei (e.g. 3)
 
@@ -137,7 +137,7 @@ The max fee is the most you are willing to pay per unit of gas, base fee and pri
 The setting is available on Write Contract and Batch Write Contract:
 
 1. Open the action node configuration
-2. Expand the **Advanced** section
+2. Expand the **Advanced** section. With Send as set to Bundle or Bundle and public, the field is in the group **Tip** under Send as instead
 3. On Write Contract, turn off **Sponsor gas** if it is shown. The max fee field is disabled until the node pays its own gas
 4. Set **Max Fee (gwei)** to a value in gwei (e.g. 50)
 

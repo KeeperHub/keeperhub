@@ -1,4 +1,5 @@
 // What the editor's bundle box says about its tips; safe in the browser.
+import { isUnset } from "@/lib/web3/bundles/settings";
 import { MAX_FEE_GWEI } from "@/lib/web3/gas-defaults";
 
 const DECIMAL_RE = /^\d+(\.\d+)?$/;
@@ -14,7 +15,7 @@ function plainNumber(value: unknown): number | undefined {
 }
 
 function gwei(value: number): string {
-  return String(Number(value.toFixed(2)));
+  return String(Number(value < 1 ? value.toPrecision(3) : value.toFixed(2)));
 }
 
 // Display only: the step computes tips in wei, rounded up, so the last digit can differ.
@@ -34,12 +35,20 @@ export function bundleTipsText(input: {
   const first = plainNumber(input.priorityFeeGwei);
   const limit = input.tipLimitGwei;
   const cap = plainNumber(input.maxFeeGwei);
-  const limitNote =
+  const limitName =
     limit === undefined
       ? "the network's tip limit"
       : `the network's tip limit of ${gwei(limit)} gwei`;
+  // Max Fee holds the whole price, so the network fee can leave less for the tip.
+  const capNote = isUnset(input.maxFeeGwei)
+    ? ""
+    : " Max Fee also covers the network fee, so the tip paid can be lower.";
   if (first === undefined || first <= 0) {
-    return `Each later block offers ${input.increasePercent}% more, up to ${limitNote}.`;
+    const stop =
+      cap !== undefined && cap <= (limit ?? cap)
+        ? `your Max Fee of ${gwei(cap)} gwei`
+        : limitName;
+    return `Each later block offers ${input.increasePercent}% more, up to ${stop}.${capNote}`;
   }
   // As the step plans them: later tips stop at the tip limit (never below the first), then the cap.
   const tipCeiling =
@@ -49,18 +58,23 @@ export function bundleTipsText(input: {
   for (let k = 0; k < input.blocks; k += 1) {
     planned.push(first * (1 + input.increasePercent / 100) ** k);
   }
-  const tips = planned.map((tip) =>
-    gwei(Math.min(tip, tipCeiling, feeCeiling))
-  );
-  const text = `${tips.join(", then ")} gwei.`;
+  const text = `${planned
+    .map((tip) => gwei(Math.min(tip, tipCeiling, feeCeiling)))
+    .join(", then ")} gwei.`;
   const highest = planned.at(-1) ?? first;
-  if (highest <= Math.min(tipCeiling, feeCeiling)) {
-    return text;
+  let stopNote = "";
+  if (highest > Math.min(tipCeiling, feeCeiling)) {
+    if (feeCeiling <= tipCeiling) {
+      stopNote =
+        cap === undefined
+          ? " That is the highest fee a step can use."
+          : " Max Fee stops it there.";
+    } else {
+      stopNote =
+        first > (limit ?? first)
+          ? ` It does not rise, because Priority Fee is above ${limitName}.`
+          : ` It stops at ${limitName}.`;
+    }
   }
-  if (feeCeiling <= tipCeiling) {
-    return `${text} ${cap === undefined ? "That is the highest fee a step can use." : "Max Fee stops it there."}`;
-  }
-  return first > (limit ?? first)
-    ? `${text} It does not rise, because Priority Fee is above ${limitNote}.`
-    : `${text} It stops at ${limitNote}.`;
+  return `${text}${stopNote}${capNote}`;
 }

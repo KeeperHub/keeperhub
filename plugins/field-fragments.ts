@@ -66,7 +66,7 @@ export function evmNetworkField(): ActionConfigField {
 }
 
 /**
- * "Send as", right under Network on every write step that can use a private
+ * "Send as", on every write step that can use a private
  * relay. Listed only when the chain offers more than Normal; see
  * lib/web3/send-mode.ts for how a config is read. `actionType` drops the
  * choices that action cannot send with yet.

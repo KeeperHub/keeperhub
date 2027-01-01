@@ -111,7 +111,8 @@ export type ActionConfigFieldBase = {
   // type's own; the type still decides validation and schemas.
   editorRenderer?: "send-mode" | "bundle-setting" | "unix-time";
 
-  // Starts a new part of the form above this field.
+  // Starts a new part of the form above this field. Only for a field that is
+  // always shown; Send as draws its own, as it can be hidden.
   section?: ConfigSection;
 
   // For chain-select: false when the chain picks something other than RPC

@@ -419,7 +419,7 @@ describe("readBundleSettings: Not before and Send ahead", () => {
       error:
         "Send ahead (2) + Try for (4) is 6. Together they can be at most 5, so lower one of them (sendAheadBlocks, bundleBlocks).",
     });
-    // Unset Send ahead reads as 0, so 5 Try for fit.
+    // Unset Send ahead reads as 0, so 5 blocks fit.
     expect(
       readBundleSettings({ notBefore: 1_796_126_400, bundleBlocks: 5 }).ok
     ).toBe(true);

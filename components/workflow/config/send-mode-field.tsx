@@ -217,7 +217,7 @@ type ConfigWrite = {
 
 /**
  * Call after each field write in the side panel or the overlay. An action
- * switch that reset Send as shows its notice under Network, with Undo putting
+ * switch that reset Send as shows its notice here, with Undo putting
  * back the whole config; a manual integration pick drops it, so Undo never
  * reverts that pick.
  */

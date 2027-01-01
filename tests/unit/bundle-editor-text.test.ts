@@ -54,7 +54,7 @@ describe("bundleTipsText", () => {
 
   it("stops at Max Fee, or at the highest fee a step can use", () => {
     expect(text({ priorityFeeGwei: "5", maxFeeGwei: "6.5" })).toBe(
-      "5, then 6, then 6.5 gwei. Max Fee stops it there."
+      "5, then 6, then 6.5 gwei. Max Fee stops it there. Max Fee also covers the network fee, so the tip paid can be lower."
     );
     expect(text({ increasePercent: 100, priorityFeeGwei: "4000" })).toBe(
       "4000, then 8000, then 10000 gwei. That is the highest fee a step can use."
@@ -296,7 +296,7 @@ describe("the Block builders field (multi-select)", () => {
     );
   });
 
-  it("leaves the Builders value to the Send as check, so it gets one issue", () => {
+  it("leaves the Block builders value to the Send as check, so it gets one issue", () => {
     const issues = validateWorkflowActionConfigs([
       {
         id: "n",

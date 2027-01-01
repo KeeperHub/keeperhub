@@ -2,7 +2,7 @@
 
 import { ChevronDown } from "lucide-react";
 import { useId, useState } from "react";
-import { SettingRow } from "@/components/workflow/config/bundle-setting-rows";
+import { SettingRow } from "@/components/workflow/config/config-section";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
@@ -88,6 +88,9 @@ export function MultiSelectPicker({
   const lastId = useId();
   const allHintId = useId();
   const noteId = useId();
+  const nameId = useId();
+  const summaryId = useId();
+  const problemId = useId();
   // A malformed list shows as all; the save says what is wrong with it.
   const picked = readNameList(value, max) ?? undefined;
   const all = picked === undefined;
@@ -112,7 +115,7 @@ export function MultiSelectPicker({
   if (!all) {
     summary =
       known.length > 0
-        ? `${picked.length} of ${known.length}`
+        ? `${picked.length - missing.length} of ${known.length}`
         : `${picked.length} picked`;
   }
 
@@ -133,14 +136,19 @@ export function MultiSelectPicker({
           <PopoverTrigger asChild>
             <Button
               aria-controls={open ? listId : undefined}
+              aria-describedby={missing.length > 0 ? problemId : undefined}
               aria-expanded={open}
+              // The value is part of the name, as a label replaces the content.
+              aria-labelledby={`${nameId} ${summaryId}`}
               className="h-auto min-h-9 w-full justify-between whitespace-normal px-3 py-2 text-left font-normal"
               disabled={disabled || rows.length === 0}
               id={id}
               type="button"
               variant="outline"
             >
-              <span className="min-w-0 break-words">{summary}</span>
+              <span className="min-w-0 break-words" id={summaryId}>
+                {summary}
+              </span>
               <ChevronDown
                 aria-hidden="true"
                 className="size-4 shrink-0 opacity-50"
@@ -217,9 +225,12 @@ export function MultiSelectPicker({
       help={help}
       htmlFor={id}
       name={label}
+      nameId={nameId}
     >
       {missing.length > 0 && (
-        <p className="text-destructive text-xs">{missingNote(missing)}</p>
+        <p className="text-red-400 text-xs" id={problemId}>
+          {missingNote(missing)}
+        </p>
       )}
       {choices === undefined && !all && (
         <p
