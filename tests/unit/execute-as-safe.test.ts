@@ -367,6 +367,8 @@ describe.each(cases)("%s", (_name, invoke) => {
   });
 
   it("ends a send not mined in 10 minutes as pending, with the hash", async () => {
+    // Freeze the clock so only the mocked sleeps move it, not the first read.
+    vi.setSystemTime(Date.now());
     const started = Date.now();
     const { options, getTransactionReceipt } = makeRpcManager(null);
 
