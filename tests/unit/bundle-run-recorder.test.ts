@@ -524,7 +524,7 @@ describe("a run that sent nothing", () => {
     expect(h.settleLive).not.toHaveBeenCalled();
   });
 
-  it.each([
+  it.each<[string, string | undefined, string]>([
     ["plain text", "Wallet busy, don't retry", "Wallet busy, don't retry"],
     [
       "a URL",
@@ -542,7 +542,7 @@ describe("a run that sent nothing", () => {
     [
       "a bearer token",
       "401 Authorization: Bearer sk_live_abc",
-      "# Authorization: Bearer ...",
+      "# Authorization ...",
     ],
     [
       "an address without scheme",
@@ -565,6 +565,68 @@ describe("a run that sent nothing", () => {
       "and/or in lib/bundles/send",
       "and/or in lib/bundles/send",
     ],
+    ...([
+      [
+        "escaped quotes",
+        String.raw`bad (value="{\"token\":\"SECRET\"}")`,
+        'bad (value="...")',
+      ],
+      ["an escape at the cut", 'bad "SECRET\\', 'bad "..."'],
+      [
+        "an apostrophe inside quotes",
+        "bad 'my SECRET isn't ok' now",
+        'bad "..." now',
+      ],
+      [
+        "a query without a path",
+        "failed host.com?apikey=SECRET",
+        "failed [address]",
+      ],
+      ["a fragment", "failed host.com#SECRET", "failed [address]"],
+      [
+        "an IP address without a port",
+        "failed 10.0.0.1/SECRET",
+        "failed [address]",
+      ],
+      [
+        "an IPv6 address",
+        "failed [::1]:8545/SECRET now",
+        "failed [address] now",
+      ],
+      [
+        "a host without port or dot",
+        "failed localhost/SECRET",
+        "failed [address]",
+      ],
+      [
+        "a user and password",
+        "failed user:SECRET@host now",
+        "failed [address] now",
+      ],
+      [
+        "an email address",
+        "no account for me@example.com",
+        "no account for [address]",
+      ],
+      ["a key header", "sent x-api-key: SECRET now", "sent x-api-key ... now"],
+      ["a key with =", "sent api key=SECRET", "sent api key ..."],
+      [
+        "a key after its name",
+        "Invalid API key sk_live_SECRET",
+        "Invalid API key ...",
+      ],
+      ["a token", "token : SECRET", "token ..."],
+      ["a secret", "client_secret=SECRET", "client_secret ..."],
+      ["a password", "Password: SECRET", "Password ..."],
+      ["an authorization", "Authorization: Basic SECRET", "Authorization ..."],
+      ["a basic login", "sent Basic SECRET", "sent Basic ..."],
+      ["a bearer login", "sent bearer SECRET", "sent bearer ..."],
+    ] as [string, string, string][]),
+    [
+      "words about a key",
+      "The token balance is too low",
+      "The token balance is too low",
+    ],
     ["numbers and hex", "nonce 12 of 0xabcd", "nonce # of #"],
     ["a zero byte", `bad ${String.fromCharCode(0)}byte`, "bad byte"],
     ["a long text", "x".repeat(1_000_000), "x".repeat(200)],
@@ -575,6 +637,20 @@ describe("a run that sent nothing", () => {
     async (_name, error, detail) => {
       await recorder().finish({ success: false, error });
       expect(h.recordNotSent.mock.calls[0][2]).toMatchObject({ detail });
+    }
+  );
+
+  // Each could make a pattern run for very long.
+  it.each(["x", "key", "a.", "a@", "key ", "-", '"', "'", "\\", "1:", "[:"])(
+    "reads a million characters of %j fast",
+    async (part) => {
+      const started = performance.now();
+      await recorder().finish({
+        success: false,
+        error: part.repeat(1_000_000 / part.length),
+      });
+      expect(performance.now() - started).toBeLessThan(1000);
+      expect(h.recordNotSent).toHaveBeenCalledTimes(1);
     }
   );
 
