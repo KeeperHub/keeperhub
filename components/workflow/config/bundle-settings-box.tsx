@@ -223,16 +223,17 @@ export function BundleSettingsBox({
     config[buildersField.key],
     buildersField.max ?? Number.MAX_SAFE_INTEGER
   );
-  const builderMissing =
-    builders !== undefined &&
-    (picked ?? []).some((name) => !builders.includes(name));
+  const buildersWrong =
+    (picked === null && !isUnset(config[buildersField.key])) ||
+    (builders !== undefined &&
+      (picked ?? []).some((name) => !builders.includes(name)));
   const sendingIsWrong =
     overSum ||
     blocksRead === undefined ||
     (showAhead && aheadRead === undefined) ||
     notBeforeWrong ||
     fallbackWrong ||
-    builderMissing;
+    buildersWrong;
   // The short line is under Try for; the full one is under Send ahead.
   const blocksSumText = `${BUNDLE_SETTING_LABELS.blocks} and Send ahead together: at most ${MAX_BUNDLE_BLOCKS} blocks (now ${sum}).`;
   const sumText = `Send ahead (${aheadRead}) + ${BUNDLE_SETTING_LABELS.blocks} (${blocksRead}) is ${sum}. Together they can be at most ${MAX_BUNDLE_BLOCKS}, so lower one of them.`;
@@ -349,7 +350,9 @@ export function BundleSettingsBox({
           label={buildersField.label}
           max={buildersField.max}
           missingNote={(names) =>
-            `Not on this network: ${names.join(", ")}. Runs skip ${names.length === 1 ? "it" : "them"}; changing these settings is refused until ${names.length === 1 ? "it is" : "they are"} removed.`
+            names.length === picked?.length
+              ? `Not on this network: ${names.join(", ")}. The step fails until you pick a builder that is.`
+              : `Not on this network: ${names.join(", ")}. Runs skip ${names.length === 1 ? "it" : "them"}; changing these settings is refused until ${names.length === 1 ? "it is" : "they are"} removed.`
           }
           missingSuffix="not on this network"
           note={

@@ -12,7 +12,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
-import { readNameList } from "@/lib/web3/bundles/settings";
+import { isUnset, readNameList } from "@/lib/web3/bundles/settings";
 
 export type MultiSelectChoice = {
   value: string;
@@ -91,8 +91,9 @@ export function MultiSelectPicker({
   const nameId = useId();
   const summaryId = useId();
   const problemId = useId();
-  // A malformed list shows as all; the save says what is wrong with it.
-  const picked = readNameList(value, max) ?? undefined;
+  const read = readNameList(value, max);
+  const unreadable = read === null && !isUnset(value);
+  const picked = read ?? undefined;
   const all = picked === undefined;
   const known = choices ?? [];
   const knownValues = known.map((choice) => choice.value);
@@ -111,7 +112,7 @@ export function MultiSelectPicker({
   const checked = (name: string): boolean => all || picked.includes(name);
   const checkedCount = rows.filter((row) => checked(row.value)).length;
 
-  let summary = "All";
+  let summary = unreadable ? "Not readable" : "All";
   if (!all) {
     summary =
       known.length > 0
@@ -136,7 +137,9 @@ export function MultiSelectPicker({
           <PopoverTrigger asChild>
             <Button
               aria-controls={open ? listId : undefined}
-              aria-describedby={missing.length > 0 ? problemId : undefined}
+              aria-describedby={
+                unreadable || missing.length > 0 ? problemId : undefined
+              }
               aria-expanded={open}
               // The value is part of the name, as a label replaces the content.
               aria-labelledby={`${nameId} ${summaryId}`}
@@ -227,6 +230,12 @@ export function MultiSelectPicker({
       name={label}
       nameId={nameId}
     >
+      {unreadable && (
+        <p className="text-red-400 text-xs" id={problemId}>
+          This list cannot be read, so the step would fail. Pick the {noun}{" "}
+          again.
+        </p>
+      )}
       {missing.length > 0 && (
         <p className="text-red-400 text-xs" id={problemId}>
           {missingNote(missing)}

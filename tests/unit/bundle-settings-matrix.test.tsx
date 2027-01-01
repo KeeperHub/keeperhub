@@ -52,10 +52,12 @@ function Box({
   mode,
   initial,
   disabled,
+  tipLimitGwei,
 }: {
   mode: BundleSendMode;
   initial: Record<string, unknown>;
   disabled?: boolean;
+  tipLimitGwei?: number;
 }) {
   const [config, setConfig] = useState(initial);
   return (
@@ -67,6 +69,7 @@ function Box({
       onUpdateConfig={(key, value) =>
         setConfig((current) => ({ ...current, [key]: value }))
       }
+      tipLimitGwei={tipLimitGwei}
     />
   );
 }
@@ -176,9 +179,7 @@ describe("the public copy: what the page says", () => {
 
 describe.each(MODES)("the two fees with %s", (mode) => {
   const PAIR = "Max Fee is below Priority Fee, so the step would fail.";
-  const NUMBER = "must be a positive decimal number in gwei";
-  const ZERO = "must be greater than 0 gwei";
-  const HIGH = "must not exceed 10000 gwei";
+  const NUMBER = "Use a number above 0 and up to 10000, such as 1.5.";
   const T = "{{@a:A.b}}";
   const cases: [unknown, unknown, string | undefined, string | undefined][] = [
     [undefined, undefined, undefined, undefined],
@@ -193,15 +194,15 @@ describe.each(MODES)("the two fees with %s", (mode) => {
     [T, "50", undefined, undefined],
     ["3", T, undefined, undefined],
     ["50", "30", undefined, PAIR],
-    ["0", undefined, ZERO, undefined],
-    [undefined, "0", undefined, ZERO],
+    ["0", undefined, NUMBER, undefined],
+    [undefined, "0", undefined, NUMBER],
     ["abc", "50", NUMBER, undefined],
     ["3,5", T, NUMBER, undefined],
     ["-3", "abc", NUMBER, NUMBER],
     [T, "-1", undefined, NUMBER],
     ["0.0000000001", undefined, NUMBER, undefined],
-    ["10001", undefined, HIGH, undefined],
-    ["3", "10001", undefined, HIGH],
+    ["10001", undefined, NUMBER, undefined],
+    ["3", "10001", undefined, NUMBER],
   ];
   it.each(
     cases.flatMap((fees) =>
@@ -289,6 +290,28 @@ describe.each(MODES)(
   }
 );
 
+describe("the network's tip limit on the page", () => {
+  it.each([
+    [undefined, "4, then 8, then 16 gwei."],
+    [
+      5,
+      "4, then 5, then 5 gwei. It stops at the network's tip limit of 5 gwei.",
+    ],
+    [500, "4, then 8, then 16 gwei."],
+  ])("%s gwei", (tipLimitGwei, says) => {
+    act(() =>
+      root.render(
+        <Box
+          initial={{ priorityFeeGwei: "4", bundleTipIncreasePercent: "100" }}
+          mode="bundle"
+          tipLimitGwei={tipLimitGwei}
+        />
+      )
+    );
+    expect(container.textContent).toContain(says);
+  });
+});
+
 describe("Already filled in", () => {
   it.each([
     [{}, true],
@@ -310,7 +333,16 @@ describe("Block builders", () => {
     [BUILDERS, "3 of 3", false],
     [["titan", "gone"], "1 of 3", true],
     [["gone"], "0 of 3", true],
-    [42, "All", false],
+    // What the step cannot read is never shown as All.
+    [42, "Not readable", false],
+    ["titan", "Not readable", false],
+    ["{{@a:A.b}}", "Not readable", false],
+    [
+      Array.from({ length: 17 }, (_, i) => `builder-${i}`),
+      "Not readable",
+      false,
+    ],
+    ['["titan"]', "1 of 3", false],
   ])("%j shows %s", (value, summary, missing) => {
     const text = draw("bundle", { bundleBuilders: value });
     const button = container.querySelector("button[aria-expanded]");
@@ -319,7 +351,13 @@ describe("Block builders", () => {
       .map((id) => document.getElementById(id)?.textContent);
     expect(named).toEqual(["Block builders", summary]);
     expect(text.includes("Not on this network")).toBe(missing);
-    expect(button?.hasAttribute("aria-describedby")).toBe(missing);
+    const unreadable = summary === "Not readable";
+    expect(text.includes("This list cannot be read")).toBe(unreadable);
+    expect(text.includes("The step fails until you pick a builder")).toBe(
+      summary === "0 of 3"
+    );
+    expect(describedBy(button).length).toBe(missing || unreadable ? 1 : 0);
+    expect(text.includes("Already filled in")).toBe(!(missing || unreadable));
   });
 });
 

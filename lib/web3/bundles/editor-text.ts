@@ -19,8 +19,9 @@ function gwei(value: number): string {
 }
 
 const TEMPLATE_MARK = "{{";
+const FEE_FORMAT = `Use a number above 0 and up to ${MAX_FEE_GWEI}, such as 1.5.`;
 
-/** The step's own refusal of the two fees, by the field to correct. A template is left to the run. */
+/** What to correct when the step would refuse the two fees, by field. A template is left to the run. */
 export function bundleFeeErrors(
   priorityFeeGwei: unknown,
   maxFeeGwei: unknown
@@ -33,8 +34,8 @@ export function bundleFeeErrors(
   const cap = resolveFeeOverrides(undefined, literal(maxFeeGwei));
   if ("error" in first || "error" in cap) {
     return {
-      ...("error" in first && { priorityFee: `${first.error}.` }),
-      ...("error" in cap && { maxFee: `${cap.error}.` }),
+      ...("error" in first && { priorityFee: FEE_FORMAT }),
+      ...("error" in cap && { maxFee: FEE_FORMAT }),
     };
   }
   const both = resolveFeeOverrides(
