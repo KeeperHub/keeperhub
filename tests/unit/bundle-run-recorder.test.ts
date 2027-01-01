@@ -524,6 +524,60 @@ describe("a run that sent nothing", () => {
     expect(h.settleLive).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["plain text", "Wallet busy, don't retry", "Wallet busy, don't retry"],
+    [
+      "a URL",
+      "RPC https://rpc.example/v2/key failed",
+      "RPC [REDACTED-URL] failed",
+    ],
+    [
+      "a quoted value",
+      'invalid (argument="value", value="my-secret", code=BAD)',
+      'invalid (argument="...", value="...", code=BAD)',
+    ],
+    ["single quotes", "can't read 'my-secret' here", `can't read "..." here`],
+    ["backticks", "bad `my-secret` here", 'bad "..." here'],
+    ["a quote that never ends", 'bad "my-secret', 'bad "..."'],
+    [
+      "a bearer token",
+      "401 Authorization: Bearer sk_live_abc",
+      "# Authorization: Bearer ...",
+    ],
+    [
+      "an address without scheme",
+      "fetch failed eth.alchemy.com/v2/AbCd now",
+      "fetch failed [address] now",
+    ],
+    [
+      "one with a port",
+      "fetch failed eth.example.com:8545/AbCd",
+      "fetch failed [address]",
+    ],
+    [
+      "a host without a name",
+      "refused localhost:8545/AbCd",
+      "refused [address]",
+    ],
+    ["an IP address", "refused 10.0.0.1:8545/AbCd", "refused [address]"],
+    [
+      "a path or a pair of words",
+      "and/or in lib/bundles/send",
+      "and/or in lib/bundles/send",
+    ],
+    ["numbers and hex", "nonce 12 of 0xabcd", "nonce # of #"],
+    ["a zero byte", `bad ${String.fromCharCode(0)}byte`, "bad byte"],
+    ["a long text", "x".repeat(1_000_000), "x".repeat(200)],
+    ["a secret behind the part that is read", `"${"x".repeat(5000)}`, '"..."'],
+    ["no error", undefined, "The step failed unexpectedly"],
+  ])(
+    "keeps the cause without what it names: %s",
+    async (_name, error, detail) => {
+      await recorder().finish({ success: false, error });
+      expect(h.recordNotSent.mock.calls[0][2]).toMatchObject({ detail });
+    }
+  );
+
   it("hands over what it had signed, for the nonce record to be asked", async () => {
     const run = recorder();
     await claim(run);

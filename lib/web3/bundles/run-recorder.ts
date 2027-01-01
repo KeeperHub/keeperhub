@@ -44,6 +44,13 @@ const CLAIM_MS = 2000;
 // Most time the end of a step waits for its row and the landing's real cost; the sweep does the rest.
 const FINISH_MS = 5000;
 const DETAIL_MAX = 200;
+// Cut before the patterns below run over it.
+const DETAIL_READ = 2000;
+// An apostrophe inside a word is not a quote.
+const QUOTED = /"[^"]*(?:"|$)|`[^`]*(?:`|$)|(?<!\w)'[^']*(?:'(?!\w)|$)/g;
+const BEARER = /\bbearer\s+\S+/gi;
+// host.name/path, host:port/path: an address without its scheme, whose path can hold a key.
+const BARE_ADDRESS = /[\w.-]+(?:\.[a-z]{2,}|:\d+)(?::\d+)?\/\S+/gi;
 const NUMBERS = /0x[0-9a-f]+|\d+(?:[.,]\d+)*/gi;
 
 /** The part of a Write Contract result that says how its bundle ended. */
@@ -96,9 +103,16 @@ function notSentReason(
   return result?.included === undefined ? (noted ?? "refused") : undefined;
 }
 
-/** Which failure "refused" was: the step's error without URLs and numbers, so the same cause reads the same. */
+/** Which failure "refused" was: the step's error without addresses, quoted values and numbers, so the same cause reads the same. */
 function refusalDetail(result: BundleStepResult | undefined): string {
-  return redactAllUrls(result?.error ?? "The step failed unexpectedly")
+  const text = (result?.error ?? "The step failed unexpectedly")
+    // Postgres refuses a zero byte.
+    .replaceAll(String.fromCharCode(0), "")
+    .slice(0, DETAIL_READ);
+  return redactAllUrls(text)
+    .replace(QUOTED, '"..."')
+    .replace(BEARER, "Bearer ...")
+    .replace(BARE_ADDRESS, "[address]")
     .replace(NUMBERS, "#")
     .slice(0, DETAIL_MAX);
 }
@@ -289,7 +303,7 @@ function manualRecorder(run: BundleRunKey): BundleRunRecorder {
           claimOut = false;
         });
         return claiming;
-      }).catch(() => undefined);
+      });
       return;
     },
     signed: async (tx, signedBlocks) => {
