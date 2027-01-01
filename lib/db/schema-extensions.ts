@@ -664,7 +664,7 @@ export type BundleFeeMode =
 /** won and lost are races; everything else that was sent is not-counted. */
 export type BundleRunResult = "won" | "lost" | "not-counted" | "not-sent";
 
-/** Why a run sent nothing. With the last three the step failed; "refused" is every failure without a name here. */
+/** Why a run sent nothing. "refused" is every failure without a name here; not_sent_detail says which. */
 export type BundleNotSentReason =
   | "limit-empty"
   | "not-chosen"
@@ -687,7 +687,8 @@ export type BundleNotCountedReason =
   | "cannot-tell"
   | "public-pending"
   | "public-won"
-  | "public-lost";
+  | "public-lost"
+  | "reverted";
 
 /** One target block of a run: its tip and signed hash, then what is found out about it. */
 export type BundleRunBlock = {
@@ -695,6 +696,9 @@ export type BundleRunBlock = {
   tipWei: string;
   hash: string;
   bundleHash?: string;
+  // Each builder's answer for this block; null when unclear.
+  answers?: { name: string; accepted: boolean | null }[];
+  // The builder that made the block.
   builder?: string | null;
   // Whether that block's builder had the offer; null when it cannot be told.
   hadOffer?: boolean | null;
@@ -708,13 +712,9 @@ export type BundleRaceDay = { day: string; races: number; stopped: number };
 const wei = (name: string) => numeric(name, { precision: 78, scale: 0 });
 
 /**
- * Bundle steps: one row per workflow step that sends bundles, Manual fee included.
- *
- * What the step remembers between runs: the offer it learned, its strategy's
- * counters, its races per day and whether it is losing. No foreign key to the
- * workflow: the row goes with its workflow or step, but only once no offer of
- * the step can still land (lib/retention/purge-bundle-runs.ts). Lock this row
- * before the step's rows in bundle_step_runs.
+ * What a bundle step remembers between runs; one row per workflow step. Lock it
+ * before the step's rows in bundle_step_runs. No foreign key to the workflow: the
+ * purge deletes it once the step is gone and none of its offers can land.
  */
 export const bundleSteps = pgTable(
   "bundle_steps",
@@ -765,6 +765,8 @@ export const bundleSteps = pgTable(
     losingReminders: integer("losing_reminders").notNull().default(0),
     // Someone closed the hint about the automatic fee: hidden for the organization.
     hintHiddenAt: timestamp("hint_hidden_at", { withTimezone: true }),
+    // When the purge first found the workflow or node gone.
+    goneSince: timestamp("gone_since", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -781,22 +783,13 @@ export const bundleSteps = pgTable(
 export type BundleStepRow = typeof bundleSteps.$inferSelect;
 
 /**
- * Bundle step runs: one row per bundle step run that signed something, and one
- * per streak of runs that sent nothing for the same reason.
+ * One row per bundle step run and nonce it signed at (`ref` is its bundleStepRef),
+ * and one per streak of runs that sent nothing for the same reason (`ref` null).
  *
- * `ref` (bundleStepRef) is unique on a run of its own and null on a streak,
- * which keeps its newest refs in `counted_refs` so a repeat is not counted
- * twice. Written before signing; the hashes are added in the transaction that
- * records the nonce.
- *
- * `reserve_open`: one of the hashes can still be mined. While it is true the
- * run may cost up to highest_cost_wei, whatever paid_wei says; once false it
- * cost exactly paid_wei (null: nothing), on the UTC day of paid_at. It closes
- * only when the nonce is proved used, never by time. Rows at one nonce
- * exclude each other: only the dearest of them can be paid.
- *
- * No foreign key to workflow_executions: a run can be deleted while its row is
- * still needed.
+ * While `reserve_open` the run may cost up to highest_cost_wei, whatever paid_wei
+ * says; once closed it cost paid_wei (null: nothing) on the UTC day of paid_at.
+ * Only proof that the nonce was used closes it. Of the rows at one nonce at most
+ * one can be paid.
  */
 export const bundleStepRuns = pgTable(
   "bundle_step_runs",
@@ -829,6 +822,8 @@ export const bundleStepRuns = pgTable(
     reason: text("reason").$type<
       BundleNotSentReason | BundleNotCountedReason
     >(),
+    // For "refused": the step's error, scrubbed and without its numbers.
+    notSentDetail: text("not_sent_detail"),
     // How the send itself ended (BundleSendOutcome), before it is read as a result.
     sendOutcome: text("send_outcome"),
 
@@ -901,7 +896,12 @@ export const bundleStepRuns = pgTable(
     learnedAt: timestamp("learned_at", { withTimezone: true }),
   },
   (table) => [
-    uniqueIndex("uq_bundle_step_runs_ref").on(table.ref),
+    uniqueIndex("uq_bundle_step_runs_ref_nonce").on(
+      table.ref,
+      table.chainId,
+      table.walletAddress,
+      table.nonce
+    ),
     index("idx_bundle_step_runs_step").on(
       table.workflowId,
       table.nodeId,

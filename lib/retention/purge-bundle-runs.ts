@@ -8,18 +8,28 @@ import { daysBefore } from "@/lib/retention/config";
 const MAX_BUNDLE_RUN_DAYS = 90;
 /** Races of a step that stay at any age, so its results are never empty. */
 const KEPT_RACES = 20;
-// A step taken out and put back within a day keeps what it learned.
+// A step taken out and put back within a day of being found gone keeps what it learned.
 const STEP_GRACE_DAYS = 1;
 
-// Steps whose workflow or node is gone, once none of their offers can still land.
+const stepExists = sql`EXISTS (
+  SELECT 1 FROM workflows AS workflow
+  WHERE workflow.id = step.workflow_id
+    AND workflow.deleted_at IS NULL
+    AND workflow.nodes @> jsonb_build_array(jsonb_build_object('id', step.node_id)))`;
+
+/** Notes when a step was first found gone, and takes the note back when it is there again. */
+async function markGoneSteps(now: Date): Promise<void> {
+  await db.execute(sql`
+    UPDATE bundle_steps AS step
+    SET gone_since = CASE WHEN step.gone_since IS NULL THEN ${now.toISOString()}::timestamptz END
+    WHERE (step.gone_since IS NULL) <> ${stepExists}`);
+}
+
+// Steps gone for the grace, once none of their offers can still land.
 const goneSteps = (now: Date): SQL => sql`
   FROM bundle_steps AS step
-  WHERE step.updated_at < ${daysBefore(now, STEP_GRACE_DAYS).toISOString()}::timestamptz
-    AND NOT EXISTS (
-      SELECT 1 FROM workflows AS workflow
-      WHERE workflow.id = step.workflow_id
-        AND workflow.deleted_at IS NULL
-        AND workflow.nodes @> jsonb_build_array(jsonb_build_object('id', step.node_id)))
+  WHERE step.gone_since <= ${daysBefore(now, STEP_GRACE_DAYS).toISOString()}::timestamptz
+    AND NOT ${stepExists}
     AND NOT EXISTS (
       SELECT 1 FROM bundle_step_runs AS run
       WHERE run.workflow_id = step.workflow_id
@@ -31,6 +41,8 @@ const agedRuns = (organizationIds: string[], cutoff: Date): SQL => sql`
   FROM bundle_step_runs AS run
   WHERE run.organization_id IN ${organizationIds}
     AND run.last_at < ${cutoff.toISOString()}::timestamptz
+    AND (run.settled_at IS NULL OR run.settled_at < ${cutoff.toISOString()}::timestamptz)
+    AND (run.paid_at IS NULL OR run.paid_at < ${cutoff.toISOString()}::timestamptz)
     AND NOT run.reserve_open
     AND (
       run.result IS NULL
@@ -85,11 +97,12 @@ export async function purgeBundleRuns(options: {
   if (dryRun) {
     rows = await countOf(goneSteps(now));
   } else {
+    await markGoneSteps(now);
     // First, so the races of a step that is gone age out like any other run.
     const gone = await db.execute(sql`
       DELETE FROM bundle_steps WHERE (workflow_id, node_id) IN (
         SELECT step.workflow_id, step.node_id ${goneSteps(now)}
-      ) AND updated_at < ${daysBefore(now, STEP_GRACE_DAYS).toISOString()}::timestamptz
+      ) AND gone_since IS NOT NULL
       RETURNING 1`);
     rows = gone.length;
   }

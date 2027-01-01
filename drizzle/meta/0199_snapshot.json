@@ -1,5 +1,5 @@
 {
-  "id": "594395fb-1cd5-4501-9ec5-c99ce18b6888",
+  "id": "37ac4617-c477-4a91-b1c4-baf69d93390d",
   "prevId": "35c17ba8-e5e6-4cfc-ae64-1ab6c5f46c7e",
   "version": "7",
   "dialect": "postgresql",
@@ -1225,6 +1225,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "not_sent_detail": {
+          "name": "not_sent_detail",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "send_outcome": {
           "name": "send_outcome",
           "type": "text",
@@ -1514,11 +1520,29 @@
         }
       },
       "indexes": {
-        "uq_bundle_step_runs_ref": {
-          "name": "uq_bundle_step_runs_ref",
+        "uq_bundle_step_runs_ref_nonce": {
+          "name": "uq_bundle_step_runs_ref_nonce",
           "columns": [
             {
               "expression": "ref",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "chain_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "wallet_address",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "nonce",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -1894,6 +1918,12 @@
         },
         "hint_hidden_at": {
           "name": "hint_hidden_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "gone_since": {
+          "name": "gone_since",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false

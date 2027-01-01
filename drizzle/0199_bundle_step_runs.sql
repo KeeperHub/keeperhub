@@ -13,6 +13,7 @@ CREATE TABLE "bundle_step_runs" (
 	"counted_refs" jsonb DEFAULT '[]'::jsonb NOT NULL,
 	"result" text,
 	"reason" text,
+	"not_sent_detail" text,
 	"send_outcome" text,
 	"chain_id" integer,
 	"wallet_address" text,
@@ -92,6 +93,7 @@ CREATE TABLE "bundle_steps" (
 	"losing_message_at" timestamp with time zone,
 	"losing_reminders" integer DEFAULT 0 NOT NULL,
 	"hint_hidden_at" timestamp with time zone,
+	"gone_since" timestamp with time zone,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "bundle_steps_workflow_id_node_id_pk" PRIMARY KEY("workflow_id","node_id")
@@ -99,7 +101,7 @@ CREATE TABLE "bundle_steps" (
 --> statement-breakpoint
 ALTER TABLE "bundle_step_runs" ADD CONSTRAINT "bundle_step_runs_organization_id_organization_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "bundle_steps" ADD CONSTRAINT "bundle_steps_organization_id_organization_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-CREATE UNIQUE INDEX "uq_bundle_step_runs_ref" ON "bundle_step_runs" USING btree ("ref");--> statement-breakpoint
+CREATE UNIQUE INDEX "uq_bundle_step_runs_ref_nonce" ON "bundle_step_runs" USING btree ("ref","chain_id","wallet_address","nonce");--> statement-breakpoint
 CREATE INDEX "idx_bundle_step_runs_step" ON "bundle_step_runs" USING btree ("workflow_id","node_id","last_at");--> statement-breakpoint
 CREATE INDEX "idx_bundle_step_runs_races" ON "bundle_step_runs" USING btree ("workflow_id","node_id","last_at","id") WHERE "bundle_step_runs"."result" IN ('won', 'lost');--> statement-breakpoint
 CREATE INDEX "idx_bundle_step_runs_paid" ON "bundle_step_runs" USING btree ("workflow_id","node_id","paid_at") WHERE "bundle_step_runs"."paid_at" IS NOT NULL;--> statement-breakpoint
