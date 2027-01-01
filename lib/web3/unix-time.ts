@@ -13,9 +13,9 @@ const ISO_RE =
 // The same without a zone (the time optional), to suggest the UTC form.
 const NO_ZONE_RE =
   /^(\d{4}-\d{2}-\d{2})(?:[Tt ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?)?$/;
-// A date and time in UTC, as people write it.
-const UTC_NAME_RE =
-  /^(\d{4}-\d{2}-\d{2})[Tt ](\d{2}:\d{2}(?::\d{2})?)(?: ?(?:UTC|GMT)| Z)$/i;
+// A date and time with UTC, or with a space before its offset.
+const SPACED_ZONE_RE =
+  /^(\d{4}-\d{2}-\d{2})[Tt ](\d{2}:\d{2}(?::\d{2})?)(?: ?(?:UTC|GMT)| Z| ([+-]\d{2}:?\d{2}))$/i;
 const OFFSET_RE = /^([+-])(\d{2}):?(\d{2})$/;
 // Digit counts of unix milliseconds, microseconds and nanoseconds, and their units per second.
 const SUBSECOND_UNITS = new Map<number, { name: string; perSecond: bigint }>([
@@ -146,9 +146,9 @@ function laterLocal(parts: number[]): Date {
  * nobody typed.
  */
 export function dateInBrowserZone(text: string): string | undefined {
-  const utc = UTC_NAME_RE.exec(text.trim());
-  if (utc) {
-    return `${utc[1]}T${utc[2]}Z`;
+  const zoned = SPACED_ZONE_RE.exec(text.trim());
+  if (zoned) {
+    return `${zoned[1]}T${zoned[2]}${zoned[3] ?? "Z"}`;
   }
   const match = NO_ZONE_RE.exec(text.trim());
   if (match?.[2] === undefined) {

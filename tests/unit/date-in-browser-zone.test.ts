@@ -77,9 +77,11 @@ describe("dateInBrowserZone", () => {
   it.each([
     ["2026-12-01 14:00 UTC", "2026-12-01T14:00Z"],
     ["2026-12-01 14:00 Z", "2026-12-01T14:00Z"],
+    ["2026-12-01 14:00 +01:00", "2026-12-01T14:00+01:00"],
+    ["2026-12-01 14:00:30 -0330", "2026-12-01T14:00:30-0330"],
     ["2026-12-01 14:00utc", "2026-12-01T14:00Z"],
     ["2026-12-01T14:00:05 GMT", "2026-12-01T14:00:05Z"],
-  ])("reads %s as UTC in any zone", (text, out) => {
+  ])("reads the zone of %s in any browser zone", (text, out) => {
     vi.stubEnv("TZ", "America/New_York");
     expect(dateInBrowserZone(text)).toBe(out);
     expect(readUnixTime(out, { strict: true }).ok).toBe(true);
