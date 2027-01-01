@@ -33,15 +33,19 @@ The searcher key, hourly limit, builder rate, rollout and waiter limit are passe
 For organizations in `BUNDLE_AUTO_FEE_ROLLOUT` (migration 0199). Outside it a bundle step writes and reads neither table.
 
 - `bundle_steps`: one row per workflow step that sends bundles, with what later runs need from earlier ones.
-- `bundle_step_runs`: one row per step run that signed something (unique `ref`, as the value reservation's), and one per streak of runs that sent nothing for the same reason (`ref` null, `runs` counts them).
+- `bundle_step_runs`: one row per step run and nonce it signed at (`ref` as the value reservation's; a repeat that signs at a new nonce gets a second row), and one per streak of runs that sent nothing for the same reason (`ref` null, `runs` counts them; for `refused` also the same `not_sent_detail`, the step's error without URLs and numbers).
 
-Life of a row, lib/web3/bundles/run-recorder.ts: added with its reserve while the transactions are signed, its hashes in the transaction that records the nonce, its result at the end of the step. With a fixed fee all of it is best effort: each write is bounded in time and a failure only logs `[Bundle] The bundle run's record failed (...)`; the send goes on.
+Life of a row, lib/web3/bundles/run-recorder.ts: added with its reserve beside the signing, its hashes in the transaction that records the nonce, its result at the end of the step. With a fixed fee nothing waits for the claim: if it is still out when the nonce is recorded, or that write takes more than about 300 ms, the end of the step adds the hashes. A failure only logs `[Bundle] The bundle run's record failed (...)`; the send goes on. No row says "not sent" while `pending_transactions.bundle_runs` holds hashes of its step.
 
-- **Cost.** While `reserve_open` is true the run can still cost up to `highest_cost_wei`; once false it cost `paid_wei` (null: nothing), on the UTC day of `paid_at`, the time of its block. Rows at one nonce exclude each other: count only the dearest open one.
-- **Closing.** Only a mined hash, or proof that another transaction used the nonce, closes a reserve. The step closes its own landing; the reconciler closes the rest (`sweepBundleRuns`), at any age, on KeeperHub's endpoints. A nonce older than a day is read once an hour. An unreadable chain leaves the reserve open.
-- **Late landings** get their cost and `landed_late`; the result stays.
-- **Cut-off runs** (older than 15 minutes with no result) end as not sent when nothing was signed, else as not counted.
-- **Retention.** The retention job (pass `bundle_runs`) deletes runs past the organization's step-log window, at most 90 days, but never an open reserve or the last 20 races of a step. It removes a step's row a day after its workflow or node is gone, once no reserve is open. It runs with the rollout off too; the sweep does not, so open rows wait until it is on again.
+- **Cost.** While `reserve_open` is true the run can still cost up to `highest_cost_wei`, whatever `paid_wei` says; once false it cost `paid_wei` (null: nothing), on the UTC day of `paid_at`, the time of its block. Rows at one nonce exclude each other: count only the dearest open one. The oldest run that signed the mined hash gets the cost.
+- **Closing.** The step stores the landing it saw and its cost, but only the reconciler closes a reserve (`sweepBundleRuns`, last in line, with a sixth of the time budget), at any age, on KeeperHub's endpoints, once the nonce was used 3 blocks deep. It corrects a landing that a reorganisation changed. A nonce older than a day is read once an hour. An unreadable chain leaves the reserve open; when only old state is missing, the rule for a replaced bundle row decides (`provedReplaced`).
+- **Late landings** of a run counted as missed get their cost and `landed_late`; the result stays.
+- **Cut-off runs** (older than 15 minutes with no result) end as not sent when nothing was signed, else as not counted once their nonce was read and is free.
+- **Shares and percentages.** Count wins only against races: with a fixed fee nobody checks a miss, so it is `not-counted`. Use `blocks[].outcome` once it is filled.
+- **History follows the step** (workflow and node), not the job: a step whose contract or function was changed keeps its rows.
+- **Retention.** The retention job (pass `bundle_runs`) deletes runs once the organization's step-log window, at most 90 days, has passed since their last signing, closing and payment, but never an open reserve or the last 20 races of a step. It notes when a step's workflow or node is first found gone (`gone_since`) and removes the step's row a day later, once no reserve is open.
+- **Rollout off.** Retention still runs; the sweep does not. Open rows keep their reserve until the rollout is on again for any organization, then close as usual, also those of an organization that left it.
+- **`BUNDLE_SEND_ROLLOUT` off with this rollout on.** Bundle steps are refused as always, and each refusal is counted in a `refused` row.
 
 ## Kill switch
 
