@@ -322,13 +322,21 @@ describe("classifyExecutionError", () => {
       expect(r.errorType).toBe("user");
     });
 
-    it("typedData.domain.chainId on an unsupported chain: validation + user", () => {
-      const r = classifyExecutionError(
-        "typedData.domain.chainId 137 is not a supported chain"
-      );
-      expect(r.errorCategory).toBe(ErrorCategory.VALIDATION);
-      expect(r.errorType).toBe("user");
-    });
+    it.each([
+      'Refusing to sign "Mail". This step signs Snapshot votes only. Contact KeeperHub support to ask for another kind.',
+      'Refusing to sign "Ma\u2028il". This step signs Snapshot votes only.',
+      "This Snapshot vote does not match the supported format: check domain.",
+      "typedData is not valid JSON: Unexpected token",
+      "typedData must be an object with domain, types, primaryType, and message fields",
+      "typedData payload exceeds 32768-byte limit (got 40000)",
+    ])(
+      "typed data that is not supported: validation + user (%s)",
+      (message) => {
+        const r = classifyExecutionError(message);
+        expect(r.errorCategory).toBe(ErrorCategory.VALIDATION);
+        expect(r.errorType).toBe("user");
+      }
+    );
 
     // The funding rules are start-anchored on purpose. An RPC exhaustion
     // message can quote a provider body that contains the same phrase, and

@@ -129,7 +129,7 @@ This node takes no configuration fields.
 
 Action type: `Trip Circuit Breaker`.
 
-Engage the organization's incident circuit breaker. Once tripped, every value-moving workflow and protocol step in the organization fails closed (per write, including runs already in progress) and no new runs start, until an admin or owner resets it. Token transfers, approvals and contract writes are covered as well as native transfers. Held Tempo payments wait and are sent after the reset, unless their validity window closes first. Read-only actions keep running, and so do setting a token approval to 0 with Approve ERC20 Token (in runs already in progress) and an owner withdrawing funds. Sign Typed Data is refused too, since a signed order can move tokens. Use this as an incident kill switch: have a monitoring workflow trip it when it detects a problem. Always affects the organization that owns the running workflow - there is no target field.
+Engage the organization's incident circuit breaker. Once tripped, every value-moving workflow and protocol step in the organization fails closed (per write, including runs already in progress) and no new runs start, until an admin or owner resets it. Token transfers, approvals and contract writes are covered as well as native transfers. Held Tempo payments wait and are sent after the reset, unless their validity window closes first. Read-only actions keep running, and so do setting a token approval to 0 with Approve ERC20 Token (in runs already in progress) and an owner withdrawing funds. Sign Typed Data is refused too. Use this as an incident kill switch: have a monitoring workflow trip it when it detects a problem. Always affects the organization that owns the running workflow - there is no target field.
 
 ### Inputs
 

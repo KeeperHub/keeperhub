@@ -63,8 +63,7 @@ const OUTBOUND_MESSAGE_ACTION_TYPES = new Set([
   "resend/send-email",
 ]);
 
-// Steps that sign from the org wallet without sending. A signature can be a
-// permit or an order, so it can move funds too.
+// Steps that sign from the org wallet without sending.
 const WALLET_SIGNING_ACTION_TYPES = new Set([
   "web3/sign-typed-data",
   "agent-gateway/sign-payment",

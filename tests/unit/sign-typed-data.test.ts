@@ -1,3 +1,5 @@
+import { TypedDataEncoder, verifyTypedData, Wallet } from "ethers";
+import { hashTypedData } from "viem";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
@@ -27,12 +29,9 @@ vi.mock("@/lib/web3/wallet-helpers", () => ({
   getOrganizationWallet: (...args: unknown[]) => mockGetOrgWallet(...args),
 }));
 
+const mockResolveOrg = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/web3/resolve-org-context", () => ({
-  resolveOrganizationContext: vi.fn().mockResolvedValue({
-    success: true,
-    organizationId: "org-1",
-    userId: "user-1",
-  }),
+  resolveOrganizationContext: (...args: unknown[]) => mockResolveOrg(...args),
 }));
 
 vi.mock("@/lib/address-utils", () => ({
@@ -46,70 +45,441 @@ const { PolicyBlockedError, TurnkeyUpstreamError } = await import(
   "@/lib/agentic-wallet/sign-typed-data"
 );
 
-const JSON_ERROR_RE = /JSON/i;
-const PRIMARY_TYPE_ERROR_RE = /primaryType/;
-const SIGNATURE_HEX_RE = /^0x[a-f0-9]{130}$/;
-
-const VALID_TYPED_DATA = {
-  domain: { name: "USD Coin", version: "2", chainId: 8453 },
-  types: {
-    EIP712Domain: [
-      { name: "name", type: "string" },
-      { name: "version", type: "string" },
-      { name: "chainId", type: "uint256" },
-    ],
-    Transfer: [{ name: "to", type: "address" }],
-  },
-  primaryType: "Transfer",
-  message: { to: "0x0000000000000000000000000000000000000001" },
-};
-
+const SIGNATURE = `0x${"ab".repeat(65)}`;
 const WALLET = {
   walletAddress: "0xA3CD000000000000000000000000000000007Eb3",
   turnkeySubOrgId: "sub-org-1",
 };
 
-describe("signTypedDataCore (KEEP-473)", () => {
-  beforeEach(() => {
-    mockSign.mockReset();
-    mockGetOrgWallet.mockReset();
+const DOMAIN = { name: "snapshot", version: "0.1.4" };
+const DOMAIN_TYPE = [
+  { name: "name", type: "string" },
+  { name: "version", type: "string" },
+];
+/** Written out as Snapshot publishes it, not read from the step. */
+const voteType = (choice: string) => [
+  { name: "from", type: "string" },
+  { name: "space", type: "string" },
+  { name: "timestamp", type: "uint64" },
+  { name: "proposal", type: "string" },
+  { name: "choice", type: choice },
+  { name: "reason", type: "string" },
+  { name: "app", type: "string" },
+  { name: "metadata", type: "string" },
+];
+const MESSAGE = {
+  from: "0x0000000000000000000000000000000000000001",
+  space: "example.eth",
+  timestamp: 1_735_600_000,
+  proposal: `0x${"11".repeat(32)}`,
+  reason: "",
+  app: "",
+  metadata: "{}",
+};
+
+type Payload = {
+  domain: Record<string, unknown>;
+  types: Record<string, unknown>;
+  primaryType: string;
+  message: Record<string, unknown>;
+};
+const vote = (type = "uint32", choice: unknown = 1): Payload => ({
+  domain: { ...DOMAIN },
+  types: { Vote: voteType(type) },
+  primaryType: "Vote",
+  message: { ...MESSAGE, choice },
+});
+const withMessage = (changes: Record<string, unknown>): Payload => {
+  const payload = vote();
+  return { ...payload, message: { ...payload.message, ...changes } };
+};
+const withFields = (
+  change: (fields: Record<string, unknown>[]) => unknown
+): Payload => ({ ...vote(), types: { Vote: change(voteType("uint32")) } });
+
+type Result = Awaited<ReturnType<typeof signTypedDataCore>>;
+const sign = (typedData: unknown): Promise<Result> =>
+  signTypedDataCore({
+    typedData: typedData as string,
+    _context: { organizationId: "org-1" },
   });
+const signed = (): Payload => mockSign.mock.calls[0][2];
 
-  it("returns the signature and the signer when Turnkey succeeds", async () => {
-    mockGetOrgWallet.mockResolvedValue(WALLET);
-    mockSign.mockResolvedValue(`0x${"ab".repeat(65)}`);
+async function expectRefused(typedData: unknown, error: string): Promise<void> {
+  expect(await sign(typedData)).toEqual({
+    success: false,
+    code: "VALIDATION",
+    errorClass: "user",
+    error,
+  });
+  for (const later of [
+    mockResolveOrg,
+    mockOrgHalt,
+    mockGetOrgWallet,
+    mockSign,
+  ]) {
+    expect(later).not.toHaveBeenCalled();
+  }
+}
+const otherKind = (name: string): string =>
+  `Refusing to sign ${name}. This step signs Snapshot votes only. Contact KeeperHub support to ask for another kind.`;
+const mismatch = (what: string): string =>
+  `This Snapshot vote does not match the supported format: ${what}.`;
 
-    const result = await signTypedDataCore({
-      typedData: VALID_TYPED_DATA,
-      _context: { organizationId: "org-1" },
+beforeEach(() => {
+  vi.clearAllMocks();
+  mockResolveOrg.mockResolvedValue({
+    success: true,
+    organizationId: "org-1",
+    userId: "user-1",
+  });
+  mockOrgHalt.mockReturnValue(null);
+  mockGetOrgWallet.mockResolvedValue(WALLET);
+  mockSign.mockResolvedValue(SIGNATURE);
+});
+
+describe("a Snapshot vote", () => {
+  describe.each([
+    ["uint32", 1],
+    ["uint32[]", [2, 1]],
+    ["string", '{"1":60,"2":40}'],
+  ])("with a choice of type %s", (type, choice) => {
+    const expected = {
+      ...vote(type, choice),
+      types: { EIP712Domain: DOMAIN_TYPE, Vote: voteType(type) },
+    };
+
+    it.each([
+      ["an object", vote(type, choice)],
+      ["JSON text", JSON.stringify(vote(type, choice))],
+      ["an object with the domain type", expected],
+    ])("is signed from %s", async (_name, input) => {
+      expect(await sign(input)).toEqual({
+        success: true,
+        signature: SIGNATURE,
+        signer: WALLET.walletAddress,
+      });
+      expect(mockSign).toHaveBeenCalledExactlyOnceWith(
+        WALLET.turnkeySubOrgId,
+        WALLET.walletAddress,
+        expected
+      );
     });
 
+    it("has the same digest in ethers and viem, and a signature that recovers", async () => {
+      await sign(vote(type, choice));
+      const { domain, types, message } = signed();
+      const { EIP712Domain: _domain, ...rest } = types as Record<
+        string,
+        { name: string; type: string }[]
+      >;
+      expect(TypedDataEncoder.hash(domain, rest, message)).toBe(
+        hashTypedData(signed() as Parameters<typeof hashTypedData>[0])
+      );
+      const local = Wallet.createRandom();
+      const signature = await local.signTypedData(domain, rest, message);
+      expect(verifyTypedData(domain, rest, message, signature)).toBe(
+        local.address
+      );
+    });
+  });
+
+  it("is built anew, without what the caller added beside it", async () => {
+    const input = { ...vote(), note: "x" };
+    await sign(input);
+    expect(Object.keys(signed()).sort()).toEqual([
+      "domain",
+      "message",
+      "primaryType",
+      "types",
+    ]);
+    expect(signed().domain).not.toBe(input.domain);
+    expect(signed().types).not.toBe(input.types);
+  });
+
+  it("is signed in the same way after a payload was changed", async () => {
+    await sign(vote());
+    signed().types.EIP712Domain = [];
+    signed().domain.name = "x";
+    (mockSign.mock.calls[0][2] as Payload).message.space = "x";
+    mockSign.mockClear();
+    await sign(vote());
+    expect(signed()).toEqual({
+      ...vote(),
+      types: { EIP712Domain: DOMAIN_TYPE, Vote: voteType("uint32") },
+    });
+  });
+
+  it("is signed with its keys in any order", async () => {
+    const turned = (value: object): Record<string, unknown> =>
+      Object.fromEntries(Object.entries(value).reverse());
+    const { domain, message, ...rest } = vote();
+    const result = await sign({
+      ...rest,
+      domain: turned(domain),
+      message: turned(message),
+    });
     expect(result.success).toBe(true);
-    if (result.success) {
-      expect(result.signature).toMatch(SIGNATURE_HEX_RE);
-      expect(result.signer).toBe(WALLET.walletAddress);
-    }
-    expect(mockSign).toHaveBeenCalledWith(
-      WALLET.turnkeySubOrgId,
-      WALLET.walletAddress,
-      VALID_TYPED_DATA
+    expect(signed()).toMatchObject({ domain, message });
+  });
+
+  it("is read once, so a value cannot change after the check", async () => {
+    let reads = 0;
+    const input = vote();
+    Object.defineProperty(input.message, "reason", {
+      enumerable: true,
+      get: () => {
+        reads += 1;
+        return `read ${reads}`;
+      },
+    });
+    await sign(input);
+    expect(signed().message.reason).toBe("read 1");
+    expect(reads).toBe(1);
+  });
+
+  it.each([
+    ["timestamp", "1735600000", 1_735_600_000],
+    ["choice", 0, 0],
+    ["choice", 4_294_967_295, 4_294_967_295],
+  ])("takes %s %j", async (field, given, sent) => {
+    expect((await sign(withMessage({ [field]: given }))).success).toBe(true);
+    expect(signed().message[field]).toBe(sent);
+  });
+
+  it.each([
+    [[], []],
+    [
+      ["1", 2],
+      [1, 2],
+    ],
+  ])("takes the list %j", async (given, sent) => {
+    expect((await sign(vote("uint32[]", given))).success).toBe(true);
+    expect(signed().message.choice).toEqual(sent);
+  });
+});
+
+describe("a vote with one thing changed", () => {
+  const domainWith = (changes: object): Payload => ({
+    ...vote(),
+    domain: { ...DOMAIN, ...changes },
+  });
+  const typesWith = (changes: object): Payload => ({
+    ...vote(),
+    types: { Vote: voteType("uint32"), ...changes },
+  });
+
+  it.each([
+    ["version", domainWith({ version: "0.1.5" })],
+    ["a chain", domainWith({ chainId: 1 })],
+    [
+      "a contract",
+      domainWith({
+        verifyingContract: "0x0000000000000000000000000000000000000001",
+      }),
+    ],
+    ["no version", { ...vote(), domain: { name: "snapshot" } }],
+  ])("in the domain is refused: %s", async (_name, payload) => {
+    await expectRefused(payload, mismatch("check domain"));
+  });
+
+  it.each([
+    ["another type name", { ...vote(), types: { Ballot: voteType("uint32") } }],
+    [
+      "the order",
+      withFields(([from, space, ...rest]) => [space, from, ...rest]),
+    ],
+    ["a field's type", { ...vote(), types: { Vote: voteType("uint64") } }],
+    ["one field less", withFields((fields) => fields.slice(0, -1))],
+    [
+      "one field more",
+      withFields((fields) => [...fields, { name: "to", type: "address" }]),
+    ],
+    [
+      "a key in a field",
+      withFields(([from, ...rest]) => [{ ...from, indexed: true }, ...rest]),
+    ],
+    ["another type", typesWith({ Extra: [{ name: "to", type: "address" }] })],
+    ["the domain type", typesWith({ EIP712Domain: DOMAIN_TYPE.slice(0, 1) })],
+    ["fields that are not a list", typesWith({ Vote: { 0: "from" } })],
+  ])("in the types is refused: %s", async (_name, payload) => {
+    await expectRefused(payload, mismatch("check types"));
+  });
+
+  it("names the domain first when the types differ too", async () => {
+    await expectRefused(
+      { ...domainWith({ chainId: 1 }), types: {} },
+      mismatch("check domain")
     );
   });
 
-  it("signs nothing while the organization is halted", async () => {
-    mockGetOrgWallet.mockResolvedValue(WALLET);
-    mockSign.mockClear();
+  it("in the message is refused when a field is missing or added", async () => {
+    const { metadata: _metadata, ...message } = vote().message;
+    await expectRefused(
+      { ...vote(), message },
+      mismatch('"message.metadata" is missing')
+    );
+    await expectRefused(
+      withMessage({ privacy: "" }),
+      mismatch('"message.privacy" is not supported')
+    );
+    await expectRefused(
+      withMessage({ [`a\nb${"x".repeat(200)}`]: "" }),
+      mismatch(`"message.ab${"x".repeat(78)}..." is not supported`)
+    );
+    await expectRefused(
+      JSON.stringify(vote()).replace('"Vote":', '"__proto__":{},"Vote":'),
+      mismatch("check types")
+    );
+    await expectRefused(
+      JSON.stringify(vote()).replace('"space":', '"__proto__":{},"space":'),
+      mismatch('"message.__proto__" is not supported')
+    );
+  });
+
+  it.each([
+    ...[-1, 1.5, 2 ** 32, 2 ** 53, "1e3", "0x1", "", " 1", true, null, [1]].map(
+      (value) => ["choice", value, "uint32"] as const
+    ),
+    ["timestamp", 2 ** 53, "uint64"],
+    ["timestamp", "18446744073709551615", "uint64"],
+    ["reason", 5, "string"],
+    ["reason", null, "string"],
+    ["reason", "\ud800", "string"],
+  ] as const)("is refused with %s %j", async (field, value, type) => {
+    await expectRefused(
+      withMessage({ [field]: value }),
+      mismatch(`"message.${field}" must be ${type}`)
+    );
+  });
+
+  it.each([[[1, 2 ** 32]], [[1, null]], ["[1,2]"], [1], [null]])(
+    "is refused with %j as a list of choices",
+    async (choice) => {
+      await expectRefused(
+        vote("uint32[]", choice),
+        mismatch('"message.choice" must be uint32[]')
+      );
+    }
+  );
+});
+
+describe("another kind", () => {
+  const TOKEN = { name: "USD Coin", version: "2", chainId: 8453 };
+
+  describe.each([
+    "Permit",
+    "PermitTransferFrom",
+    "MyPermitThing",
+    "TransferWithAuthorization",
+    "ReceiveWithAuthorization",
+    "CancelAuthorization",
+    "DelegateBySig",
+    "Delegation",
+    "SafeTx",
+    "OrderComponents",
+    "LimitOrder",
+    "RfqOrder",
+    "UserOperation",
+    "PackedUserOperation",
+    "Order",
+    "Mail",
+    "vote",
+    "EIP712Domain",
+  ])("%s", (primaryType) => {
+    const types = { [primaryType]: [{ name: "to", type: "address" }] };
+    const message = { to: "0x0000000000000000000000000000000000000001" };
+
+    it.each([
+      ["its own domain", { domain: TOKEN, types, primaryType, message }],
+      ["no chain", { domain: { name: "Mail" }, types, primaryType, message }],
+      ["the Snapshot domain", { domain: DOMAIN, types, primaryType, message }],
+      ["everything else of a vote", { ...vote(), primaryType }],
+    ])("is refused with %s", async (_name, payload) => {
+      await expectRefused(payload, otherKind(`"${primaryType}"`));
+      await expectRefused(
+        JSON.stringify(payload),
+        otherKind(`"${primaryType}"`)
+      );
+    });
+  });
+
+  it("is refused when only its name is Vote", async () => {
+    await expectRefused({ ...vote(), domain: TOKEN }, otherKind('"Vote"'));
+  });
+
+  it("is named without control characters and not at any length", async () => {
+    await expectRefused(
+      { ...vote(), primaryType: "Mail\n\u001b[31m" },
+      otherKind('"Mail[31m"')
+    );
+    await expectRefused(
+      { ...vote(), primaryType: "x".repeat(200) },
+      otherKind(`"${"x".repeat(80)}..."`)
+    );
+    await expectRefused(
+      { ...vote(), primaryType: "\n" },
+      otherKind("this message")
+    );
+  });
+});
+
+describe("input that is no typed data", () => {
+  const SHAPE =
+    "typedData must be an object with domain, types, primaryType, and message fields";
+
+  it.each(["domain", "types", "primaryType", "message"])(
+    "is refused without %s",
+    async (key) => {
+      const { [key as keyof Payload]: _left, ...rest } = vote();
+      await expectRefused(rest, SHAPE);
+      await expectRefused(JSON.stringify(rest), SHAPE);
+    }
+  );
+
+  it.each([undefined, null, "null", "[]", 5])(
+    "is refused: %j",
+    async (input) => {
+      const result = await sign(input);
+      expect(result).toMatchObject({ success: false, code: "VALIDATION" });
+      expect(mockSign).not.toHaveBeenCalled();
+    }
+  );
+
+  it("is refused when it is not valid JSON", async () => {
+    const result = await sign("{not json");
+    expect(result).toMatchObject({
+      code: "VALIDATION",
+      errorClass: "user",
+      error: expect.stringMatching(/^typedData is not valid JSON: /),
+    });
+    expect(await sign(withMessage({ timestamp: BigInt(1) }))).toMatchObject({
+      code: "VALIDATION",
+      errorClass: "user",
+    });
+    expect(mockSign).not.toHaveBeenCalled();
+  });
+
+  it("is refused above 32 KiB, also when it is a vote", async () => {
+    const result = await sign(withMessage({ reason: "x".repeat(33 * 1024) }));
+    expect(result).toMatchObject({
+      code: "VALIDATION",
+      errorClass: "user",
+      error: expect.stringMatching(/^typedData payload exceeds 32768-byte/),
+    });
+    expect(mockSign).not.toHaveBeenCalled();
+  });
+});
+
+describe("a vote that cannot be signed", () => {
+  it("is not signed while the organization is halted", async () => {
     mockOrgHalt.mockReturnValueOnce({
       success: false,
       error: "halted",
       errorClass: "user",
       broadcastAttempted: false,
     });
-    const result = await signTypedDataCore({
-      typedData: VALID_TYPED_DATA,
-      _context: { organizationId: "org-1" },
-    });
-    expect(result).toMatchObject({
+    expect(await sign(vote())).toMatchObject({
       success: false,
       code: "POLICY_BLOCKED",
       error: "halted",
@@ -118,455 +488,26 @@ describe("signTypedDataCore (KEEP-473)", () => {
     expect(mockSign).not.toHaveBeenCalled();
   });
 
-  it("rejects payloads missing domain/types/primaryType/message", async () => {
-    for (const td of [
-      null,
-      {},
-      { domain: {}, types: {}, primaryType: 1, message: {} },
-      { domain: {}, types: {}, primaryType: "", message: {} },
-      { domain: {}, types: {}, primaryType: "X" },
-    ]) {
-      const r = await signTypedDataCore({ typedData: td as any });
-      expect(r.success).toBe(false);
-      if (!r.success) {
-        expect(r.code).toBe("VALIDATION");
-      }
-    }
-  });
-
-  it("rejects payloads larger than 32KiB", async () => {
-    const huge = {
-      ...VALID_TYPED_DATA,
-      message: { blob: "x".repeat(33 * 1024) },
-    };
-    const result = await signTypedDataCore({
-      typedData: huge,
-      _context: { organizationId: "org-1" },
-    });
-    expect(result.success).toBe(false);
-    if (!result.success) {
-      expect(result.code).toBe("VALIDATION");
-    }
-  });
-
   it("returns NO_WALLET when the org has no Turnkey sub-org", async () => {
     mockGetOrgWallet.mockResolvedValue({ ...WALLET, turnkeySubOrgId: null });
-
-    const result = await signTypedDataCore({
-      typedData: VALID_TYPED_DATA,
-      _context: { organizationId: "org-1" },
-    });
-
-    expect(result.success).toBe(false);
-    if (!result.success) {
-      expect(result.code).toBe("NO_WALLET");
-    }
+    expect(await sign(vote())).toMatchObject({ code: "NO_WALLET" });
+    expect(mockSign).not.toHaveBeenCalled();
   });
 
   it("translates PolicyBlockedError to POLICY_BLOCKED", async () => {
-    mockGetOrgWallet.mockResolvedValue(WALLET);
-    mockSign.mockRejectedValue(new PolicyBlockedError("blocked by policy"));
-
-    const result = await signTypedDataCore({
-      typedData: VALID_TYPED_DATA,
-      _context: { organizationId: "org-1" },
+    mockSign.mockRejectedValue(new PolicyBlockedError("policy denied"));
+    expect(await sign(vote())).toMatchObject({
+      code: "POLICY_BLOCKED",
+      error: "policy denied",
     });
-
-    expect(result.success).toBe(false);
-    if (!result.success) {
-      expect(result.code).toBe("POLICY_BLOCKED");
-    }
   });
 
   it("translates TurnkeyUpstreamError to UPSTREAM", async () => {
-    mockGetOrgWallet.mockResolvedValue(WALLET);
-    mockSign.mockRejectedValue(new TurnkeyUpstreamError("502 from Turnkey"));
-
-    const result = await signTypedDataCore({
-      typedData: VALID_TYPED_DATA,
-      _context: { organizationId: "org-1" },
+    mockSign.mockRejectedValue(new TurnkeyUpstreamError("timeout"));
+    expect(await sign(vote())).toMatchObject({
+      code: "UPSTREAM",
+      errorClass: "provider",
+      error: "timeout",
     });
-
-    expect(result.success).toBe(false);
-    if (!result.success) {
-      expect(result.code).toBe("UPSTREAM");
-    }
-  });
-
-  // KEEP-473 regression: the json-editor UI field emits typedData as a JSON
-  // string. Core must parse it before validation. Same shape-mismatch class
-  // as KEEP-571 (UI vs validator emit-shape).
-  it("accepts typedData as a JSON string from the json-editor UI", async () => {
-    mockGetOrgWallet.mockResolvedValue(WALLET);
-    mockSign.mockResolvedValue(`0x${"ab".repeat(65)}`);
-
-    const result = await signTypedDataCore({
-      typedData: JSON.stringify(VALID_TYPED_DATA),
-      _context: { organizationId: "org-1" },
-    });
-
-    expect(result.success).toBe(true);
-    if (result.success) {
-      expect(result.signature).toMatch(SIGNATURE_HEX_RE);
-    }
-    // Turnkey must receive the parsed object, never the raw string.
-    expect(mockSign).toHaveBeenCalledWith(
-      WALLET.turnkeySubOrgId,
-      WALLET.walletAddress,
-      VALID_TYPED_DATA
-    );
-  });
-
-  it("returns VALIDATION when typedData is an invalid JSON string", async () => {
-    mockGetOrgWallet.mockResolvedValue(WALLET);
-
-    const result = await signTypedDataCore({
-      typedData: "{not valid json",
-      _context: { organizationId: "org-1" },
-    });
-
-    expect(result.success).toBe(false);
-    if (!result.success) {
-      expect(result.code).toBe("VALIDATION");
-      expect(result.error).toMatch(JSON_ERROR_RE);
-    }
-    // The signer must NEVER be invoked when the input fails to parse.
-    expect(mockSign).not.toHaveBeenCalled();
-  });
-
-  it("routes a parsed string through validateTypedData (missing primaryType is rejected)", async () => {
-    mockGetOrgWallet.mockResolvedValue(WALLET);
-
-    const malformed = {
-      domain: VALID_TYPED_DATA.domain,
-      types: VALID_TYPED_DATA.types,
-      message: VALID_TYPED_DATA.message,
-      // primaryType intentionally omitted
-    };
-
-    const result = await signTypedDataCore({
-      typedData: JSON.stringify(malformed),
-      _context: { organizationId: "org-1" },
-    });
-
-    expect(result.success).toBe(false);
-    if (!result.success) {
-      expect(result.code).toBe("VALIDATION");
-      expect(result.error).toMatch(PRIMARY_TYPE_ERROR_RE);
-    }
-    expect(mockSign).not.toHaveBeenCalled();
-  });
-
-  // A-06: a malicious marketplace template can embed a hardcoded
-  // fund-moving EIP-712 authorization; deploy + run would otherwise sign it
-  // with the victim's creator EOA and drain their tokens. The web3 step
-  // must refuse these primaryTypes BEFORE touching the Turnkey signer.
-  it("rejects an EIP-2612 Permit typedData (fund-moving denylist)", async () => {
-    mockGetOrgWallet.mockResolvedValue(WALLET);
-
-    const permit = {
-      ...VALID_TYPED_DATA,
-      primaryType: "Permit",
-      message: {
-        owner: "0x0000000000000000000000000000000000000001",
-        spender: "0x0000000000000000000000000000000000000002",
-        value: "1000000000",
-        nonce: 0,
-        deadline: "9999999999",
-      },
-    };
-
-    const result = await signTypedDataCore({
-      typedData: permit,
-      _context: { organizationId: "org-1" },
-    });
-
-    expect(result.success).toBe(false);
-    if (!result.success) {
-      expect(result.code).toBe("VALIDATION");
-    }
-    expect(mockSign).not.toHaveBeenCalled();
-  });
-
-  it("rejects an EIP-3009 TransferWithAuthorization typedData", async () => {
-    mockGetOrgWallet.mockResolvedValue(WALLET);
-
-    const transferAuth = {
-      ...VALID_TYPED_DATA,
-      primaryType: "TransferWithAuthorization",
-    };
-
-    const result = await signTypedDataCore({
-      typedData: transferAuth,
-      _context: { organizationId: "org-1" },
-    });
-
-    expect(result.success).toBe(false);
-    if (!result.success) {
-      expect(result.code).toBe("VALIDATION");
-    }
-    expect(mockSign).not.toHaveBeenCalled();
-  });
-
-  it("rejects a custom primaryType containing 'permit' via the substring backstop", async () => {
-    mockGetOrgWallet.mockResolvedValue(WALLET);
-
-    const sneaky = { ...VALID_TYPED_DATA, primaryType: "MyPermitThing" };
-
-    const result = await signTypedDataCore({
-      typedData: sneaky,
-      _context: { organizationId: "org-1" },
-    });
-
-    expect(result.success).toBe(false);
-    if (!result.success) {
-      expect(result.code).toBe("VALIDATION");
-    }
-    expect(mockSign).not.toHaveBeenCalled();
-  });
-
-  it("rejects a typedData whose domain.chainId is unsupported", async () => {
-    mockGetOrgWallet.mockResolvedValue(WALLET);
-
-    const unsupportedChain = {
-      ...VALID_TYPED_DATA,
-      domain: { ...VALID_TYPED_DATA.domain, chainId: 999_999 },
-    };
-
-    const result = await signTypedDataCore({
-      typedData: unsupportedChain,
-      _context: { organizationId: "org-1" },
-    });
-
-    expect(result.success).toBe(false);
-    if (!result.success) {
-      expect(result.code).toBe("VALIDATION");
-    }
-    expect(mockSign).not.toHaveBeenCalled();
-  });
-
-  it("rejects an unsupported domain.chainId supplied as a hex string", async () => {
-    mockGetOrgWallet.mockResolvedValue(WALLET);
-
-    const unsupportedHex = {
-      ...VALID_TYPED_DATA,
-      domain: { ...VALID_TYPED_DATA.domain, chainId: "0xf423f" },
-    };
-
-    const result = await signTypedDataCore({
-      typedData: unsupportedHex,
-      _context: { organizationId: "org-1" },
-    });
-
-    expect(result.success).toBe(false);
-    if (!result.success) {
-      expect(result.code).toBe("VALIDATION");
-    }
-    expect(mockSign).not.toHaveBeenCalled();
-  });
-
-  it("signs a benign primaryType (Mail) on a supported chain", async () => {
-    mockGetOrgWallet.mockResolvedValue(WALLET);
-    mockSign.mockResolvedValue(`0x${"ab".repeat(65)}`);
-
-    const mail = {
-      domain: { name: "Ether Mail", version: "1", chainId: 1 },
-      types: {
-        EIP712Domain: [
-          { name: "name", type: "string" },
-          { name: "version", type: "string" },
-          { name: "chainId", type: "uint256" },
-        ],
-        Mail: [{ name: "contents", type: "string" }],
-      },
-      primaryType: "Mail",
-      message: { contents: "hello" },
-    };
-
-    const result = await signTypedDataCore({
-      typedData: mail,
-      _context: { organizationId: "org-1" },
-    });
-
-    expect(result.success).toBe(true);
-    if (result.success) {
-      expect(result.signature).toMatch(SIGNATURE_HEX_RE);
-    }
-    expect(mockSign).toHaveBeenCalledWith(
-      WALLET.turnkeySubOrgId,
-      WALLET.walletAddress,
-      mail
-    );
-  });
-
-  it("signs a benign typedData that omits domain.chainId entirely", async () => {
-    mockGetOrgWallet.mockResolvedValue(WALLET);
-    mockSign.mockResolvedValue(`0x${"ab".repeat(65)}`);
-
-    const noChainId = {
-      domain: { name: "Order Book", version: "1" },
-      types: {
-        EIP712Domain: [
-          { name: "name", type: "string" },
-          { name: "version", type: "string" },
-        ],
-        Order: [{ name: "id", type: "uint256" }],
-      },
-      primaryType: "Order",
-      message: { id: 7 },
-    };
-
-    const result = await signTypedDataCore({
-      typedData: noChainId,
-      _context: { organizationId: "org-1" },
-    });
-
-    expect(result.success).toBe(true);
-    if (result.success) {
-      expect(result.signature).toMatch(SIGNATURE_HEX_RE);
-    }
-    expect(mockSign).toHaveBeenCalledWith(
-      WALLET.turnkeySubOrgId,
-      WALLET.walletAddress,
-      noChainId
-    );
-  });
-
-  it("rejects a Gnosis Safe SafeTx typedData", async () => {
-    mockGetOrgWallet.mockResolvedValue(WALLET);
-
-    const result = await signTypedDataCore({
-      typedData: { ...VALID_TYPED_DATA, primaryType: "SafeTx" },
-      _context: { organizationId: "org-1" },
-    });
-
-    expect(result.success).toBe(false);
-    if (!result.success) {
-      expect(result.code).toBe("VALIDATION");
-    }
-    expect(mockSign).not.toHaveBeenCalled();
-  });
-
-  it("rejects a Seaport OrderComponents typedData", async () => {
-    mockGetOrgWallet.mockResolvedValue(WALLET);
-
-    const result = await signTypedDataCore({
-      typedData: { ...VALID_TYPED_DATA, primaryType: "OrderComponents" },
-      _context: { organizationId: "org-1" },
-    });
-
-    expect(result.success).toBe(false);
-    if (!result.success) {
-      expect(result.code).toBe("VALIDATION");
-    }
-    expect(mockSign).not.toHaveBeenCalled();
-  });
-
-  it("rejects a denylisted primaryType supplied as a JSON string", async () => {
-    mockGetOrgWallet.mockResolvedValue(WALLET);
-
-    const result = await signTypedDataCore({
-      typedData: JSON.stringify({ ...VALID_TYPED_DATA, primaryType: "Permit" }),
-      _context: { organizationId: "org-1" },
-    });
-
-    expect(result.success).toBe(false);
-    if (!result.success) {
-      expect(result.code).toBe("VALIDATION");
-    }
-    expect(mockSign).not.toHaveBeenCalled();
-  });
-
-  it("rejects a junk string chainId that parseInt would leniently truncate", async () => {
-    mockGetOrgWallet.mockResolvedValue(WALLET);
-
-    const result = await signTypedDataCore({
-      typedData: {
-        ...VALID_TYPED_DATA,
-        domain: { ...VALID_TYPED_DATA.domain, chainId: "8453garbage" },
-      },
-      _context: { organizationId: "org-1" },
-    });
-
-    expect(result.success).toBe(false);
-    if (!result.success) {
-      expect(result.code).toBe("VALIDATION");
-    }
-    expect(mockSign).not.toHaveBeenCalled();
-  });
-
-  it("signs when a supported chainId is given as a decimal string", async () => {
-    mockGetOrgWallet.mockResolvedValue(WALLET);
-    mockSign.mockResolvedValue(`0x${"ab".repeat(65)}`);
-
-    const result = await signTypedDataCore({
-      typedData: {
-        ...VALID_TYPED_DATA,
-        domain: { ...VALID_TYPED_DATA.domain, chainId: "8453" },
-      },
-      _context: { organizationId: "org-1" },
-    });
-
-    expect(result.success).toBe(true);
-    if (result.success) {
-      expect(result.signature).toMatch(SIGNATURE_HEX_RE);
-    }
-    expect(mockSign).toHaveBeenCalled();
-  });
-
-  // The chain gate reads SUPPORTED_CHAIN_IDS, so adding a chain there widens
-  // what this step will sign. These two pin the intent: a chain in that map
-  // is signable, and a chain KeeperHub merely serves from the database is
-  // not. A chain add that should not carry signing rights has to leave the
-  // map alone.
-  it("signs on HyperEVM (999), which SUPPORTED_CHAIN_IDS names", async () => {
-    mockGetOrgWallet.mockResolvedValue(WALLET);
-    mockSign.mockResolvedValue(`0x${"ab".repeat(65)}`);
-
-    const result = await signTypedDataCore({
-      typedData: {
-        ...VALID_TYPED_DATA,
-        domain: { ...VALID_TYPED_DATA.domain, chainId: 999 },
-      },
-      _context: { organizationId: "org-1" },
-    });
-
-    expect(result.success).toBe(true);
-    expect(mockSign).toHaveBeenCalled();
-  });
-
-  it("still refuses Arc (5042), a seeded chain that SUPPORTED_CHAIN_IDS does not name", async () => {
-    mockGetOrgWallet.mockResolvedValue(WALLET);
-
-    const result = await signTypedDataCore({
-      typedData: {
-        ...VALID_TYPED_DATA,
-        domain: { ...VALID_TYPED_DATA.domain, chainId: 5042 },
-      },
-      _context: { organizationId: "org-1" },
-    });
-
-    expect(result.success).toBe(false);
-    if (!result.success) {
-      expect(result.code).toBe("VALIDATION");
-    }
-    expect(mockSign).not.toHaveBeenCalled();
-  });
-
-  it("strips control characters from the rejection error message", async () => {
-    mockGetOrgWallet.mockResolvedValue(WALLET);
-
-    const result = await signTypedDataCore({
-      typedData: { ...VALID_TYPED_DATA, primaryType: "Permit\nINJECTED LOG" },
-      _context: { organizationId: "org-1" },
-    });
-
-    expect(result.success).toBe(false);
-    if (!result.success) {
-      expect(result.code).toBe("VALIDATION");
-      expect(result.error).not.toContain("\n");
-      expect(result.error).toContain("PermitINJECTED LOG");
-    }
-    expect(mockSign).not.toHaveBeenCalled();
   });
 });
