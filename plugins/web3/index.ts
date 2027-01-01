@@ -1,7 +1,4 @@
-import type {
-  ActionConfigFieldBase,
-  IntegrationPlugin,
-} from "@/plugins/registry";
+import type { ConfigSection, IntegrationPlugin } from "@/plugins/registry";
 import {
   amountField,
   balanceCheckSuccessOutput,
@@ -16,10 +13,12 @@ import {
   executedCallFromOutput,
   executedCallRevertedOutput,
   executedCallSponsoredOutput,
+  maxFeeConfigField,
+  priorityFeeConfigField,
   readFailOnErrorField,
+  receiptChainIdOutput,
   sendModeField,
   sendRouteOutputFields,
-  receiptChainIdOutput,
   simulateAtField,
   simulateTimestampOffsetField,
   simulationOutput,
@@ -65,37 +64,15 @@ const SINGLE_EVENT_SHOW_WHEN: ShowWhen = {
   ],
 };
 
-// Batch Write Contract is never sponsored, so its fee settings are always
-// editable. Write Contract locks them while the node would be sponsored.
-function priorityFeeConfigField(
-  enabledWhen?: ActionConfigFieldBase["enabledWhen"]
-): ActionConfigFieldBase {
-  return {
-    example: "3",
-    helpTip:
-      "Tip paid to the block builder, in gwei. Transactions in the same block are ordered by tip, so raise it when racing other senders for the same call. Leave empty to use the network default. Sponsored sends cannot carry a custom tip, so on Write Contract it is locked while the node would be sponsored (Sponsor gas on, unless Simulate at is Next block, the network is not covered, or it sends through a private mempool or a Safe), and cleared when a change locks it. A value saved while locked is not used, and the form warns about it.",
-    key: "priorityFeeGwei",
-    label: "Priority Fee (gwei)",
-    placeholder: "Network default",
-    type: "template-input",
-    ...(enabledWhen ? { enabledWhen } : {}),
-  };
-}
+const HOW_TO_SEND: ConfigSection = {
+  title: "How to send it",
+  description: "How the transaction goes out, and what you pay.",
+};
 
-function maxFeeConfigField(
-  enabledWhen?: ActionConfigFieldBase["enabledWhen"]
-): ActionConfigFieldBase {
-  return {
-    example: "50",
-    helpTip:
-      "Highest total fee per gas you will pay, in gwei (base fee plus tip). Higher fees are lowered to this cap. If it is below the next block's base fee, the step fails without sending, since the transaction could not be included. Leave empty for no cap. Sponsored sends cannot carry a custom fee, so on Write Contract it is locked while the node would be sponsored (Sponsor gas on, unless Simulate at is Next block, the network is not covered, or it sends through a private mempool or a Safe), and cleared when a change locks it. A value saved while locked is not used, and the form warns about it.",
-    key: "maxFeeGwei",
-    label: "Max Fee (gwei)",
-    placeholder: "No cap",
-    type: "template-input",
-    ...(enabledWhen ? { enabledWhen } : {}),
-  };
-}
+const WHAT_TO_SEND: ConfigSection = {
+  title: "What to send",
+  description: "The amount, and who gets it.",
+};
 
 const web3Plugin: IntegrationPlugin = {
   type: "web3",
@@ -325,9 +302,9 @@ const web3Plugin: IntegrationPlugin = {
           placeholder: "Select network",
           required: true,
         },
-        sendModeField("web3/transfer-funds"),
         {
           key: "amount",
+          section: WHAT_TO_SEND,
           label: "Amount",
           type: "template-input",
           placeholder: "0.1 or {{NodeName.amount}}",
@@ -342,9 +319,11 @@ const web3Plugin: IntegrationPlugin = {
           example: "0x742d35Cc6634C0532925a3b844Bc454e4438f44e",
           required: true,
         },
+        { ...sendModeField("web3/transfer-funds"), section: HOW_TO_SEND },
         {
           type: "group",
           label: "Advanced",
+          section: "line",
           defaultExpanded: false,
           fields: [
             {
@@ -398,8 +377,7 @@ const web3Plugin: IntegrationPlugin = {
       ],
       configFields: [
         evmNetworkField(),
-        sendModeField("web3/transfer-token"),
-        tokenConfigField(),
+        { ...tokenConfigField(), section: WHAT_TO_SEND },
         amountField(),
         {
           key: "recipientAddress",
@@ -409,9 +387,11 @@ const web3Plugin: IntegrationPlugin = {
           example: "0x742d35Cc6634C0532925a3b844Bc454e4438f44e",
           required: true,
         },
+        { ...sendModeField("web3/transfer-token"), section: HOW_TO_SEND },
         {
           type: "group",
           label: "Advanced",
+          section: "line",
           defaultExpanded: false,
           fields: [
             {
@@ -2033,9 +2013,12 @@ const web3Plugin: IntegrationPlugin = {
       ],
       configFields: [
         evmNetworkField(),
-        sendModeField("web3/batch-write-contract"),
         {
           key: "calls",
+          section: {
+            title: "What to call",
+            description: "The contracts and the functions this step runs.",
+          },
           label: "Calls",
           type: "call-list-builder",
           required: true,
@@ -2063,8 +2046,10 @@ const web3Plugin: IntegrationPlugin = {
           helpTip:
             "When on, one call reverting does not block the others: the transaction still succeeds and the failed call is reported in `results`. When off, any single call reverting reverts the entire batch, and since this transaction races the state read that produced `calls`, a job already worked by someone else can revert the whole batch.",
         },
+        { ...sendModeField("web3/batch-write-contract"), section: HOW_TO_SEND },
         {
           key: "failOnError",
+          section: "line",
           label: "Fail workflow on error",
           type: "fail-on-error-switch",
           defaultValue: "true",
@@ -2143,8 +2128,13 @@ const web3Plugin: IntegrationPlugin = {
       ],
       configFields: [
         evmNetworkField(),
-        sendModeField("web3/approve-token"),
-        tokenConfigField(),
+        {
+          ...tokenConfigField(),
+          section: {
+            title: "What to approve",
+            description: "The token, who may spend it, and how much.",
+          },
+        },
         {
           key: "spenderAddress",
           label: "Spender Address",
@@ -2161,9 +2151,11 @@ const web3Plugin: IntegrationPlugin = {
           example: "max",
           required: true,
         },
+        { ...sendModeField("web3/approve-token"), section: HOW_TO_SEND },
         {
           type: "group",
           label: "Advanced",
+          section: "line",
           defaultExpanded: false,
           fields: [
             {
@@ -2341,9 +2333,13 @@ const web3Plugin: IntegrationPlugin = {
       ],
       configFields: [
         evmNetworkField(),
-        sendModeField("web3/write-contract"),
-        ...bundleSettingsFields(),
-        contractAddressField(),
+        {
+          ...contractAddressField(),
+          section: {
+            title: "What to call",
+            description: "The contract and the function this step runs.",
+          },
+        },
         {
           key: "abi",
           label: "Contract ABI",
@@ -2384,8 +2380,11 @@ const web3Plugin: IntegrationPlugin = {
           abiField: "abi",
           abiFunctionField: "abiFunction",
         },
+        { ...sendModeField("web3/write-contract"), section: HOW_TO_SEND },
+        ...bundleSettingsFields(),
         {
           key: "failOnError",
+          section: "line",
           label: "Fail workflow on error",
           type: "fail-on-error-switch",
           defaultValue: "true",

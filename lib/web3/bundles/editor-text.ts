@@ -1,5 +1,6 @@
 // What the editor's bundle box says about its tips; safe in the browser.
-import { MAX_FEE_GWEI } from "@/lib/web3/gas-defaults";
+import { isUnset } from "@/lib/web3/bundles/settings";
+import { MAX_FEE_GWEI, resolveFeeOverrides } from "@/lib/web3/gas-defaults";
 
 const DECIMAL_RE = /^\d+(\.\d+)?$/;
 
@@ -13,16 +14,46 @@ function plainNumber(value: unknown): number | undefined {
     : undefined;
 }
 
+const TRAILING_ZEROS_RE = /\.?0+$/;
+
 function gwei(value: number): string {
-  return String(Number(value.toFixed(2)));
+  if (value >= 1) {
+    return String(Number(value.toFixed(2)));
+  }
+  // Never "1e-9": a fee has at most 9 decimals.
+  return Number(value.toPrecision(3)).toFixed(9).replace(TRAILING_ZEROS_RE, "");
 }
 
-function listed(items: string[]): string {
-  return items.length < 2
-    ? items.join("")
-    : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
+const TEMPLATE_MARK = "{{";
+const FEE_FORMAT = `Use a number above 0 and up to ${MAX_FEE_GWEI} gwei, such as 1.5, with at most 9 decimals.`;
+
+/** What to correct when the step would refuse the two fees, by field. A template is left to the run. */
+export function bundleFeeErrors(
+  priorityFeeGwei: unknown,
+  maxFeeGwei: unknown
+): { priorityFee?: string; maxFee?: string } {
+  const literal = (value: unknown): unknown =>
+    typeof value === "string" && value.includes(TEMPLATE_MARK)
+      ? undefined
+      : value;
+  const first = resolveFeeOverrides(literal(priorityFeeGwei), undefined);
+  const cap = resolveFeeOverrides(undefined, literal(maxFeeGwei));
+  if ("error" in first || "error" in cap) {
+    return {
+      ...("error" in first && { priorityFee: FEE_FORMAT }),
+      ...("error" in cap && { maxFee: FEE_FORMAT }),
+    };
+  }
+  const both = resolveFeeOverrides(
+    literal(priorityFeeGwei),
+    literal(maxFeeGwei)
+  );
+  return "error" in both
+    ? { maxFee: "Max Fee is below Priority Fee, so the step would fail." }
+    : {};
 }
 
+// Only for fees the step takes (see bundleFeeErrors).
 // Display only: the step computes tips in wei, rounded up, so the last digit can differ.
 export function bundleTipsText(input: {
   blocks: number;
@@ -31,54 +62,59 @@ export function bundleTipsText(input: {
   maxFeeGwei: unknown;
   // The network's tip limit; undefined while the network is not known.
   tipLimitGwei?: number;
-  // With Not before set, the first tip goes to the first allowed block.
-  fromFirstAllowed?: boolean;
+  /** Bundle and public: a copy is public from the first block on. */
+  publicCopy?: boolean;
 }): string {
-  const counted = input.fromFirstAllowed
-    ? ", counted from the first allowed block"
-    : "";
+  // Max Fee holds the whole price, so the network fee can leave less for the tip.
+  const capNote = isUnset(input.maxFeeGwei)
+    ? ""
+    : " Max Fee also covers the network fee, so the tip paid can be lower.";
+  if (input.blocks === 1) {
+    return `Only one block, so there is no later offer to raise.${capNote}`;
+  }
+  if (input.increasePercent === 0) {
+    return `Every block gets the same offer.${capNote}`;
+  }
+  const endNote = `${capNote}${input.publicCopy ? " The public copy keeps the first tip." : ""}`;
   const first = plainNumber(input.priorityFeeGwei);
-  const cap = plainNumber(input.maxFeeGwei);
   const limit = input.tipLimitGwei;
-  // A Priority Fee above the limit is kept, so later tips do not rise from it.
-  const limitRule =
-    limit !== undefined && first !== undefined && first > limit
-      ? `Later tips stay at your Priority Fee, which is above the network's tip limit (${gwei(limit)} gwei on this network).`
-      : `Later tips stop at the network's tip limit${limit === undefined ? "" : ` (${gwei(limit)} gwei on this network)`}.`;
-  const capNote =
-    cap === undefined
-      ? ""
-      : ` A tip is paid only up to what the ${gwei(cap)} gwei Max Fee leaves above the base fee.`;
-  const ceiling =
-    cap === undefined
-      ? `${MAX_FEE_GWEI.toLocaleString("en-US")} gwei`
-      : "Max Fee";
-  // The raise is named for rising tips; a flat tip raises the cap only past a base-fee spike.
-  const rules =
-    input.increasePercent === 0
-      ? capNote
-      : ` ${limitRule} The step raises its fee cap to pay them, up to ${ceiling}, and the wallet must hold Gas Limit x that cap.${capNote}`;
-  if (first === undefined || first <= 0) {
-    if (input.increasePercent === 0) {
-      return `Every block gets the same tip: Priority Fee in Advanced, or the network's default.${rules}`;
-    }
-    const growth = (1 + input.increasePercent / 100) ** (input.blocks - 1);
-    const last =
-      input.blocks > 1
-        ? `, so the last block's tip is up to ${gwei(growth)}x the first`
-        : "";
-    return `Each later block's tip is ${input.increasePercent}% higher than the one before, starting from Priority Fee in Advanced (or the network's default)${counted}${last}.${rules}`;
+  const cap = plainNumber(input.maxFeeGwei);
+  const limitName =
+    limit === undefined
+      ? "the network's tip limit"
+      : `the network's tip limit of ${gwei(limit)} gwei`;
+  if (first === undefined) {
+    const stop =
+      cap !== undefined && cap <= (limit ?? cap)
+        ? `your Max Fee of ${gwei(cap)} gwei`
+        : limitName;
+    return `Each later block offers ${input.increasePercent}% more, up to ${stop}.${endNote}`;
   }
   // As the step plans them: later tips stop at the tip limit (never below the first), then the cap.
   const tipCeiling =
     limit === undefined ? Number.POSITIVE_INFINITY : Math.max(limit, first);
-  const tips: string[] = [];
+  const feeCeiling = cap ?? MAX_FEE_GWEI;
+  const planned: number[] = [];
   for (let k = 0; k < input.blocks; k += 1) {
-    const tip = Math.min(
-      first * (1 + input.increasePercent / 100) ** k,
-      tipCeiling
-    );
-    tips.push(gwei(Math.min(tip, cap ?? MAX_FEE_GWEI)));
+    planned.push(first * (1 + input.increasePercent / 100) ** k);
   }
-  return `Tips: ${listed(tips)} gwei, from Priority Fee in Advanced${counted}.${rules}`;
+  const text = `${planned
+    .map((tip) => gwei(Math.min(tip, tipCeiling, feeCeiling)))
+    .join(", then ")} gwei.`;
+  const highest = planned.at(-1) ?? first;
+  let stopNote = "";
+  if (highest > Math.min(tipCeiling, feeCeiling)) {
+    if (feeCeiling <= tipCeiling) {
+      stopNote =
+        cap === undefined
+          ? " That is the highest fee a step can use."
+          : " Max Fee stops it there.";
+    } else {
+      stopNote =
+        first > (limit ?? first)
+          ? ` It does not rise, because Priority Fee is above ${limitName}.`
+          : ` It stops at ${limitName}.`;
+    }
+  }
+  return `${text}${stopNote}${endNote}`;
 }

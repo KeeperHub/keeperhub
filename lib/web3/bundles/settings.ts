@@ -12,7 +12,7 @@ import { BUNDLE_STEP_ACTION_TYPES } from "@/lib/workflow/executor/run-outcome-ke
 /** Most blocks a bundle step may target; each adds about 12 s while the wallet is held. */
 export const MAX_BUNDLE_BLOCKS = 5;
 export const DEFAULT_BUNDLE_BLOCKS = 3;
-/** Most blocks before the first allowed block a step may send; with Target blocks at most MAX_BUNDLE_BLOCKS. */
+/** Most blocks before the first allowed block a step may send; with Try for at most MAX_BUNDLE_BLOCKS. */
 export const MAX_SEND_AHEAD_BLOCKS = 3;
 // 0: builders get nothing signed before the block just before the first allowed one.
 export const DEFAULT_SEND_AHEAD_BLOCKS = 0;
@@ -29,7 +29,7 @@ export const BUNDLE_SETTING_KEYS = {
   fallback: "bundleFallback",
 } as const;
 
-/** "If not included" on Bundle: stop, or send the last signed transaction publicly when still needed. */
+/** "If not won" on Bundle: stop, or send the last signed transaction publicly when still needed. */
 export const BUNDLE_FALLBACK = { STOP: "stop", PUBLIC: "public" } as const;
 
 export type BundleFallback =
@@ -44,12 +44,12 @@ const NOT_BEFORE_FROM_TEMPLATE_KEY = "_notBeforeFromTemplate";
 
 /** The editor labels of those keys, so errors name both. */
 export const BUNDLE_SETTING_LABELS = {
-  blocks: "Target blocks",
-  tipIncreasePercent: "Tip increase per block (%)",
-  builders: "Builders",
+  blocks: "Try for",
+  tipIncreasePercent: "Tip increase per block",
+  builders: "Block builders",
   notBefore: "Not before",
-  sendAheadBlocks: "Send ahead (blocks)",
-  fallback: "If not included",
+  sendAheadBlocks: "Send ahead",
+  fallback: "If not won",
 } as const;
 
 // How the editor names the seeded builders; the stored value stays the name.

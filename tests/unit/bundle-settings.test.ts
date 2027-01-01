@@ -50,7 +50,7 @@ describe("readBundleSettings", () => {
         ok: false,
         field: "bundleBlocks",
         error: expect.stringContaining(
-          "Target blocks (bundleBlocks) must be a whole number from 1 to 5"
+          "Try for (bundleBlocks) must be a whole number from 1 to 5"
         ),
       });
     }
@@ -74,7 +74,7 @@ describe("readBundleSettings", () => {
     expect(readBundleSettings({ bundleBuilders }).ok).toBe(false);
   });
 
-  it("reads If not included: empty is stop, then stop or public only, never a template", () => {
+  it("reads If not won: empty is stop, then stop or public only, never a template", () => {
     for (const unset of [undefined, null, ""]) {
       expect(readBundleSettings({ bundleFallback: unset })).toMatchObject({
         ok: true,
@@ -90,7 +90,7 @@ describe("readBundleSettings", () => {
       expect(readBundleSettings({ bundleFallback: value }, "save")).toEqual({
         ok: false,
         field: "bundleFallback",
-        error: `If not included (bundleFallback) must be "stop" or "public", with no templates, not ${JSON.stringify(value)}.`,
+        error: `If not won (bundleFallback) must be "stop" or "public", with no templates, not ${JSON.stringify(value)}.`,
       });
     }
   });

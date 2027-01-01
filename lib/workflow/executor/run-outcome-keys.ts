@@ -518,7 +518,7 @@ export function settledPendingReason(
     : undefined;
 }
 
-/** Why a Bundle step's "Send publicly if still needed" fallback was not sent: the one list. */
+/** Why a Bundle step's "Send publicly" fallback was not sent: the one list. */
 export const FALLBACK_NOT_SENT_REASONS = [
   "no-longer-needed",
   "check-failed",

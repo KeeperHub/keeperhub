@@ -50,6 +50,9 @@ import {
   computeSelector,
   resolveAbiFunction,
 } from "@/lib/abi/utils";
+import { hasBundleSettings } from "@/lib/workflow/editor/send-mode-editor";
+import { UNSPONSORED_ONLY_FIELD_KEYS } from "@/lib/web3/unsponsored-only-fields";
+import { ConfigSectionStart } from "@/components/workflow/config/config-section";
 import { summariseGroup } from "@/lib/workflow/editor/group-summary";
 import { parseAddressBookSelection } from "@/lib/address-book-selection";
 import { toChecksumAddress } from "@/lib/address-utils";
@@ -1063,8 +1066,11 @@ function FieldGroup({
   disabled,
   defaultExpanded = false,
   nodeId,
+  note,
 }: {
   label: string;
+  /** A last line under the fields. */
+  note?: string;
   fields: ActionConfigFieldBase[];
   config: Record<string, unknown>;
   onUpdateConfig: (key: string, value: unknown) => void;
@@ -1128,6 +1134,7 @@ function FieldGroup({
           {fields.map((field) =>
             renderField(field, config, onUpdateConfig, disabled, nodeId)
           )}
+          {note && <p className="text-foreground/70 text-xs">{note}</p>}
         </div>
       )}
     </div>
@@ -1157,26 +1164,54 @@ export function ActionConfigRenderer({
     <>
       {fields.map((field) => {
         if (isFieldGroup(field)) {
-          return (
+          // While Send as is a bundle, the fees are in its group Tip.
+          const inGroup = hasBundleSettings(config)
+            ? field.fields.filter(
+                (inner) => !UNSPONSORED_ONLY_FIELD_KEYS.includes(inner.key)
+              )
+            : field.fields;
+          const group = (
             <FieldGroup
               config={config}
               defaultExpanded={field.defaultExpanded}
               disabled={disabled}
-              fields={field.fields}
+              fields={inGroup}
+              note={
+                inGroup.length < field.fields.length
+                  ? "Priority Fee and Max Fee are in the group Tip, under Send as."
+                  : undefined
+              }
               key={`group-${field.label}`}
               label={field.label}
               nodeId={nodeId}
               onUpdateConfig={onUpdateConfig}
             />
           );
+          return field.section ? (
+            <React.Fragment key={`section-${field.label}`}>
+              <ConfigSectionStart section={field.section} />
+              {group}
+            </React.Fragment>
+          ) : (
+            group
+          );
         }
 
-        return renderField(
+        const rendered = renderField(
           field,
           config,
           onUpdateConfig,
           disabled,
           nodeId
+        );
+        // Send as draws its own, as it can be hidden.
+        return field.section && field.editorRenderer !== "send-mode" ? (
+          <React.Fragment key={field.key}>
+            <ConfigSectionStart section={field.section} />
+            {rendered}
+          </React.Fragment>
+        ) : (
+          rendered
         );
       })}
     </>

@@ -154,12 +154,12 @@ type TextOptions = { now: Date; timeZone?: string; numbered?: boolean };
 /** The heading above an expanded waiting row's steps, in the Runs panel and Analytics. */
 export const WAITING_STEPS_HEADING = "Steps of the latest waiting run";
 
-/** What a waiting run costs, as the editor hint and the waiting row say it. */
-export const WAITING_RUN_COUNTS_TEXT =
+/** What a waiting run costs, as the waiting row says it. */
+const WAITING_RUN_COUNTS_TEXT =
   "A waiting run counts toward your plan's runs like any other run.";
 
-/** How to run fewer waiting runs, as the editor hint and the waiting row say it. */
-export const WAITING_RUN_FEWER_TEXT =
+/** How to run fewer waiting runs, as the waiting row says it. */
+const WAITING_RUN_FEWER_TEXT =
   "With a Block trigger at every block, that is about 7,200 runs a day; to run fewer, use a Block Interval of up to Send ahead + 1.";
 
 /** Whether a run's other steps sent transactions or paid gas. */

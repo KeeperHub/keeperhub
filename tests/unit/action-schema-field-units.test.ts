@@ -52,6 +52,18 @@ describe("ActionSchema field descriptions", () => {
     expect(placeholderAt).toBeGreaterThan(labelAt);
   });
 
+  it.each([
+    ["bundleBlocks", "Try for (blocks)"],
+    ["bundleTipIncreasePercent", "Tip increase per block (%)"],
+    ["sendAheadBlocks", "Send ahead (blocks)"],
+    ["priorityFeeGwei", "Priority Fee (gwei)"],
+    ["maxFeeGwei", "Max Fee (gwei)"],
+  ])("says the unit of %s, which the form shows in the field", (key, label) => {
+    expect(schemaFor("web3/write-contract").optionalFields[key]).toContain(
+      label
+    );
+  });
+
   it("does not change the shape of requiredFields or optionalFields", () => {
     const supply = schemaFor("aave-v3/supply");
     for (const value of Object.values(supply.requiredFields)) {

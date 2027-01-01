@@ -1,5 +1,5 @@
 /**
- * Bundle and public, and Bundle with "Send publicly if still needed": the
+ * Bundle and public, and Bundle with "Send publicly": the
  * public gate, the send check and record before the raw send, the raw send's
  * errors mapped once, the watch past the targets, the paid revert and every
  * condition of the fallback.
@@ -854,7 +854,7 @@ describe("Bundle and public", () => {
   });
 });
 
-describe('Bundle with "Send publicly if still needed"', () => {
+describe('Bundle with "Send publicly"', () => {
   it("on a real not-picked, sends the first target's signed bytes (the lowest tip) and lands", async () => {
     chain.minePublic = { after: 1, status: 1 };
     const outcome = expectKind(

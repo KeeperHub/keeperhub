@@ -1,7 +1,15 @@
 "use client";
 
 import { atom, useAtom, useAtomValue, useSetAtom } from "jotai";
-import { AlertTriangle, Info, X } from "lucide-react";
+import {
+  AlertTriangle,
+  Boxes,
+  EyeOff,
+  Info,
+  type LucideIcon,
+  Send,
+  X,
+} from "lucide-react";
 import {
   type RefObject,
   useCallback,
@@ -10,6 +18,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { ConfigSectionStart, FieldHelp } from "@/components/workflow/config/config-section";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import {
@@ -208,7 +217,7 @@ type ConfigWrite = {
 
 /**
  * Call after each field write in the side panel or the overlay. An action
- * switch that reset Send as shows its notice under Network, with Undo putting
+ * switch that reset Send as shows its notice here, with Undo putting
  * back the whole config; a manual integration pick drops it, so Undo never
  * reverts that pick.
  */
@@ -474,6 +483,13 @@ function useBundleSkipIfRunning(mode: SendMode, focusId: string) {
   };
 }
 
+const MODE_ICONS: Readonly<Record<SendMode, LucideIcon>> = {
+  [SEND_MODE.TRANSACTION]: Send,
+  [SEND_MODE.PRIVATE_RELAY]: EyeOff,
+  [SEND_MODE.BUNDLE]: Boxes,
+  [SEND_MODE.BUNDLE_AND_PUBLIC]: Boxes,
+};
+
 type SendModeFieldProps = {
   field: ActionConfigFieldBase;
   config: Record<string, unknown>;
@@ -495,7 +511,6 @@ export function SendModeField({
     onUpdateConfig,
     field.key
   );
-  const descriptionId = useId();
   const warningId = useId();
   // Stays mounted after the field hides, so the change is still announced.
   const [announcement, setAnnouncement] = useState("");
@@ -506,6 +521,7 @@ export function SendModeField({
   const chain = editorChainOf(config[networkField]);
   const mode = editorSendModeOn(config, networkField);
   const option = sendModeOption(mode);
+  const ModeIcon = MODE_ICONS[mode];
   const warning = sendModeWarning(config);
   const legacyNotice = useLegacyNotice(
     config,
@@ -536,7 +552,7 @@ export function SendModeField({
   };
   const chooseNormal = (): void => {
     apply(pickSendMode(config, SEND_MODE.TRANSACTION));
-    // The field hides once only Normal is left; Network is next to it.
+    // The field hides once only Normal is left, so Network takes focus.
     const staysShown = offered.length > 1 || chains.failed;
     focusLater(staysShown ? field.key : networkField, () =>
       setAnnouncement("Send as set to Normal transaction.")
@@ -572,16 +588,24 @@ export function SendModeField({
     >
       {!hidden && (
         <>
-          <Label className="ml-1" htmlFor={field.key}>
-            {field.label}
-          </Label>
+          {field.section && <ConfigSectionStart section={field.section} />}
+          <div className="ml-1 flex items-center gap-0.5">
+            <Label htmlFor={field.key}>{field.label}</Label>
+            <FieldHelp
+              name={field.label}
+              text={option.hint ?? option.description}
+            />
+          </div>
           <Select disabled={disabled} onValueChange={onChange} value={mode}>
             <SelectTrigger
-              aria-describedby={warning ? warningId : descriptionId}
+              aria-describedby={warning ? warningId : undefined}
               className="w-full"
               id={field.key}
             >
-              <SelectValue>{option.shortLabel}</SelectValue>
+              <SelectValue>
+                <ModeIcon aria-hidden="true" className="size-4" />
+                {option.shortLabel}
+              </SelectValue>
             </SelectTrigger>
             <SelectContent className="w-(--radix-select-trigger-width)">
               {options.map((candidate) => (
@@ -595,11 +619,6 @@ export function SendModeField({
               ))}
             </SelectContent>
           </Select>
-          {!warning && (
-            <p className="ml-1 text-muted-foreground text-xs" id={descriptionId}>
-              {option.hint ?? option.description}
-            </p>
-          )}
         </>
       )}
       <div
@@ -674,9 +693,11 @@ export function SendModeField({
         )}
         {announcement && <span className="sr-only">{announcement}</span>}
       </div>
+      {/* The same rule as hasBundleSettings, which moves the fees in here. */}
       {isBundleMode(mode) &&
         !unsupportedSendMode(config.actionType, mode) && (
           <BundleSettingsBox
+            mode={mode}
             builderShares={chain?.bundleBuilderShares}
             builders={chain?.bundleBuilders ?? undefined}
             config={config}

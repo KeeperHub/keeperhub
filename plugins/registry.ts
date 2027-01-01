@@ -37,6 +37,9 @@ export type SelectOption = {
   description?: string;
 };
 
+/** A part of a step's form: a line across it, then its title and what it is for, if any. */
+export type ConfigSection = { title: string; description: string } | "line";
+
 /**
  * Base Action Config Field
  * Declarative definition of a config field for an action
@@ -107,6 +110,10 @@ export type ActionConfigFieldBase = {
   // Draw the field with this registered editor renderer instead of its
   // type's own; the type still decides validation and schemas.
   editorRenderer?: "send-mode" | "bundle-setting" | "unix-time";
+
+  // Starts a new part of the form above this field. Only for a field that is
+  // always shown; Send as draws its own, as it can be hidden.
+  section?: ConfigSection;
 
   // For chain-select: false when the chain picks something other than RPC
   // endpoints (an explorer, say). Such actions get no RPC selector and do not
@@ -259,6 +266,9 @@ export type ActionConfigFieldGroup = {
 
   // Field type (always "group" for groups)
   type: "group";
+
+  // Starts a new part of the form above this group.
+  section?: ConfigSection;
 
   // Nested fields within this group
   fields: ActionConfigFieldBase[];

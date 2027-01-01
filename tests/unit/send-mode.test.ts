@@ -173,10 +173,11 @@ describe("which steps have Send as", () => {
     "web3/transfer-funds",
     "web3/transfer-token",
     "web3/approve-token",
-  ])("%s has it, right under Network", (id) => {
-    const fields = findActionById(id)?.configFields ?? [];
-    const keys = fields.map((field) => ("key" in field ? field.key : ""));
-    expect(keys.indexOf("sendMode")).toBe(keys.indexOf("network") + 1);
+  ])("%s has it, as the start of How to send it", (id) => {
+    const field = findActionById(id)?.configFields.find(
+      (entry) => "key" in entry && entry.key === "sendMode"
+    );
+    expect(field?.section).toMatchObject({ title: "How to send it" });
   });
 
   it("offers no private relay on Batch Write Contract yet", () => {

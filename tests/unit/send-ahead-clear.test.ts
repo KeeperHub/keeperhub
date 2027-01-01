@@ -111,8 +111,8 @@ describe("Send as away from Bundle clears Not before and Send ahead", () => {
   });
 });
 
-// If not included only applies to Bundle: Bundle and public keeps it hidden; other modes clear it.
-describe("Send as and If not included", () => {
+// If not won only applies to Bundle: Bundle and public keeps it hidden; other modes clear it.
+describe("Send as and If not won", () => {
   const bundle = {
     actionType: "web3/write-contract",
     network: "1",
@@ -125,8 +125,7 @@ describe("Send as and If not included", () => {
     bundleFallback: "public",
   };
   const keys = (writes: [string, unknown][]) => writes.map(([key]) => key);
-  const ONLY =
-    "If not included was cleared: it only applies to Send as Bundle.";
+  const ONLY = "If not won was cleared: it only applies to Send as Bundle.";
 
   beforeEach(() => {
     vi.stubEnv("NEXT_PUBLIC_GAS_SPONSORSHIP_ENABLED", "true");
@@ -192,11 +191,11 @@ describe("Send as and If not included", () => {
       sendAheadBlocks: "1",
     };
     expect(pickSendMode(all, "transaction").notice).toBe(
-      "Not before and Send ahead were cleared: they only apply to Send as Bundle or Bundle and public. If not included was cleared: it only applies to Send as Bundle."
+      "Not before and Send ahead were cleared: they only apply to Send as Bundle or Bundle and public. If not won was cleared: it only applies to Send as Bundle."
     );
     const two = { ...bundle, sendAheadBlocks: "1" };
     expect(pickSendMode(two, "private-relay").notice).toBe(
-      "Send ahead was cleared: it only applies to Send as Bundle or Bundle and public. If not included was cleared: it only applies to Send as Bundle."
+      "Send ahead was cleared: it only applies to Send as Bundle or Bundle and public. If not won was cleared: it only applies to Send as Bundle."
     );
   });
 
@@ -220,5 +219,104 @@ describe("Send as and If not included", () => {
     expect(network.notice).toBe(
       `Send as changed to Normal transaction (public mempool): Base has no block builders that take bundles. ${ONLY}`
     );
+  });
+});
+
+// Priority Fee and Max Fee count for every Send as, so leaving a bundle says they stay.
+describe("Send as away from a bundle keeps the two fees, and says so", () => {
+  const ONE = (name: string): string =>
+    `${name} was kept, because it also counts for this choice. It is under Advanced.`;
+  const BOTH =
+    "Priority Fee and Max Fee were kept, because they also count for this choice. They are under Advanced.";
+  const FEES: [Record<string, unknown>, string | undefined][] = [
+    [{}, undefined],
+    [{ priorityFeeGwei: "", maxFeeGwei: "" }, undefined],
+    [{ priorityFeeGwei: "50" }, ONE("Priority Fee")],
+    [{ maxFeeGwei: "80" }, ONE("Max Fee")],
+    [{ priorityFeeGwei: "50", maxFeeGwei: "80" }, BOTH],
+    [{ priorityFeeGwei: "{{@a:A.b}}", maxFeeGwei: "{{@a:A.b}}" }, BOTH],
+  ];
+  const step = (sendMode: string): Record<string, unknown> => ({
+    actionType: "web3/write-contract",
+    network: "1",
+    sendMode,
+    usePrivateMempool: sendMode === "private-relay",
+    sponsorGas: false,
+  });
+  const ethereum = {
+    chainId: 1,
+    name: "Ethereum",
+    usePrivateMempoolRpc: true,
+    bundleBuilders: ["flashbots"],
+    bundlesEnabled: true,
+  };
+  const base = { chainId: 8453, name: "Base", usePrivateMempoolRpc: false };
+
+  beforeEach(() => {
+    vi.stubEnv("NEXT_PUBLIC_GAS_SPONSORSHIP_ENABLED", "true");
+    setEditorSendModeChains([ethereum, base]);
+  });
+  afterEach(() => {
+    setEditorSendModeChains(undefined);
+    vi.unstubAllEnvs();
+  });
+
+  const cases = ["bundle", "bundle-and-public"].flatMap((from) =>
+    FEES.map(([fees, says]) => [from, fees, says] as const)
+  );
+
+  it.each(cases)("%s with %j", (from, fees, says) => {
+    const config = { ...step(from), ...fees };
+    for (const to of ["transaction", "private-relay"] as const) {
+      const change = pickSendMode(config, to);
+      expect(change.notice, to).toBe(says);
+      expect(change.writes.map(([key]) => key)).not.toContain(
+        "priorityFeeGwei"
+      );
+    }
+    const moved = chooseNetwork(config, base, "network").notice ?? "";
+    expect(moved.endsWith(says ?? "take bundles.")).toBe(true);
+    // Between the two bundle modes the fees stay on the page.
+    const other = from === "bundle" ? "bundle-and-public" : "bundle";
+    expect(pickSendMode(config, other).notice).toBeUndefined();
+  });
+
+  it("says nothing when the sends become sponsored, which ignores the fees", () => {
+    const config = { ...step("bundle"), priorityFeeGwei: "50" };
+    expect(switchSponsorGas(config, true).notice).not.toContain("was kept");
+    const saved = { ...config, sponsorGas: true };
+    expect(pickSendMode(saved, "transaction").notice).toBeUndefined();
+    // A private relay send is never sponsored, whatever was saved.
+    expect(pickSendMode(saved, "private-relay").notice).toContain(
+      ONE("Priority Fee")
+    );
+  });
+
+  it.each([
+    ["a network without sponsorship", { network: "17000" }, "true"],
+    ["sponsorship off", {}, "false"],
+    ["a Safe", { web3Connection: "safe:abc" }, "true"],
+  ])("still says it with Sponsor gas saved on and %s", (_, over, enabled) => {
+    vi.stubEnv("NEXT_PUBLIC_GAS_SPONSORSHIP_ENABLED", enabled);
+    setEditorSendModeChains([ethereum, { ...ethereum, chainId: 17_000 }]);
+    const saved = {
+      ...step("bundle"),
+      sponsorGas: true,
+      priorityFeeGwei: "50",
+      ...over,
+    };
+    expect(pickSendMode(saved, "transaction").notice).toBe(ONE("Priority Fee"));
+  });
+
+  it("says nothing when the step was not a bundle", () => {
+    for (const from of ["transaction", "private-relay"]) {
+      const config = { ...step(from), priorityFeeGwei: "50" };
+      for (const to of ["transaction", "private-relay", "bundle"] as const) {
+        expect(
+          pickSendMode(config, to).notice,
+          `${from} ${to}`
+        ).toBeUndefined();
+      }
+    }
   });
 });

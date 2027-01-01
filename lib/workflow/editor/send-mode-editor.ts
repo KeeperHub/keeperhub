@@ -32,7 +32,9 @@ import {
   editorSendModeOn,
   getEditorBundlesEnabled,
 } from "@/lib/workflow/editor/send-mode-chains";
+import { wouldBeSponsored } from "@/lib/workflow/editor/show-when";
 import { valueContainsTemplate } from "@/lib/workflow/template-ref";
+import { FEE_LABELS } from "@/plugins/field-fragments";
 import {
   type ActionConfigFieldBase,
   findActionById,
@@ -209,6 +211,12 @@ export function editorSendMode(config: Record<string, unknown>): SendMode {
     : SEND_MODE.TRANSACTION;
 }
 
+/** Whether the form shows the bundle settings under Send as. */
+export function hasBundleSettings(config: Record<string, unknown>): boolean {
+  const mode = editorSendMode(config);
+  return isBundleMode(mode) && !unsupportedSendMode(config.actionType, mode);
+}
+
 function notNormal(config: Record<string, unknown>): boolean {
   return editorSendMode(config) !== SEND_MODE.TRANSACTION;
 }
@@ -296,7 +304,7 @@ function clearedSentence(names: string[], modes: string): string | undefined {
     : `${listNames(names)} were cleared: they only apply to ${modes}.`;
 }
 
-/** Names the keys cleared: Not before and Send ahead serve both bundle modes, If not included Bundle alone. */
+/** Names the keys cleared: Not before and Send ahead serve both bundle modes, If not won Bundle alone. */
 function bundleOnlyClearedNotice(cleared: ConfigWrites): string | undefined {
   const keys = cleared.map(([key]) => key);
   const bundleOnly = keys.filter((key) => key === BUNDLE_SETTING_KEYS.fallback);
@@ -320,7 +328,7 @@ function joinNotices(...notices: (string | undefined)[]): string | undefined {
   return text === "" ? undefined : text;
 }
 
-/** Clears Not before, Send ahead and If not included when set, for a Send as that is not a bundle. */
+/** Clears Not before, Send ahead and If not won when set, for a Send as that is not a bundle. */
 function bundleOnlyClears(config: Record<string, unknown>): ConfigWrites {
   return Object.keys(BUNDLE_ONLY_KEYS)
     .filter((key) => isConfigValueSet(config[key]))
@@ -346,16 +354,49 @@ function toNormalWrites(config: Record<string, unknown>): ConfigWrites {
   return writes;
 }
 
+/**
+ * The bundle's Priority Fee and Max Fee also count for the other choices, so
+ * leaving a bundle says that they stay. A sponsored send ignores them.
+ */
+function keptFeesNotice(
+  config: Record<string, unknown>,
+  writes: ConfigWrites
+): string | undefined {
+  const names = [
+    ["priorityFeeGwei", FEE_LABELS.priorityFee],
+    ["maxFeeGwei", FEE_LABELS.maxFee],
+  ]
+    .filter(([key]) => isConfigValueSet(config[key]))
+    .map(([, name]) => name);
+  const networkKey = sendModeNetworkField(config);
+  const after = { ...config, ...Object.fromEntries(writes) };
+  if (
+    !isBundleMode(editorSendMode(config)) ||
+    names.length === 0 ||
+    (networkKey !== undefined && wouldBeSponsored(after, networkKey))
+  ) {
+    return;
+  }
+  return names.length === 1
+    ? `${names[0]} was kept, because it also counts for this choice. It is under Advanced.`
+    : `${listNames(names)} were kept, because they also count for this choice. They are under Advanced.`;
+}
+
 /** Picking a Send as choice. Anything but Normal turns Sponsor gas off. */
 export function pickSendMode(
   config: Record<string, unknown>,
   mode: SendMode
 ): SendModeChange {
-  // Between the bundle modes nothing is cleared; Bundle and public ignores If not included.
+  // Between the bundle modes nothing is cleared; Bundle and public ignores If not won.
   const cleared = isBundleMode(mode) ? [] : bundleOnlyClears(config);
   const clearNotice = bundleOnlyClearedNotice(cleared);
   if (mode === SEND_MODE.TRANSACTION) {
-    return changeOf(config, toNormalWrites(config), clearNotice);
+    const normal = toNormalWrites(config);
+    return changeOf(
+      config,
+      normal,
+      joinNotices(clearNotice, keptFeesNotice(config, normal))
+    );
   }
   const writes = [...sendModeUpdates(mode), ...cleared];
   let sponsorNotice: string | undefined;
@@ -363,7 +404,15 @@ export function pickSendMode(
     writes.push([SPONSOR_GAS_KEY, false]);
     sponsorNotice = sendModeOption(mode).sponsorOffNotice;
   }
-  return changeOf(config, writes, joinNotices(sponsorNotice, clearNotice));
+  return changeOf(
+    config,
+    writes,
+    joinNotices(
+      sponsorNotice,
+      clearNotice,
+      isBundleMode(mode) ? undefined : keptFeesNotice(config, writes)
+    )
+  );
 }
 
 /**
@@ -416,7 +465,8 @@ export function chooseNetwork(
     writes,
     joinNotices(
       networkChangeNotice(shown, target),
-      bundleOnlyClearedNotice(bundleOnlyClears(config))
+      bundleOnlyClearedNotice(bundleOnlyClears(config)),
+      keptFeesNotice(config, [...network, ...writes])
     )
   );
   return {

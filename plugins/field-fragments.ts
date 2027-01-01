@@ -66,7 +66,7 @@ export function evmNetworkField(): ActionConfigField {
 }
 
 /**
- * "Send as", right under Network on every write step that can use a private
+ * "Send as", on every write step that can use a private
  * relay. Listed only when the chain offers more than Normal; see
  * lib/web3/send-mode.ts for how a config is read. `actionType` drops the
  * choices that action cannot send with yet.
@@ -95,6 +95,41 @@ export function sendModeField(actionType?: string): ActionConfigFieldBase {
   };
 }
 
+/** The fee settings' names; their labels add the unit. */
+export const FEE_LABELS = { priorityFee: "Priority Fee", maxFee: "Max Fee" };
+
+// Batch Write Contract is never sponsored, so its fee settings are always
+// editable. Write Contract locks them while the node would be sponsored.
+export function priorityFeeConfigField(
+  enabledWhen?: ActionConfigFieldBase["enabledWhen"]
+): ActionConfigFieldBase {
+  return {
+    example: "3",
+    helpTip:
+      "Tip paid to the block builder, in gwei. Transactions in the same block are ordered by tip, so raise it when racing other senders for the same call. Leave empty to use the network default. Sponsored sends cannot carry a custom tip, so on Write Contract it is locked while the node would be sponsored (Sponsor gas on, unless Simulate at is Next block, the network is not covered, or it sends through a private mempool or a Safe), and cleared when a change locks it. A value saved while locked is not used, and the form warns about it.",
+    key: "priorityFeeGwei",
+    label: `${FEE_LABELS.priorityFee} (gwei)`,
+    placeholder: "Network default",
+    type: "template-input",
+    ...(enabledWhen ? { enabledWhen } : {}),
+  };
+}
+
+export function maxFeeConfigField(
+  enabledWhen?: ActionConfigFieldBase["enabledWhen"]
+): ActionConfigFieldBase {
+  return {
+    example: "50",
+    helpTip:
+      "Highest total fee per gas you will pay, in gwei (base fee plus tip). Higher fees are lowered to this cap. If it is below the next block's base fee, the step fails without sending, since the transaction could not be included. Leave empty for no cap. Sponsored sends cannot carry a custom fee, so on Write Contract it is locked while the node would be sponsored (Sponsor gas on, unless Simulate at is Next block, the network is not covered, or it sends through a private mempool or a Safe), and cleared when a change locks it. A value saved while locked is not used, and the form warns about it.",
+    key: "maxFeeGwei",
+    label: `${FEE_LABELS.maxFee} (gwei)`,
+    placeholder: "No cap",
+    type: "template-input",
+    ...(enabledWhen ? { enabledWhen } : {}),
+  };
+}
+
 const SHOW_FOR_BUNDLE: ShowWhen = {
   field: SEND_MODE_KEY,
   oneOf: [...BUNDLE_SEND_MODES],
@@ -108,10 +143,10 @@ export function bundleSettingsFields(): ActionConfigFieldBase[] {
   return [
     {
       editorRenderer: "bundle-setting",
-      helpText: "Each block keeps the wallet busy for about 12 seconds more.",
       helpTip: `Bundle or Bundle and public only: how many blocks to try, starting with the next one, one signed transaction each. A whole number from 1 to ${MAX_BUNDLE_BLOCKS}; empty means ${DEFAULT_BUNDLE_BLOCKS}. Each block adds about 12 seconds while the wallet waits for the result.`,
       key: BUNDLE_SETTING_KEYS.blocks,
-      label: BUNDLE_SETTING_LABELS.blocks,
+      // The form shows the unit in the field; the label carries it to the API.
+      label: `${BUNDLE_SETTING_LABELS.blocks} (blocks)`,
       max: MAX_BUNDLE_BLOCKS,
       min: 1,
       placeholder: String(DEFAULT_BUNDLE_BLOCKS),
@@ -123,7 +158,7 @@ export function bundleSettingsFields(): ActionConfigFieldBase[] {
       editorRenderer: "bundle-setting",
       helpTip: `Bundle or Bundle and public only: how much higher the tip is for each later block, compounded, starting from Priority Fee. Later tips stop at the network's tip limit, and the step raises its fee cap to pay them, up to Max Fee (10,000 gwei when empty). A whole number from 0 to ${MAX_TIP_INCREASE_PERCENT}; empty means 0.`,
       key: BUNDLE_SETTING_KEYS.tipIncreasePercent,
-      label: BUNDLE_SETTING_LABELS.tipIncreasePercent,
+      label: `${BUNDLE_SETTING_LABELS.tipIncreasePercent} (%)`,
       max: MAX_TIP_INCREASE_PERCENT,
       min: 0,
       placeholder: "0",
@@ -153,9 +188,9 @@ export function bundleSettingsFields(): ActionConfigFieldBase[] {
     },
     {
       editorRenderer: "bundle-setting",
-      helpTip: `Bundle or Bundle and public, with Not before only: how many blocks before the first allowed block the step may already send, so the builders hold the bundle when that block starts. A whole number from 0 to ${MAX_SEND_AHEAD_BLOCKS}, no templates; empty means ${DEFAULT_SEND_AHEAD_BLOCKS}. With Target blocks, at most ${MAX_BUNDLE_BLOCKS}. 0 sends nothing until the first allowed block is the next block; above 0, builders hold valid signed transactions that early, and one that breaks the bundle rules could include them before Not before.`,
+      helpTip: `Bundle or Bundle and public, with Not before only: how many blocks before the first allowed block the step may already send, so the builders hold the bundle when that block starts. A whole number from 0 to ${MAX_SEND_AHEAD_BLOCKS}, no templates; empty means ${DEFAULT_SEND_AHEAD_BLOCKS}. With ${BUNDLE_SETTING_LABELS.blocks}, at most ${MAX_BUNDLE_BLOCKS}. 0 sends nothing until the first allowed block is the next block; above 0, builders hold valid signed transactions that early, and one that breaks the bundle rules could include them before Not before.`,
       key: BUNDLE_SETTING_KEYS.sendAheadBlocks,
-      label: BUNDLE_SETTING_LABELS.sendAheadBlocks,
+      label: `${BUNDLE_SETTING_LABELS.sendAheadBlocks} (blocks)`,
       max: MAX_SEND_AHEAD_BLOCKS,
       min: 0,
       placeholder: String(DEFAULT_SEND_AHEAD_BLOCKS),
@@ -172,7 +207,7 @@ export function bundleSettingsFields(): ActionConfigFieldBase[] {
       options: [
         { label: "Stop", value: BUNDLE_FALLBACK.STOP },
         {
-          label: "Send publicly if still needed",
+          label: "Send publicly",
           value: BUNDLE_FALLBACK.PUBLIC,
         },
       ],
@@ -387,11 +422,11 @@ export function bundleOutputFields(): OutputField[] {
     {
       field: "fallbackSent",
       description:
-        'Bundle with If not included set to "public" only: true when the first target\'s transaction was sent publicly (taken or unclear), false when it was not. A public copy that is mined and reverts is paid for.',
+        'Bundle with If not won set to "public" only: true when the first target\'s transaction was sent publicly (taken or unclear), false when it was not. A public copy that is mined and reverts is paid for.',
     },
     {
       field: "fallbackNotSentReason",
-      description: `Bundle with If not included set to "public" only, with fallbackSent false: why it was not sent, one of ${FALLBACK_NOT_SENT_REASONS.join(", ")}. check-failed: the call could not be checked; window-ending: less than two slots left; not-checked: the bundle's outcome was still open; no-public-rpc: the network's RPC for this step is a private relay, so there is nowhere public to send it; refused: no public RPC could be reached or every RPC rejected it; nonce-used: another transaction holds this nonce.`,
+      description: `Bundle with If not won set to "public" only, with fallbackSent false: why it was not sent, one of ${FALLBACK_NOT_SENT_REASONS.join(", ")}. check-failed: the call could not be checked; window-ending: less than two slots left; not-checked: the bundle's outcome was still open; no-public-rpc: the network's RPC for this step is a private relay, so there is nowhere public to send it; refused: no public RPC could be reached or every RPC rejected it; nonce-used: another transaction holds this nonce.`,
     },
     {
       field: "targetBlocks",

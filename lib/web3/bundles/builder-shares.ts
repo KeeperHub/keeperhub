@@ -1,4 +1,4 @@
-// Builder block shares as the Builders picker shows them. For information only.
+// Builder block shares as the Block builders list shows them. For information only.
 
 import { DAY_MS } from "@/lib/utils/duration";
 import { LABEL_BUILDERS } from "@/lib/web3/bundles/builder-coverage";
@@ -170,7 +170,7 @@ function utcDate(time: number): string {
   return `${date.getUTCDate()} ${MONTHS[date.getUTCMonth()]} ${date.getUTCFullYear()}`;
 }
 
-/** The line under the Builders picker: the UTC date always, noted when over 2 days old. */
+/** The last line of the open Block builders list: the UTC date always, noted when over 2 days old. */
 export function sharesCaption(
   shares: BuilderShares | undefined,
   now: number

@@ -603,7 +603,7 @@ describe("/api/workflows/[workflowId]/validate", () => {
       ]);
     });
 
-    it("reports a Not before in milliseconds and Send ahead + Target blocks above 5 as invalid-send-mode", async () => {
+    it("reports a Not before in milliseconds and Send ahead + Try for above 5 as invalid-send-mode", async () => {
       vi.stubEnv("BUNDLE_SEND_ROLLOUT", `orgs:${OWNER_ORG_ID}`);
       const withConfig = (extra: Record<string, unknown>) => ({
         ...bundleRow,
@@ -649,7 +649,7 @@ describe("/api/workflows/[workflowId]/validate", () => {
       expect(await sendModeErrors()).toEqual([
         expect.objectContaining({
           message: expect.stringContaining(
-            "Send ahead (2) + Target blocks (5) is 7."
+            "Send ahead (2) + Try for (5) is 7."
           ),
           parameterPath: "nodes[1].config.sendAheadBlocks",
         }),

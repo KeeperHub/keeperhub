@@ -13,6 +13,9 @@ const ISO_RE =
 // The same without a zone (the time optional), to suggest the UTC form.
 const NO_ZONE_RE =
   /^(\d{4}-\d{2}-\d{2})(?:[Tt ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?)?$/;
+// A date and time with UTC, or with a space before its offset.
+const SPACED_ZONE_RE =
+  /^(\d{4}-\d{2}-\d{2})[Tt ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)(?: ?(?:UTC|GMT)| Z| ([+-]\d{2}:?\d{2}))$/i;
 const OFFSET_RE = /^([+-])(\d{2}):?(\d{2})$/;
 // Digit counts of unix milliseconds, microseconds and nanoseconds, and their units per second.
 const SUBSECOND_UNITS = new Map<number, { name: string; perSecond: bigint }>([
@@ -28,7 +31,8 @@ type UnixTimeRead =
   // `reason` is a whole sentence the editor can show under the field.
   | { ok: false; reason: string };
 
-const FORMAT_REASON =
+/** The reason for text that is no time at all. */
+export const UNIX_TIME_FORMAT_REASON =
   "Use unix seconds, such as 1796126400, or a date with a time zone, such as 2026-12-01T12:00:00Z.";
 
 /**
@@ -45,7 +49,7 @@ export function readUnixTime(
     digits = value.toString();
   } else if (typeof value === "number") {
     if (!(Number.isInteger(value) && value >= 0)) {
-      return { ok: false, reason: FORMAT_REASON };
+      return { ok: false, reason: UNIX_TIME_FORMAT_REASON };
     }
     // Past the safe range String() gives an exponent; any such value is far too late.
     digits = Number.isSafeInteger(value) ? String(value) : "9".repeat(20);
@@ -57,7 +61,7 @@ export function readUnixTime(
       return readIsoDate(text, options);
     }
   } else {
-    return { ok: false, reason: FORMAT_REASON };
+    return { ok: false, reason: UNIX_TIME_FORMAT_REASON };
   }
   return readDigits(digits, options);
 }
@@ -112,6 +116,70 @@ function isRealDate(parts: number[]): boolean {
   );
 }
 
+function twoDigits(value: number): string {
+  return String(value).padStart(2, "0");
+}
+
+const FRACTION_RE = /\.\d*[1-9]/;
+const HALF_HOUR_MS = 30 * 60_000;
+
+/** The local time the parts name; of an hour the clocks repeat, the later one, so never early. */
+function laterLocal(parts: number[]): Date {
+  const [year, month, day, hour, minute, second] = parts;
+  const first = new Date(year, month - 1, day, hour, minute, second);
+  // Clocks go back one hour; two or half an hour in a few places.
+  for (const gap of [4, 2, 1].map((halves) => halves * HALF_HOUR_MS)) {
+    const later = new Date(first.getTime() + gap);
+    if (
+      later.getHours() === first.getHours() &&
+      later.getMinutes() === first.getMinutes()
+    ) {
+      return later;
+    }
+  }
+  return first;
+}
+
+/**
+ * A date and time without a time zone, read in the browser's and written with
+ * its offset; one that ends with UTC is written with Z. Undefined for any other
+ * text and for a date that is not real, so correcting it never leaves a zone
+ * nobody typed.
+ */
+export function dateInBrowserZone(text: string): string | undefined {
+  const zoned = SPACED_ZONE_RE.exec(text.trim());
+  if (zoned) {
+    return `${zoned[1]}T${zoned[2]}${zoned[3] ?? "Z"}`;
+  }
+  const match = NO_ZONE_RE.exec(text.trim());
+  if (match?.[2] === undefined) {
+    return;
+  }
+  const [, day, hour, minute, second = "00"] = match;
+  const parts = [...day.split("-"), hour, minute, second].map(Number);
+  // Date reads a year below 100 as 19xx.
+  if (!isRealDate(parts) || parts[0] < 100) {
+    return;
+  }
+  // A fraction rounds up, so the time is never early.
+  if (FRACTION_RE.test(text)) {
+    parts[5] += 1;
+  }
+  // An hour the clocks skip moves forward, so the parts are read back.
+  const local = laterLocal(parts);
+  const offset = -local.getTimezoneOffset();
+  const size = Math.abs(offset);
+  const date = [
+    local.getFullYear(),
+    twoDigits(local.getMonth() + 1),
+    twoDigits(local.getDate()),
+  ].join("-");
+  const time = [local.getHours(), local.getMinutes(), local.getSeconds()]
+    .map(twoDigits)
+    .join(":");
+  return `${date}T${time}${offset < 0 ? "-" : "+"}${twoDigits(Math.floor(size / 60))}:${twoDigits(size % 60)}`;
+}
+
 function readIsoDate(text: string, options: { strict: boolean }): UnixTimeRead {
   const match = ISO_RE.exec(text);
   if (!match) {
@@ -123,7 +191,7 @@ function readIsoDate(text: string, options: { strict: boolean }): UnixTimeRead {
         reason: `Add a time zone, such as Z for UTC: ${date}T${hour}:${minute}:${second}Z.`,
       };
     }
-    return { ok: false, reason: FORMAT_REASON };
+    return { ok: false, reason: UNIX_TIME_FORMAT_REASON };
   }
   const [, y, mo, d, h, mi, s = "0", fraction, zone] = match;
   const parts = [y, mo, d, h, mi, s].map(Number);

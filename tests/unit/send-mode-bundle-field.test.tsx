@@ -90,6 +90,8 @@ afterEach(() => {
 });
 
 const KEPT = new Set([
+  "priorityFeeGwei",
+  "maxFeeGwei",
   "network",
   "sendMode",
   "bundleBlocks",
@@ -157,8 +159,8 @@ function byTestId(id: string): HTMLElement | null {
 }
 
 function openAdvanced(): void {
-  const toggle = [...container.querySelectorAll("button")].find(
-    (candidate) => candidate.textContent?.trim() === "Advanced"
+  const toggle = [...container.querySelectorAll("button")].find((candidate) =>
+    candidate.textContent?.trim().startsWith("Advanced")
   );
   act(() => toggle?.click());
 }
@@ -217,15 +219,48 @@ describe("picking Bundle", () => {
 });
 
 describe("the bundle box", () => {
+  it("moves the fees from Advanced into Tip, and back for another Send as", async () => {
+    await render({ ...BUNDLE, priorityFeeGwei: "3", maxFeeGwei: "50" });
+    const inBox = (key: string) =>
+      byTestId("bundle-settings")?.querySelector(`#${key}`) ?? null;
+    expect(inBox("priorityFeeGwei")?.textContent).toBe("3");
+    expect(inBox("maxFeeGwei")?.textContent).toBe("50");
+    openAdvanced();
+    for (const key of ["priorityFeeGwei", "maxFeeGwei"]) {
+      expect(container.querySelectorAll(`#${key}`).length, key).toBe(1);
+    }
+    act(() => root.unmount());
+    root = createRoot(container);
+    await render({ ...WRITE, sendMode: "private-relay", priorityFeeGwei: "3" });
+    openAdvanced();
+    expect(byTestId("bundle-settings")).toBeNull();
+    expect(container.querySelector("#priorityFeeGwei")?.textContent).toBe("3");
+  });
+
+  it("names its two groups and says when it is used", async () => {
+    await render(BUNDLE);
+    const groups = [
+      ...(byTestId("bundle-settings")?.querySelectorAll('[role="group"]') ??
+        []),
+    ].map(
+      (group) =>
+        document.getElementById(group.getAttribute("aria-labelledby") ?? "")
+          ?.textContent
+    );
+    expect(groups).toEqual(["Tip", "Sending"]);
+    expect(byTestId("bundle-settings")?.textContent).toContain(
+      "Only used when Send as is Bundle, except Priority Fee and Max Fee: they also count if you pick something else."
+    );
+  });
+
   it("shows under Send as, and hides Simulate at", async () => {
     await render({ ...BUNDLE, bundleBlocks: "3", simulateAt: "next-block" });
     const box = byTestId("bundle-settings");
     expect(box?.getAttribute("role")).toBe("group");
-    expect(box?.textContent).toContain("Target blocks");
-    expect(box?.textContent).toContain("Tip increase per block (%)");
-    expect(box?.textContent).toContain("All 3 builders, including new ones");
+    expect(box?.textContent).toContain("Try for");
+    expect(box?.textContent).toContain("Tip increase per block");
     expect(byTestId("bundle-settings-note")?.textContent).toContain(
-      "put a deadline in the calldata"
+      "put a deadline in it"
     );
     expect(
       byTestId("bundle-settings-note")?.querySelector("a")?.getAttribute("href")
@@ -257,7 +292,7 @@ describe("the bundle box", () => {
     expect(blocks?.getAttribute("aria-invalid")).toBe("true");
     const text = byTestId("bundle-settings")?.textContent ?? "";
     expect(text).toContain("Use a whole number from 1 to 5.");
-    expect(text).not.toContain("Tips:");
+    expect(text).not.toContain("then");
     expect(text).not.toContain("Tries");
   });
 
@@ -270,7 +305,7 @@ describe("the bundle box", () => {
       maxFeeGwei: "6.5",
     });
     expect(byTestId("bundle-settings")?.textContent).toContain(
-      "Tips: 5, 6 and 6.5 gwei, from Priority Fee in Advanced. Later tips stop at the network's tip limit. The step raises its fee cap to pay them, up to Max Fee, and the wallet must hold Gas Limit x that cap. A tip is paid only up to what the 6.5 gwei Max Fee leaves above the base fee."
+      "5, then 6, then 6.5 gwei. Max Fee stops it there."
     );
   });
 
@@ -329,9 +364,7 @@ describe("the bundle box", () => {
     expect(byTestId("bundle-settings")?.textContent).toContain(
       "Not on this network: gone. Runs skip it; changing these settings is refused until it is removed."
     );
-    expect(byTestId("bundle-settings")?.textContent).toContain(
-      "2 of 3 builders, not new ones"
-    );
+    expect(byTestId("bundle-settings")?.textContent).toContain("1 of 3");
   });
 
   it("does not flag builders while the network's list is not known (a template)", async () => {
@@ -346,7 +379,7 @@ describe("the bundle box", () => {
       "The network's builders are checked when the step runs."
     );
     expect(
-      byTestId("bundle-settings")?.querySelector(".text-destructive")
+      byTestId("bundle-settings")?.querySelector(".text-red-400")
     ).toBeNull();
   });
 });
@@ -470,7 +503,7 @@ const BUNDLE_AND_PUBLIC = { ...BUNDLE, sendMode: "bundle-and-public" };
 const PUBLIC_HINT =
   "Sent to the block builders and to the public mempool too, from the first target block (or Not before, when set). Only one copy can be mined. If the public copy is mined and reverts, your wallet pays its gas. Anyone can see the public copy, and it stays valid until the wallet's next transaction. Each builder sees the calldata and gets valid signed transactions.";
 const RISK_HINT =
-  "The public copy is visible in the mempool: anyone can read its calldata and trade around it before it is mined. Once mined it pays gas, up to Gas Limit x Max Fee, even if it reverts.";
+  "Your first offer, the lowest, goes out publicly. Everybody can see it and trade around it. It can land later, and it can cost gas even if you lose.";
 
 function describedText(element: Element | null | undefined): string[] {
   return (element?.getAttribute("aria-describedby") ?? "")
@@ -484,28 +517,23 @@ function fallbackTrigger(): HTMLElement | null {
 }
 
 describe("what builders can do", () => {
-  const TRUST = /bundle rules|valid signed transactions|sees the calldata/g;
+  const TRUST = /valid signed transactions|read your call|sees the calldata/g;
 
-  it("is said only in the Send as hint and the box note", async () => {
+  it("is always on the page in the box note", async () => {
     for (const sendMode of ["bundle", "bundle-and-public"]) {
       act(() => root.unmount());
       root = createRoot(container);
-      await render({
-        ...BUNDLE,
-        sendMode,
-        notBefore: "1796126400",
-        sendAheadBlocks: "2",
-        bundleFallback: "public",
-      });
-      const hint = byTestId("send-mode-field")?.querySelector("p");
+      await render({ ...BUNDLE, sendMode, notBefore: "4102444800" });
       const note = byTestId("bundle-settings-note");
-      expect(hint?.textContent?.match(TRUST), sendMode).not.toBeNull();
       expect(note?.textContent?.match(TRUST), sendMode).not.toBeNull();
-      const rest = (container.textContent ?? "")
-        .replace(hint?.textContent ?? "", "")
-        .replace(note?.textContent ?? "", "");
-      expect(rest).toContain("Send ahead");
-      expect(rest.match(TRUST), sendMode).toBeNull();
+      expect(
+        [...(note?.querySelectorAll("a") ?? [])].map((link) => link.textContent)
+      ).toEqual(["What builders can do"]);
+      expect(
+        byTestId("not-before-start")?.querySelector("a")?.getAttribute("href")
+      ).toBe(
+        "https://docs.keeperhub.com/plugins/web3#send-ahead-with-not-before"
+      );
     }
   });
 
@@ -571,19 +599,35 @@ describe("Bundle and public in the Send as menu", () => {
     );
   });
 
-  it("shows its hint under the closed field, read with it", async () => {
+  it("explains itself behind the small i, which opens by tap", async () => {
     await render(BUNDLE_AND_PUBLIC);
-    expect(describedText(container.querySelector("#sendMode"))).toEqual([
-      PUBLIC_HINT,
-    ]);
+    const help = container.querySelector<HTMLButtonElement>(
+      '[aria-label="About Send as"]'
+    );
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe = () => undefined;
+        unobserve = () => undefined;
+        disconnect = () => undefined;
+      }
+    );
+    expect(document.querySelector('[role="tooltip"]')).toBeNull();
+    await act(async () => {
+      help?.click();
+      await Promise.resolve();
+    });
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(
+      PUBLIC_HINT
+    );
   });
 
-  it("draws the bundle box without If not included", async () => {
+  it("draws the bundle box without If not won", async () => {
     await render({ ...BUNDLE_AND_PUBLIC, bundleFallback: "public" });
     const box = byTestId("bundle-settings");
-    expect(box?.textContent).toContain("Target blocks");
-    expect(box?.textContent).toContain("Tip increase per block (%)");
-    expect(box?.textContent).not.toContain("If not included");
+    expect(box?.textContent).toContain("Try for");
+    expect(box?.textContent).toContain("Tip increase per block");
+    expect(box?.textContent).not.toContain("If not won");
     expect(fallbackTrigger()).toBeNull();
     expect(byTestId("bundle-fallback-risk")).toBeNull();
   });
@@ -600,7 +644,7 @@ describe("Bundle and public in the Send as menu", () => {
   });
 });
 
-describe("If not included", () => {
+describe("If not won", () => {
   const field = () =>
     findActionById("web3/write-contract")
       ?.configFields.flatMap((entry) =>
@@ -610,11 +654,11 @@ describe("If not included", () => {
 
   it("is a Stop / Send publicly select shown only for Bundle, with no default", () => {
     expect(field()).toMatchObject({
-      label: "If not included",
+      label: "If not won",
       type: "select",
       options: [
         { label: "Stop", value: "stop" },
-        { label: "Send publicly if still needed", value: "public" },
+        { label: "Send publicly", value: "public" },
       ],
       showWhen: { field: "sendMode", equals: "bundle" },
     });
@@ -627,20 +671,18 @@ describe("If not included", () => {
     const trigger = fallbackTrigger();
     expect(trigger?.textContent).toBe("Stop");
     expect(trigger?.getAttribute("aria-invalid")).toBeNull();
-    expect(describedText(trigger)).toEqual([
-      "When no builder includes the bundle, the step ends Not landed.",
-    ]);
+    expect(describedText(trigger)).toEqual([]);
     expect(byTestId("bundle-fallback-risk")).toBeNull();
-    // Order in the box: the tips, then If not included, then the note.
+    // Order in the box: the tips, then If not won, then the note.
     const settings = [
       ...(byTestId("bundle-settings")?.querySelectorAll("[data-setting]") ??
         []),
     ].map((element) => element.getAttribute("data-setting"));
     expect(settings.at(-1)).toBe("bundleFallback");
-    expect(settings.at(-2)).toBe("bundleTipIncreasePercent");
+    expect(settings.at(-2)).toBe("bundleBlocks");
     expect(
       [...container.querySelectorAll("label")].find(
-        (label) => label.textContent === "If not included"
+        (label) => label.textContent === "If not won"
       )?.htmlFor
     ).toBe(trigger?.id);
   });
@@ -648,12 +690,9 @@ describe("If not included", () => {
   it("with Send publicly, warns that a mined public copy that reverts is paid for", async () => {
     await render({ ...BUNDLE, bundleFallback: "public" });
     const trigger = fallbackTrigger();
-    expect(trigger?.textContent).toBe("Send publicly if still needed");
+    expect(trigger?.textContent).toBe("Send publicly");
     expect(byTestId("bundle-fallback-risk")?.textContent).toBe(RISK_HINT);
-    expect(describedText(trigger)).toEqual([
-      "When no builder includes the bundle and the call still works, the first target block's transaction (the lowest tip) goes to the public mempool.",
-      RISK_HINT,
-    ]);
+    expect(describedText(trigger)).toEqual([RISK_HINT]);
   });
 
   it("flags a saved value that is neither choice", async () => {
@@ -661,9 +700,7 @@ describe("If not included", () => {
     const trigger = fallbackTrigger();
     expect(trigger?.getAttribute("aria-invalid")).toBe("true");
     expect(trigger?.textContent).toBe("{{Read.value}}");
-    expect(describedText(trigger)).toEqual([
-      "Pick Stop or Send publicly if still needed.",
-    ]);
+    expect(describedText(trigger)).toEqual(["Pick Stop or Send publicly."]);
   });
 
   it("writes the picked choice", async () => {
@@ -678,7 +715,7 @@ describe("If not included", () => {
       await Promise.resolve();
     });
     const option = [...document.body.querySelectorAll('[role="option"]')].find(
-      (candidate) => candidate.textContent === "Send publicly if still needed"
+      (candidate) => candidate.textContent === "Send publicly"
     );
     expect(option).toBeDefined();
     await act(async () => {

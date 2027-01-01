@@ -162,7 +162,7 @@ const BUNDLE_ONLY_KEYS = [
   [BUNDLE_SETTING_KEYS.fallback, BUNDLE_SETTING_LABELS.fallback],
 ] as const;
 
-/** Not before, Send ahead and If not included, compared on every Send as: only a bundle may hold them. */
+/** Not before, Send ahead and If not won, compared on every Send as: only a bundle may hold them. */
 function bundleOnlyKeysOf(config: Config): string {
   return JSON.stringify(BUNDLE_ONLY_KEYS.map(([key]) => config[key]));
 }
@@ -179,7 +179,7 @@ function strayBundleOnlyKeyIssue(
     return;
   }
   const [key, label] = stray;
-  // If not included is Bundle's alone; Bundle and public ignores it.
+  // If not won is Bundle's alone; Bundle and public ignores it.
   const modes =
     key === BUNDLE_SETTING_KEYS.fallback
       ? sendAsSubject(SEND_MODE.BUNDLE)

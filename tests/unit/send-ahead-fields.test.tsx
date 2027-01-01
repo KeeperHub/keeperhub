@@ -8,7 +8,12 @@ vi.mock("server-only", () => ({}));
 
 import "@/lib/workflow/editor/extensions";
 import { ActionConfigRenderer } from "@/components/workflow/config/action-config-renderer";
-import { formatDateTime } from "@/lib/web3/unix-time-display";
+import { dateInBrowserZone, readUnixTime } from "@/lib/web3/unix-time";
+import {
+  browserTimeZone,
+  formatDateTime,
+  formatDateTimeWithZone,
+} from "@/lib/web3/unix-time-display";
 import {
   setEditorBundlesEnabled,
   setEditorSendModeChains,
@@ -43,6 +48,8 @@ let container: HTMLDivElement;
 let root: Root;
 
 beforeEach(() => {
+  // Before every date used here; only the clock is fixed, timers run.
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-01T00:00:00Z") });
   vi.stubEnv("NEXT_PUBLIC_GAS_SPONSORSHIP_ENABLED", "true");
   (
     globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -69,6 +76,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   container.remove();
+  vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
@@ -96,8 +104,14 @@ function fieldsOf(actionType: string): ActionConfigField[] {
   return out;
 }
 
+let latest: Record<string, unknown> = {};
+let setFromOutside: (key: string, value: unknown) => void = () => undefined;
+
 function Harness({ initial }: { initial: Record<string, unknown> }) {
   const [config, setConfig] = useState(initial);
+  latest = config;
+  setFromOutside = (key, value) =>
+    setConfig((current) => ({ ...current, [key]: value }));
   return (
     <ActionConfigRenderer
       config={config}
@@ -148,7 +162,7 @@ function notBeforeBox(): HTMLElement | null {
 }
 
 describe("Not before in the bundle box", () => {
-  it("is empty by default, with its hints, and Send ahead is hidden", async () => {
+  it("is empty by default, and Send ahead is hidden", async () => {
     await render(BUNDLE);
     const box = notBeforeBox();
     expect(box?.getAttribute("role")).toBe("textbox");
@@ -157,24 +171,13 @@ describe("Not before in the bundle box", () => {
       box?.getAttribute("aria-labelledby") ?? ""
     );
     expect(label?.textContent).toBe("Not before");
-    expect(describedBy(box)).toEqual([
-      "Optional. The earliest time for the bundle's block; when timing matters, also check block.timestamp in the contract. Unix seconds, such as 1796126400, or a date with a time zone, such as 2026-12-01T12:00:00Z. Can be a template, such as {{Read Contract.result}}. Empty: sends for the next blocks.",
-      "A run that is too early sends nothing and ends Skipped (Waiting). A waiting run counts toward your plan's runs like any other run. With a Block trigger at every block, that is about 7,200 runs a day; to run fewer, use a Block Interval of up to Send ahead + 1. See Schedule advice.",
-    ]);
-    const advice = [...document.querySelectorAll("a")].find(
-      (link) => link.textContent === "Schedule advice"
-    );
-    expect(advice?.getAttribute("href")).toBe(
-      "https://docs.keeperhub.com/plugins/web3#send-ahead-with-not-before"
-    );
+    expect(describedBy(box)).toEqual([]);
     expect(setting("sendAheadBlocks")).toBeNull();
-    expect(boxText()).toContain(
-      "Tries 3 blocks in a row, starting with the next one"
-    );
+    expect(boxText()).toContain("Tries for about 36 seconds.");
     expect(byTestId("time-field-notBefore-reads-as")).toBeNull();
   });
 
-  it("reads a date with a zone, shows Send ahead and counts from the first allowed block", async () => {
+  it("reads a date with a zone, shows Send ahead and lists the offers", async () => {
     await render({
       ...BUNDLE,
       notBefore: "2026-12-01T12:00:00Z",
@@ -183,10 +186,8 @@ describe("Not before in the bundle box", () => {
     });
     const readsAs = byTestId("time-field-notBefore-reads-as");
     expect(readsAs?.textContent).toBe(
-      `Reads as ${formatDateTime(UNLOCK)} in your time zone (1796126400).`
+      `${formatDateTimeWithZone(UNLOCK)}, your time zone (${browserTimeZone()}).`
     );
-    // The full date with its zone is in the tooltip.
-    expect(readsAs?.getAttribute("title")).toMatch(/2026/);
     expect(describedBy(notBeforeBox())[0]).toBe(readsAs?.textContent);
     expect(notBeforeBox()?.getAttribute("aria-invalid")).toBeNull();
 
@@ -194,21 +195,16 @@ describe("Not before in the bundle box", () => {
     expect(ahead).not.toBeNull();
     expect(ahead?.placeholder).toBe("0");
     expect(describedBy(ahead)).toEqual([
-      "0 to 3. Sends nothing until the first allowed block is the next one, so no builder holds it earlier.",
-      "Send ahead + Target blocks: at most 5 (now 0 + 3).",
+      "blocks",
+      "Never aims for a block before the time above. After a missed block slot it can start a little later.",
     ]);
-    expect(boxText()).toContain(
-      "Tries 3 blocks in a row, starting with the first block allowed by Not before, then the step ends."
-    );
-    expect(boxText()).toContain(
-      "Tips: 5, 6 and 7.2 gwei, from Priority Fee in Advanced, counted from the first allowed block."
-    );
+    expect(boxText()).toContain("5, then 6, then 7.2 gwei.");
   });
 
   it("reads unix seconds as they are", async () => {
     await render({ ...BUNDLE, notBefore: "1796126400" });
     expect(byTestId("time-field-notBefore-reads-as")?.textContent).toContain(
-      "(1796126400)"
+      formatDateTime(1_796_126_400)
     );
   });
 
@@ -220,16 +216,149 @@ describe("Not before in the bundle box", () => {
     expect(error?.textContent).toBe(
       "This looks like milliseconds. Use seconds: 1796126400."
     );
-    expect(error?.className).toContain("text-destructive");
+    expect(error?.className).toContain("text-red-400");
     expect(describedBy(box)[0]).toBe(error?.textContent);
     expect(byTestId("time-field-notBefore-reads-as")).toBeNull();
   });
 
-  it("asks for a zone on a date without one", async () => {
+  it("asks for a zone on a saved date without one", async () => {
     await render({ ...BUNDLE, notBefore: "2026-12-01 12:00" });
     expect(byTestId("time-field-notBefore-error")?.textContent).toBe(
       "Add a time zone, such as Z for UTC: 2026-12-01T12:00:00Z."
     );
+  });
+
+  it("reads a typed date without a zone in the browser's, and saves it with the zone", async () => {
+    await render(BUNDLE);
+    const box = notBeforeBox();
+    await act(async () => {
+      box?.focus();
+      if (box) {
+        box.textContent = "2026-12-01 14:00";
+      }
+      box?.dispatchEvent(new Event("input", { bubbles: true }));
+      await Promise.resolve();
+    });
+    const local = Date.parse("2026-12-01T14:00:00") / 1000;
+    expect(latest.notBefore).toBe(dateInBrowserZone("2026-12-01 14:00"));
+    expect(readUnixTime(latest.notBefore, { strict: true })).toEqual({
+      ok: true,
+      seconds: local,
+    });
+    // The typed text stays while it is edited.
+    expect(box?.textContent).toBe("2026-12-01 14:00");
+    await act(async () => {
+      box?.blur();
+      // The editor takes the blur in a later task.
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    });
+    expect(notBeforeBox()?.textContent).toBe(latest.notBefore);
+    expect(byTestId("time-field-notBefore-reads-as")?.textContent).toBe(
+      `${formatDateTimeWithZone(local)}, your time zone (${browserTimeZone()}).`
+    );
+  });
+
+  async function typeIn(text: string, key = "notBefore"): Promise<void> {
+    const box = document.getElementById(key);
+    await act(async () => {
+      box?.focus();
+      if (box) {
+        box.textContent = text;
+      }
+      box?.dispatchEvent(new Event("input", { bubbles: true }));
+      await Promise.resolve();
+    });
+  }
+
+  async function leave(key = "notBefore"): Promise<void> {
+    await act(async () => {
+      document.getElementById(key)?.blur();
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    });
+  }
+
+  it("judges a half-typed date only once it is left", async () => {
+    await render(BUNDLE);
+    await typeIn("2027-12-01 14");
+    expect(byTestId("time-field-notBefore-error")).toBeNull();
+    await leave();
+    expect(byTestId("time-field-notBefore-error")?.textContent).toContain(
+      "Type a date and a time"
+    );
+  });
+
+  it.each([
+    ["priorityFeeGwei", "0", "Use a number above 0"],
+    ["maxFeeGwei", "0.", "Use a number above 0"],
+    ["maxFeeGwei", "2", "Max Fee is below Priority Fee"],
+  ])("judges %s only once it is left: %s", async (key, text, error) => {
+    await render({ ...BUNDLE, priorityFeeGwei: "3" });
+    await typeIn(text, key);
+    expect(latest[key]).toBe(text);
+    expect(byTestId(`${key}-error`)).toBeNull();
+    await leave(key);
+    expect(byTestId(`${key}-error`)?.textContent).toContain(error);
+  });
+
+  it.each(["priorityFeeGwei", "maxFeeGwei", "notBefore"])(
+    "a click on the name of %s puts the cursor in it",
+    async (key) => {
+      await render(BUNDLE);
+      const name = document.querySelector<HTMLElement>(`label[for="${key}"]`);
+      act(() => name?.click());
+      expect(document.activeElement?.id).toBe(key);
+    }
+  );
+
+  it("gives a corrected typo the browser's zone, never UTC", async () => {
+    await render(BUNDLE);
+    await typeIn("2027-02-29 14:00");
+    await leave();
+    expect(latest.notBefore).toBe("2027-02-29 14:00");
+    expect(byTestId("time-field-notBefore-error")?.textContent).toBe(
+      "This is not a real date and time."
+    );
+    await typeIn(String(latest.notBefore).replace("-29", "-28"));
+    await leave();
+    expect(latest.notBefore).toBe(dateInBrowserZone("2027-02-28 14:00"));
+  });
+
+  it("keeps the typed text when the whole window loses the focus", async () => {
+    await render(BUNDLE);
+    await typeIn("2027-12-01 14:00");
+    await act(async () => {
+      // The field stays the active element, as in a browser.
+      notBeforeBox()?.dispatchEvent(
+        new FocusEvent("focusout", { bubbles: true })
+      );
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    });
+    expect(notBeforeBox()?.textContent).toBe("2027-12-01 14:00");
+  });
+
+  it("keeps the zone of a saved date when only its hour is edited", async () => {
+    await render({ ...BUNDLE, notBefore: "2027-12-01T14:00:00+05:45" });
+    await typeIn("2027-12-01T15:00:00+05:45");
+    await leave();
+    expect(latest.notBefore).toBe("2027-12-01T15:00:00+05:45");
+  });
+
+  it("shows a value changed from outside instead of the typed one", async () => {
+    await render(BUNDLE);
+    await typeIn("2027-12-01 14:00");
+    await act(async () => {
+      setFromOutside("notBefore", "1900000000");
+      notBeforeBox()?.blur();
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    });
+    expect(notBeforeBox()?.textContent).toBe("1900000000");
+    // Judged at once, also while the field still has the focus.
+    await typeIn("2027-12-01 15:00");
+    await act(async () => {
+      setFromOutside("notBefore", "tomorrow");
+      await Promise.resolve();
+    });
+    expect(byTestId("time-field-notBefore-error")).not.toBeNull();
   });
 
   it("leaves a template to the run, and shows Send ahead for it", async () => {
@@ -245,7 +374,7 @@ describe("Not before in the bundle box", () => {
 });
 
 describe("Send ahead", () => {
-  it("names both fields when Send ahead + Target blocks is over 5", async () => {
+  it("names both fields when Send ahead + Try for is over 5", async () => {
     await render({
       ...BUNDLE,
       notBefore: "1796126400",
@@ -254,21 +383,20 @@ describe("Send ahead", () => {
     });
     const error = byTestId("sendAheadBlocks-shared-error");
     expect(error?.textContent).toBe(
-      "Send ahead (2) + Target blocks (4) is 6. Together they can be at most 5, so lower one of them."
+      "Send ahead (2) + Try for (4) is 6. Together they can be at most 5, so lower one of them."
     );
     const ahead = setting("sendAheadBlocks");
     expect(ahead?.getAttribute("aria-invalid")).toBe("true");
     expect(describedBy(ahead)).toContain(error?.textContent);
-    // Target blocks shows its own short line, tied to it.
+    // Try for shows its own short line, tied to it.
     const blocks = setting("bundleBlocks");
     const short = byTestId("bundleBlocks-shared-error");
-    expect(short?.textContent).toBe("With Send ahead, at most 5 (now 6).");
-    expect(short?.className).toContain("text-destructive");
-    expect(blocks?.getAttribute("aria-invalid")).toBe("true");
-    expect(describedBy(blocks)[0]).toBe(short?.textContent);
-    expect(describedBy(setting("sendAheadBlocks"))).toContain(
-      "Send ahead + Target blocks: at most 5."
+    expect(short?.textContent).toBe(
+      "Try for and Send ahead together: at most 5 blocks (now 6)."
     );
+    expect(short?.className).toContain("text-red-400");
+    expect(blocks?.getAttribute("aria-invalid")).toBe("true");
+    expect(describedBy(blocks)[1]).toBe(short?.textContent);
   });
 
   it("fits at 5, with 0 sending only from the first allowed block", async () => {
@@ -281,16 +409,16 @@ describe("Send ahead", () => {
     expect(byTestId("sendAheadBlocks-shared-error")).toBeNull();
     expect(byTestId("bundleBlocks-shared-error")).toBeNull();
     expect(setting("bundleBlocks")?.getAttribute("aria-invalid")).toBeNull();
-    expect(describedBy(setting("sendAheadBlocks"))[0]).toContain(
-      "Sends nothing until the first allowed block is the next one"
+    expect(describedBy(setting("sendAheadBlocks"))[1]).toContain(
+      "Never aims for a block before the time above. After a missed block slot it can start a little later."
     );
   });
 
   it("says builders hold the bundle early above 0", async () => {
     await render({ ...BUNDLE, notBefore: "1796126400", sendAheadBlocks: "2" });
     expect(describedBy(setting("sendAheadBlocks"))).toEqual([
-      "0 to 3. Sends up to 2 blocks before the first allowed block, so the builders already hold the bundle when it starts.",
-      "Send ahead + Target blocks: at most 5 (now 2 + 3).",
+      "blocks",
+      "The builders get the offer up to 2 blocks earlier.",
     ]);
   });
 
@@ -304,7 +432,7 @@ describe("Send ahead", () => {
     await render({ ...BUNDLE, sendAheadBlocks: "9" });
     const ahead = setting("sendAheadBlocks");
     expect(ahead?.getAttribute("aria-invalid")).toBe("true");
-    expect(describedBy(ahead)[0]).toBe("Use a whole number from 0 to 3.");
+    expect(describedBy(ahead)[1]).toBe("Use a whole number from 0 to 3.");
   });
 });
 

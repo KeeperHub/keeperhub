@@ -645,7 +645,7 @@ const NOT_LANDING_DETAIL =
 const NO_LONGER_NEEDED_WHEN_RACING = NOT_INCLUDED_REASON_TEXT[
   "no-longer-needed"
 ].replace("made it first", "made it first (normal when racing others)");
-const NOT_LANDING_NEXT_STEP = `Each Write Contract step says which of these applies to its bundle. ${NOT_INCLUDED_REASON_TEXT["not-picked"]} With Max Fee set in Advanced, a tip is paid only up to what Max Fee leaves above the base fee, so raise it too. ${NO_LONGER_NEEDED_WHEN_RACING} ${NOT_INCLUDED_REASON_TEXT["not-checked"]} ${PUBLIC_COPY_DROPPED_NEXT_STEP}`;
+const NOT_LANDING_NEXT_STEP = `Each Write Contract step says which of these applies to its bundle. ${NOT_INCLUDED_REASON_TEXT["not-picked"]} With Max Fee set, a tip is paid only up to what Max Fee leaves above the base fee, so raise it too. ${NO_LONGER_NEEDED_WHEN_RACING} ${NOT_INCLUDED_REASON_TEXT["not-checked"]} ${PUBLIC_COPY_DROPPED_NEXT_STEP}`;
 function lastReminderUntil(refused: boolean, notLanding: boolean): string {
   if (refused) {
     return "its runs are accepted again";
