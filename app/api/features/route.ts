@@ -10,15 +10,28 @@ import {
 } from "@/lib/middleware/auth-helpers";
 import { isPythPriceTriggerEnabled } from "@/lib/pyth/feature-flag";
 import { isRolloutActive } from "@/lib/rollout";
-import { bundlesOfferedToOrg } from "@/lib/web3/bundles/rollout";
+import {
+  bundlesOfferedToOrg,
+  isBundleAutoFeeEnabledForOrg,
+} from "@/lib/web3/bundles/rollout";
 
-/** Whether the calling org is offered bundles (rollout and searcher key); never the settings. */
-async function bundleSendEnabled(
+type BundleFlags = {
+  bundleSendEnabled: boolean;
+  bundleAutoFeeEnabled: boolean;
+};
+
+const NO_BUNDLES: BundleFlags = {
+  bundleSendEnabled: false,
+  bundleAutoFeeEnabled: false,
+};
+
+/** Whether the calling org is offered bundles (rollout and searcher key) and their automatic fee; never the settings. */
+async function bundleFlags(
   request: Request,
   organizationId?: string
-): Promise<boolean> {
+): Promise<BundleFlags> {
   if (!isRolloutActive(process.env.BUNDLE_SEND_ROLLOUT)) {
-    return false;
+    return NO_BUNDLES;
   }
   let orgId = organizationId;
   if (!orgId) {
@@ -27,10 +40,16 @@ async function bundleSendEnabled(
       orgId = "error" in resolved ? undefined : resolved.organizationId;
     } catch {
       // No org to check: the editor does not offer bundles.
-      return false;
+      return NO_BUNDLES;
     }
   }
-  return orgId !== undefined && bundlesOfferedToOrg(orgId);
+  if (orgId === undefined || !bundlesOfferedToOrg(orgId)) {
+    return NO_BUNDLES;
+  }
+  return {
+    bundleSendEnabled: true,
+    bundleAutoFeeEnabled: isBundleAutoFeeEnabledForOrg(orgId),
+  };
 }
 
 // Returns the feature snapshot for the calling org so the UI can render
@@ -44,7 +63,7 @@ export async function GET(request: Request): Promise<NextResponse> {
       features: getAllFeatures(),
       billingEnabled: false,
       pythPriceTriggerEnabled: isPythPriceTriggerEnabled(),
-      bundleSendEnabled: await bundleSendEnabled(request),
+      ...(await bundleFlags(request)),
     });
   }
 
@@ -65,7 +84,7 @@ export async function GET(request: Request): Promise<NextResponse> {
       ...buildFeatureSnapshot(plan),
       billingEnabled: true,
       pythPriceTriggerEnabled: isPythPriceTriggerEnabled(),
-      bundleSendEnabled: await bundleSendEnabled(request, organizationId),
+      ...(await bundleFlags(request, organizationId)),
     });
   } catch (error) {
     logSystemError(

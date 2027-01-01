@@ -14,6 +14,7 @@ type SnapshotResponse = FeatureSnapshotForClient & {
   pythPriceTriggerEnabled: boolean;
   /** The organization may send Write Contract steps as bundles. */
   bundleSendEnabled?: boolean;
+  bundleAutoFeeEnabled?: boolean;
 };
 
 const RETRY_INTERVAL_MS = 250;

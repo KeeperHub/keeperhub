@@ -19,6 +19,8 @@ import {
 } from "@/lib/rollout";
 import {
   bundlesOfferedToOrg,
+  isBundleAutoFeeActive,
+  isBundleAutoFeeEnabledForOrg,
   isBundleSendEnabledForOrg,
   reportBundleSetup,
 } from "@/lib/web3/bundles/rollout";
@@ -168,6 +170,27 @@ describe("isBundleSendEnabledForOrg", () => {
     expect(isBundleSendEnabledForOrg("org-a", "percent:100")).toBe(false);
     expect(isBundleSendEnabledForOrg("org-a", " percent:100")).toBe(false);
     expect(mockLogWarn).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("isBundleAutoFeeEnabledForOrg", () => {
+  it("is off when unset, and reads its own setting", () => {
+    vi.stubEnv("BUNDLE_SEND_ROLLOUT", "all");
+    vi.stubEnv("BUNDLE_AUTO_FEE_ROLLOUT", "");
+    expect(isBundleAutoFeeEnabledForOrg("org-a")).toBe(false);
+    expect(isBundleAutoFeeActive()).toBe(false);
+    vi.stubEnv("BUNDLE_AUTO_FEE_ROLLOUT", "orgs:org-a");
+    expect(isBundleAutoFeeEnabledForOrg("org-a")).toBe(true);
+    expect(isBundleAutoFeeEnabledForOrg("org-b")).toBe(false);
+    expect(isBundleAutoFeeActive()).toBe(true);
+  });
+
+  it("refuses a percent, with one warning naming the setting", () => {
+    mockLogWarn.mockClear();
+    expect(isBundleAutoFeeEnabledForOrg("org-a", "percent:100")).toBe(false);
+    expect(isBundleAutoFeeActive("percent:100")).toBe(false);
+    expect(mockLogWarn).toHaveBeenCalledTimes(1);
+    expect(mockLogWarn.mock.calls[0][0]).toContain("BUNDLE_AUTO_FEE_ROLLOUT");
   });
 });
 
