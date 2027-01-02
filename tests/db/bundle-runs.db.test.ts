@@ -3213,22 +3213,6 @@ describe.skipIf(SKIP)("bundle runs", () => {
     });
   });
 
-  it("goes on with the other nonces when a check cannot be noted", async () => {
-    await send("run-1", { result: MISS });
-    await send("run-2", { offer: { nonce: 8 }, hashes: ["c"], result: MISS });
-    await age(3_600_000);
-    const spy = vi.spyOn(db, "update").mockImplementation(() => {
-      throw new Error("deadlock detected");
-    });
-    try {
-      expect(await sweepBundleRuns(new Date(), inAMinute())).toMatchObject({
-        examined: 2,
-      });
-    } finally {
-      spy.mockRestore();
-    }
-  });
-
   it.each<[string, BundleStepResult, Record<string, Mined>, string]>([
     [
       "its bundle landed, the step still saw its copy open",
@@ -3446,21 +3430,49 @@ describe.skipIf(SKIP)("bundle runs", () => {
     });
   });
 
-  it("does not wait long for a nonce whose rows are locked", async () => {
-    await send("run-1", { result: MISS });
-    await age(3_600_000);
-    await db.transaction(async (tx) => {
-      await tx.select().from(bundleStepRuns).for("update");
-      await sweepBundleRuns(new Date(), inAMinute());
-    });
-    expect(h.logWarn.mock.calls).toEqual([
-      [
-        expect.stringContaining("could not be noted"),
-        { chain_id: "1", error: "55P03" },
-      ],
-    ]);
-    expect((await onlyRun()).checkedAt).toBeNull();
-  });
+  const NOT_NOTED = "could not be noted";
+  const NOT_READ = "its reserve stays";
+  it.each<
+    [string, BundleStepResult | undefined, Record<string, Mined>, string[]]
+  >([
+    ["note a check", MISS, {}, [NOT_NOTED]],
+    ["end a run that was cut off", undefined, {}, [NOT_READ, NOT_NOTED]],
+    [
+      "take back a landing",
+      WIN,
+      { [hash("b")]: { block: 102 } },
+      [NOT_READ, NOT_NOTED],
+    ],
+  ])(
+    "does not wait long for locked rows, and goes on with the other nonces: to %s",
+    async (_write, result, mined, warnings) => {
+      chain(mined);
+      await send("run-1", { result });
+      await send("run-2", { offer: { nonce: 8 }, hashes: ["c"], result: MISS });
+      await age(3_600_000);
+      chain({});
+      h.logWarn.mockClear();
+      await db.transaction(async (tx) => {
+        await tx
+          .select()
+          .from(bundleStepRuns)
+          .where(eq(bundleStepRuns.nonce, 7))
+          .for("update");
+        expect(await sweepBundleRuns(new Date(), inAMinute())).toMatchObject({
+          examined: 2,
+        });
+      });
+      expect(h.logWarn.mock.calls).toEqual(
+        warnings.map((text) => [
+          expect.stringContaining(text),
+          { chain_id: "1", error: "55P03" },
+        ])
+      );
+      const rows = await runs();
+      expect(rows.find((row) => row.nonce === 7)?.checkedAt).toBeNull();
+      expect(rows.find((row) => row.nonce === 8)?.checkedAt).not.toBeNull();
+    }
+  );
 
   it("warns with the database's own code when a nonce cannot be closed", async () => {
     await send("run-1", { result: MISS });
