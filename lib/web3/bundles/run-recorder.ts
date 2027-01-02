@@ -77,8 +77,8 @@ export type BundleStepResult = {
 export type BundleRunRecorder = {
   /** Why nothing will be sent, where the result alone does not say it. */
   notSent: (reason: BundleNotSentReason) => void;
-  /** The reserve. Manual fee returns at once; a returned promise is waited for with the signing. */
-  claim: (offer: BundleOffer) => Promise<void> | undefined;
+  /** The reserve. Manual fee does not wait for it. */
+  claim: (offer: BundleOffer) => void;
   /** The signed hashes, in the transaction that records the nonce. */
   signed: (tx: Tx, blocks: BundleRunBlock[]) => Promise<void>;
   /** The builders' answers for one target block. */

@@ -3239,7 +3239,7 @@ describe("the recorded run", () => {
       "paused",
       () => {
         h.switchesOff.add("bundle_send");
-        return;
+        return undefined;
       },
     ],
     [
@@ -3247,7 +3247,7 @@ describe("the recorded run", () => {
       "paused",
       () => {
         h.pauseInSession = true;
-        return;
+        return undefined;
       },
     ],
     [
@@ -3255,7 +3255,7 @@ describe("the recorded run", () => {
       "switch-unread",
       () => {
         h.switchesUnread.add("bundle_send");
-        return;
+        return undefined;
       },
     ],
     [
@@ -3263,7 +3263,7 @@ describe("the recorded run", () => {
       "earlier-offer-open",
       () => {
         h.inFlight.mockResolvedValue({ kind: "other", untilBlock: 15 });
-        return;
+        return undefined;
       },
     ],
     [
@@ -3271,7 +3271,7 @@ describe("the recorded run", () => {
       "earlier-offer-open",
       () => {
         h.inFlight.mockResolvedValue({ kind: "other", publicHash: "0xcd" });
-        return;
+        return undefined;
       },
     ],
     [
@@ -3279,7 +3279,7 @@ describe("the recorded run", () => {
       "too-early",
       () => {
         h.send.mockResolvedValue({ kind: "waiting", report: waitingReport });
-        return;
+        return undefined;
       },
     ],
     [
@@ -3287,7 +3287,7 @@ describe("the recorded run", () => {
       "refused",
       () => {
         h.sentThisHour = 1_000_000;
-        return;
+        return undefined;
       },
     ],
     [
@@ -3295,7 +3295,7 @@ describe("the recorded run", () => {
       "refused",
       () => {
         h.sentInSession = 1_000_000;
-        return;
+        return undefined;
       },
     ],
     [
@@ -3303,7 +3303,7 @@ describe("the recorded run", () => {
       "refused",
       () => {
         mockOrgHalt.mockReturnValueOnce({ success: false, error: "halted" });
-        return;
+        return undefined;
       },
     ],
     [
@@ -3319,7 +3319,7 @@ describe("the recorded run", () => {
       "wallet-too-low",
       () => {
         h.affordable = false;
-        return;
+        return undefined;
       },
     ],
     [
@@ -3327,7 +3327,7 @@ describe("the recorded run", () => {
       "refused",
       () => {
         h.sessionError = new WalletBusyError("0xabc", 1, 3);
-        return;
+        return undefined;
       },
     ],
     [
@@ -3335,7 +3335,7 @@ describe("the recorded run", () => {
       "refused",
       () => {
         h.sessionError = new NonceLockWaitEndedError("waited");
-        return;
+        return undefined;
       },
     ],
     [
@@ -3343,7 +3343,7 @@ describe("the recorded run", () => {
       "refused",
       () => {
         h.sessionError = new DeadlinePassedError("late");
-        return;
+        return undefined;
       },
     ],
     [
@@ -3360,7 +3360,7 @@ describe("the recorded run", () => {
             revert: null,
           })
         );
-        return;
+        return undefined;
       },
     ],
     [
@@ -3368,7 +3368,7 @@ describe("the recorded run", () => {
       "refused",
       () => {
         h.send.mockRejectedValue(new Error("connect ECONNREFUSED"));
-        return;
+        return undefined;
       },
     ],
     [
@@ -3376,7 +3376,7 @@ describe("the recorded run", () => {
       "refused",
       () => {
         h.send.mockRejectedValue(new BundleSigningError("no key"));
-        return;
+        return undefined;
       },
     ],
     [
@@ -3384,7 +3384,7 @@ describe("the recorded run", () => {
       "refused",
       () => {
         h.send.mockRejectedValue(new BundleRecordError("db down"));
-        return;
+        return undefined;
       },
     ],
     [
@@ -3392,7 +3392,7 @@ describe("the recorded run", () => {
       "refused",
       () => {
         h.send.mockResolvedValue({ kind: "refused", error: "no", report: {} });
-        return;
+        return undefined;
       },
     ],
     ["arguments that do not fit the call", "refused", () => ({ args: [1] })],
