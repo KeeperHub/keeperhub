@@ -86,6 +86,7 @@ async function purgeGoneSteps(now: Date): Promise<number> {
  * Delete bundle runs as old as their organization's step-log window (at most 90
  * days), and the rows of steps that no longer exist. Runs go in batches, each its
  * own statement, so no lock is held for long. Organizations in `deferred` wait.
+ * `stepsError`: the rows of gone steps could not be handled; the runs were.
  * Runs with the rollout off too: rows written before still have to age out.
  */
 export async function purgeBundleRuns(options: {
@@ -95,7 +96,7 @@ export async function purgeBundleRuns(options: {
   batchSize: number;
   dryRun: boolean;
   isExhausted: () => boolean;
-}): Promise<{ rows: number; budgetExhausted: boolean }> {
+}): Promise<{ rows: number; budgetExhausted: boolean; stepsError?: unknown }> {
   const { now, batchSize, dryRun, isExhausted } = options;
   if (isExhausted()) {
     return { rows: 0, budgetExhausted: true };
@@ -139,10 +140,7 @@ export async function purgeBundleRuns(options: {
     }
     for (;;) {
       if (isExhausted()) {
-        if (stepsError) {
-          throw stepsError;
-        }
-        return { rows, budgetExhausted: true };
+        return { rows, budgetExhausted: true, stepsError };
       }
       // The window is checked again on the locked row: a run may have joined it meanwhile.
       const deleted = await db.execute(sql`
@@ -156,9 +154,5 @@ export async function purgeBundleRuns(options: {
       }
     }
   }
-  // Reported only now: it must not keep the old runs.
-  if (stepsError) {
-    throw stepsError;
-  }
-  return { rows, budgetExhausted: false };
+  return { rows, budgetExhausted: false, stepsError };
 }

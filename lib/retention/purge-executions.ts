@@ -24,7 +24,7 @@ import { paygPayments } from "@/lib/db/schema-extensions";
 import { feedback } from "@/lib/db/schema-feedback";
 import { workflowPayments } from "@/lib/db/schema-payments";
 import type { WorkflowExecutionStatus } from "@/lib/errors/execution-status";
-import { ErrorCategory, logSystemError, logWarn } from "@/lib/logging";
+import { logWarn } from "@/lib/logging";
 import {
   daysBefore,
   getRetentionConfig,
@@ -186,8 +186,9 @@ export type RetentionRunResult = {
 
 /**
  * Thrown after a run that did all the work it could but could not drain every
- * organization, or whose bundle pass failed. The route turns it into a 500, so the scheduled job still
- * reports the failure; `result` carries what the run did get done.
+ * organization, or whose bundle pass failed. The route turns it into a 500, so
+ * the scheduled job still reports the failure; `result` carries what the run did
+ * get done.
  */
 export class RetentionPurgeIncompleteError extends Error {
   readonly result: RetentionRunResult;
@@ -309,26 +310,28 @@ export async function runRetentionPurge(
   passes.push(await purgeExecutionsPastFlatWindow(config, now, budget));
   // Reported at the end: the pass behind it must have its turn.
   let bundleRunsFailed = false;
-  try {
-    passes.push({
-      pass: "bundle_runs",
-      ...(await purgeBundleRuns({
-        windows: schedule.windows,
-        deferred,
-        now,
-        batchSize: config.batchSize,
-        dryRun: config.dryRun,
-        isExhausted: () => budget.exhausted,
-      })),
-    });
-  } catch (error) {
+  const bundleRunsFault = (error: unknown): void => {
     bundleRunsFailed = true;
-    logSystemError(
-      ErrorCategory.DATABASE,
-      "[Retention] The bundle_runs pass failed; the other passes go on",
-      error,
-      { pass: "bundle_runs" }
-    );
+    logWarn("[Retention] The bundle_runs pass failed; the other passes go on", {
+      pass: "bundle_runs",
+      error: describeError(error),
+    });
+  };
+  try {
+    const { stepsError, ...done } = await purgeBundleRuns({
+      windows: schedule.windows,
+      deferred,
+      now,
+      batchSize: config.batchSize,
+      dryRun: config.dryRun,
+      isExhausted: () => budget.exhausted,
+    });
+    passes.push({ pass: "bundle_runs", ...done });
+    if (stepsError) {
+      bundleRunsFault(stepsError);
+    }
+  } catch (error) {
+    bundleRunsFault(error);
   }
   // output_raw last. It carries by far the largest backlog and can spend the
   // whole budget for many runs in a row, and it is the one pass whose dry run

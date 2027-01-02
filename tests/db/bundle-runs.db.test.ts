@@ -23,6 +23,7 @@ vi.unmock("@/lib/db");
 const h = vi.hoisted(() => ({
   provider: {} as Record<string, unknown>,
   logSystemError: vi.fn(),
+  logWarn: vi.fn(),
   ethPrice: vi.fn(),
   evm: vi.fn(),
   claims: [] as Promise<unknown>[],
@@ -43,6 +44,7 @@ vi.mock("@/lib/web3/bundles/run-record", async (importOriginal) => {
 vi.mock("@/lib/logging", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/logging")>()),
   logSystemError: h.logSystemError,
+  logWarn: h.logWarn,
 }));
 vi.mock("@/lib/billing/gas-credits", () => ({
   getFreshGasTokenPriceUsd: h.ethPrice,
@@ -323,6 +325,29 @@ async function age(ms: number): Promise<void> {
   );
 }
 
+/** Runs `first` in a transaction left open while `second` waits for its row, then commits it. */
+async function overlap(
+  first: (tx: Tx) => Promise<unknown>,
+  second: () => Promise<unknown>
+): Promise<void> {
+  let waiting: Promise<unknown> | undefined;
+  await db.transaction(async (tx) => {
+    await first(tx);
+    waiting = second();
+    for (let tries = 0; tries < 100; tries += 1) {
+      const [{ n }] = await db.execute<{ n: number }>(
+        sql`SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`
+      );
+      if (n > 0) {
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    throw new Error("the second never waited");
+  });
+  await waiting;
+}
+
 async function wipe(): Promise<void> {
   // Also what an earlier run of this file left when it was stopped: refs, wallet and nonces are the same in every run.
   await db
@@ -373,6 +398,7 @@ describe.skipIf(SKIP)("bundle runs", () => {
   beforeEach(async () => {
     vi.stubEnv("BUNDLE_AUTO_FEE_ROLLOUT", `orgs:${ORG}`);
     h.logSystemError.mockClear();
+    h.logWarn.mockClear();
     h.claims = [];
     h.ethPrice.mockReset().mockResolvedValue(3000.5);
     h.evm.mockReset().mockImplementation(async () => ({
@@ -3010,20 +3036,17 @@ describe.skipIf(SKIP)("bundle runs", () => {
       expect(await count(sql`nonce_used_by = ${hash("a")}`)).toBe(MANY - 1);
     });
 
-    it("goes on after another transaction used it without reading the chain again", async () => {
+    it("goes on after another transaction used it", async () => {
       chain({ [hash("e")]: { block: 101 } });
       await sweepBundleRuns(new Date(), inAMinute());
+      // As when the time had ended after the first row.
       await db.execute(
         sql`UPDATE bundle_step_runs SET reserve_open = true, nonce_used_by = NULL, settled_at = NULL
           WHERE workflow_id = ${WORKFLOW} AND ref <> 'run-1::node-1'`
       );
-      h.provider = {};
-      expect(
-        await settleNonce(
-          { walletAddress: WALLET, chainId: 1, nonce: 7 },
-          { deadline: inAMinute() }
-        )
-      ).toBe("closed");
+      expect(await sweepBundleRuns(new Date(), inAMinute())).toMatchObject({
+        closed: 1,
+      });
       expect(await count(sql`reserve_open`)).toBe(0);
       expect(await count(sql`nonce_used_by = ${hash("e")}`)).toBe(MANY);
     });
@@ -3169,16 +3192,14 @@ describe.skipIf(SKIP)("bundle runs", () => {
     await claim(recorderOf("run-1"));
     await age(16 * 60_000);
     const { id } = await onlyRun();
-    let sweep: Promise<unknown> | undefined;
-    await db.transaction(async (tx) => {
-      await tx
-        .update(bundleStepRuns)
-        .set({ lastAt: new Date() })
-        .where(eq(bundleStepRuns.id, id));
-      sweep = sweepBundleRuns(new Date(), inAMinute());
-      await new Promise((resolve) => setTimeout(resolve, 200));
-    });
-    await sweep;
+    await overlap(
+      (tx) =>
+        tx
+          .update(bundleStepRuns)
+          .set({ lastAt: new Date() })
+          .where(eq(bundleStepRuns.id, id)),
+      () => sweepBundleRuns(new Date(), inAMinute())
+    );
     expect(await onlyRun()).toMatchObject({
       ref: "run-1::node-1",
       result: null,
@@ -3268,6 +3289,118 @@ describe.skipIf(SKIP)("bundle runs", () => {
       });
     }
   );
+
+  describe("a row that opens after the sweep closed the others at its nonce", () => {
+    const PAID = {
+      result: "won",
+      paidWei: (BigInt(100_000) * BigInt(12) * GWEI).toString(),
+      landedHash: hash("b"),
+      reserveOpen: false,
+    };
+    const sweep = () => sweepBundleRuns(new Date(), inAMinute());
+
+    it.each([true, false])(
+      "keeps its win and cost when its step ends late, its hashes not stored: claimed %s",
+      async (claimed) => {
+        await send("run-1", { hashes: ["a"], result: MISS });
+        await age(3_600_000);
+        const recorder = recorderOf("run-2");
+        const spy = vi.spyOn(db, "transaction");
+        if (!claimed) {
+          spy.mockRejectedValueOnce(new Error("lock timeout"));
+        }
+        await claim(recorder);
+        spy.mockRestore();
+        await recorder.signed(BROKEN_TX, signedBlocks("a", "b").slice(1));
+        await nonceRecord([{ executionId: "run-2", hashes: ["b"] }]);
+        chain({ [hash("b")]: { block: 102 } });
+        if (claimed) {
+          await age(600_000);
+        }
+        await sweep();
+        expect((await runs())[0]).toMatchObject({
+          reserveOpen: false,
+          nonceUsedBy: hash("b"),
+        });
+        await recorder.finish(WIN);
+        await age(600_000);
+        await sweep();
+        const rows = await runs();
+        expect(rows.find((run) => run.executionId === "run-2")).toMatchObject(
+          PAID
+        );
+        expect(rows.filter((run) => run.paidWei !== null)).toHaveLength(1);
+      }
+    );
+
+    it("keeps its cost when its run signs again at the nonce", async () => {
+      await send("run-1", { hashes: ["a", "b"], result: WIN });
+      await send("run-2", { hashes: ["a", "b"], result: MISS });
+      await age(3_600_000);
+      chain({ [hash("b")]: { block: 102 } });
+      await sweep();
+      await send("run-1", { hashes: ["c"] });
+      await age(3_600_000);
+      await sweep();
+      const rows = await runs();
+      expect(rows.find((run) => run.executionId === "run-1")).toMatchObject(
+        PAID
+      );
+      expect(rows.filter((run) => run.paidWei !== null)).toHaveLength(1);
+    });
+
+    it("keeps its win when the nonce was free again after a deep reorganisation", async () => {
+      await send("run-1", { hashes: ["a"], result: MISS });
+      await age(3_600_000);
+      chain({ [hash("e")]: { block: 101 } });
+      await sweep();
+      expect((await onlyRun()).nonceUsedBy).toBe(hash("e"));
+      chain({ [hash("b")]: { block: 102 } });
+      await send("run-2", { hashes: ["a", "b"], result: WIN });
+      await age(3_600_000);
+      await sweep();
+      expect(
+        (await runs()).find((run) => run.executionId === "run-2")
+      ).toMatchObject(PAID);
+    });
+  });
+
+  it("searches back from the first of a run's target blocks", async () => {
+    await send("run-1", {
+      hashes: ["1", "2", "3", "4", "5"],
+      result: MISS,
+    });
+    await age(3_600_000);
+    // 62 blocks before the first target, 66 before the last.
+    chain({ [hash("e")]: { block: 39 } }, 300);
+    await sweepBundleRuns(new Date(), inAMinute());
+    expect(await onlyRun()).toMatchObject({
+      reserveOpen: false,
+      nonceUsedBy: hash("e"),
+    });
+  });
+
+  it("warns with the database's own code when a nonce cannot be closed", async () => {
+    await send("run-1", { result: MISS });
+    await age(3_600_000);
+    const timeout = new Error("Failed query", {
+      cause: Object.assign(new Error("canceling statement"), { code: "57014" }),
+    });
+    chain({ [hash("e")]: { block: 101 } });
+    const spy = vi.spyOn(db, "transaction").mockRejectedValueOnce(timeout);
+    try {
+      await sweepBundleRuns(new Date(), inAMinute());
+      expect(h.logWarn.mock.calls).toEqual([
+        [
+          expect.stringContaining("its reserve stays"),
+          { chain_id: "1", error: "57014" },
+        ],
+      ]);
+    } finally {
+      spy.mockRestore();
+    }
+    expect((await onlyRun()).reserveOpen).toBe(true);
+  });
 
   it("a run takes the new name of its step, and back the note that it is gone", async () => {
     await recorderOf("run-1", { nodeName: "Old" }).finish(WAITING);
@@ -3446,28 +3579,6 @@ describe.skipIf(SKIP)("bundle runs", () => {
       expect(left).not.toContain("race-20");
     });
 
-    /** Runs `first` in a transaction left open while `second` waits for its row, then commits it. */
-    async function overlap(
-      first: (tx: Tx) => Promise<unknown>,
-      second: () => Promise<unknown>
-    ): Promise<void> {
-      let waiting: Promise<unknown> | undefined;
-      await db.transaction(async (tx) => {
-        await first(tx);
-        waiting = second();
-        for (let tries = 0; tries < 100; tries += 1) {
-          const [{ n }] = await db.execute<{ n: number }>(
-            sql`SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`
-          );
-          if (n > 0) {
-            return;
-          }
-          await new Promise((resolve) => setTimeout(resolve, 10));
-        }
-        throw new Error("the second never waited");
-      });
-      await waiting;
-    }
     const OLD_SHARED = {
       id: `${PREFIX}shared`,
       result: "not-sent" as const,
@@ -3627,9 +3738,11 @@ describe.skipIf(SKIP)("bundle runs", () => {
           return !timeLeft && asked > 1;
         };
         try {
-          await expect(purge({ isExhausted })).rejects.toThrow(
-            "statement timeout"
-          );
+          expect(await purge({ isExhausted })).toEqual({
+            rows: timeLeft ? 1 : 0,
+            budgetExhausted: !timeLeft,
+            stepsError: new Error("statement timeout"),
+          });
         } finally {
           spy.mockRestore();
         }

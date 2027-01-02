@@ -72,11 +72,22 @@ const RECENT_STATE_BLOCKS = 120;
 const SWEEP_CLAIMS = 100;
 // Rows closed in one transaction; a step that misses for weeks leaves thousands at one nonce.
 const CLOSE_AT_ONCE = 500;
+// Longer than for a step's own writes: these rows are old and nothing waits for them.
+const CLOSE_STATEMENT_MS = 10_000;
 
 type Answer<T> = { value: T; endpoint: ethers.Provider | undefined };
 type Reader = <T>(
   read: (provider: ethers.Provider) => Promise<T>
 ) => Promise<Answer<T>>;
+
+/** The database's own code when there is one (57014: a statement took too long), else the error's name. */
+function errorCode(error: unknown): string {
+  const cause = error instanceof Error && error.cause ? error.cause : error;
+  if (cause instanceof Error) {
+    return "code" in cause ? String(cause.code) : cause.name;
+  }
+  return "unknown";
+}
 
 /** KeeperHub's endpoints: an organization's own RPC never decides what a run cost. */
 async function platformReader(chainId: number): Promise<Reader> {
@@ -552,22 +563,6 @@ async function settledLanding(
   return row?.hash ?? null;
 }
 
-/** What closed rows at the nonce say used it, when that was read. */
-async function settledUse(key: NonceKey): Promise<string | null> {
-  const [row] = await db
-    .select({ hash: bundleStepRuns.nonceUsedBy })
-    .from(bundleStepRuns)
-    .where(
-      and(
-        atNonce(key),
-        eq(bundleStepRuns.reserveOpen, false),
-        isNotNull(bundleStepRuns.nonceUsedBy)
-      )
-    )
-    .limit(1);
-  return row?.hash ?? null;
-}
-
 /**
  * Closes the open rows at the nonce that signed something: `payer` with the cost
  * and the win, then the others, which cost nothing, in batches. False when the time
@@ -582,32 +577,33 @@ async function closeNonce(
   deadline: number
 ): Promise<boolean> {
   await db.transaction(async (tx) => {
-    await boundStatements(tx);
+    await boundStatements(tx, undefined, CLOSE_STATEMENT_MS);
     await adoptRecorded(tx, key, pending);
     if (use.kind === "ours" && payer) {
       await closePayer(tx, key, use, pending, payer);
     }
   });
   const usedBy = use.kind === "ours" ? use.mined.hash.toLowerCase() : use.hash;
-  const others = and(atNonce(key), isOpen, isSigned);
   const rows = await db
     .select({ id: bundleStepRuns.id })
     .from(bundleStepRuns)
-    .where(others)
+    .where(and(atNonce(key), isOpen, isSigned))
     .orderBy(asc(bundleStepRuns.id));
   for (let at = 0; at < rows.length; at += CLOSE_AT_ONCE) {
     if (at > 0 && Date.now() >= deadline) {
       return false;
     }
+    // By id alone, so that the nonce's other rows are not read each time.
     const some = and(
-      others,
       inArray(
         bundleStepRuns.id,
         rows.slice(at, at + CLOSE_AT_ONCE).map((row) => row.id)
-      )
+      ),
+      isOpen,
+      isSigned
     );
     await db.transaction(async (tx) => {
-      await boundStatements(tx);
+      await boundStatements(tx, undefined, CLOSE_STATEMENT_MS);
       // Locked in one order, so that two sweeps do not wait for each other.
       await tx
         .select({ id: bundleStepRuns.id })
@@ -754,10 +750,10 @@ export async function settleNonce(
     (await closeNonce(key, use, pending, payer, deadline))
       ? ("closed" as const)
       : ("unread" as const);
-  // An earlier sweep proved the use, and its time ended before every row was closed.
-  const usedBy = (await settledLanding(db, key)) ?? (await settledUse(key));
-  if (usedBy) {
-    return await close({ kind: "other", hash: usedBy });
+  // Only a landing ends the others unread. Another use noted on a closed row can be the transaction of a row opened since.
+  const settled = await settledLanding(db, key);
+  if (settled) {
+    return await close({ kind: "other", hash: settled });
   }
   const read = options.read ?? (await platformReader(key.chainId));
   const count = options.minedCount
@@ -914,7 +910,7 @@ async function endUnsignedClaims(now: Date, deadline: number): Promise<void> {
       await endUnsignedClaim(id, unsigned);
     } catch (error) {
       logWarn("[Bundle] An unsigned claim could not be given back", {
-        error: error instanceof Error ? error.name : "unknown",
+        error: errorCode(error),
       });
     }
   }
@@ -1010,7 +1006,7 @@ async function noteCheck(key: NonceKey, now: Date): Promise<void> {
   } catch (error) {
     logWarn("[Bundle] A nonce's check could not be noted", {
       chain_id: String(key.chainId),
-      error: error instanceof Error ? error.name : "unknown",
+      error: errorCode(error),
     });
   }
 }
@@ -1092,7 +1088,7 @@ export async function sweepBundleRuns(
     } catch (error) {
       logWarn("[Bundle] A run's nonce could not be read; its reserve stays", {
         chain_id: String(chainId),
-        error: error instanceof Error ? error.name : "unknown",
+        error: errorCode(error),
       });
     }
     await noteCheck(key, now);

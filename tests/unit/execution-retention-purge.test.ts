@@ -11,11 +11,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 // The purge logs an organization it has to skip. The real module pulls in
 // Sentry and the metrics collector, neither of which this suite is about.
-vi.mock("@/lib/logging", () => ({
-  ErrorCategory: { DATABASE: "database" },
-  logSystemError: vi.fn(),
-  logWarn: vi.fn(),
-}));
+vi.mock("@/lib/logging", () => ({ logWarn: vi.fn() }));
 
 // Operators become inert markers: the builder stub ignores them, and mocking
 // them keeps a sub-select stub from being fed into real drizzle internals.
@@ -195,7 +191,7 @@ const { state, dbStub } = vi.hoisted(() => {
 
 vi.mock("@/lib/db", () => ({ db: dbStub }));
 
-import { logSystemError } from "@/lib/logging";
+import { logWarn } from "@/lib/logging";
 import {
   getRetentionConfig,
   PLAN_WINDOW_MIN_CEILING_MS,
@@ -568,6 +564,22 @@ describe("runRetentionPurge", () => {
     }
   );
 
+  it("keeps the count of the deleted runs when only the gone steps failed", async () => {
+    state.selectPages = [ORG_ROWS];
+    purgeBundleRuns.mockResolvedValueOnce({
+      rows: 7,
+      budgetExhausted: false,
+      stepsError: new Error("steps down"),
+    } as never);
+    const error = (await runRetentionPurge(enabledConfig(), NOW).catch(
+      (thrown: unknown) => thrown
+    )) as RetentionPurgeIncompleteError;
+    expect(error).toBeInstanceOf(RetentionPurgeIncompleteError);
+    expect(
+      error.result.passes.find((pass) => pass.pass === "bundle_runs")
+    ).toEqual({ pass: "bundle_runs", rows: 7, budgetExhausted: false });
+  });
+
   it("names the organizations as well when both the plan window and the bundle runs fail", async () => {
     state.selectPages = [ORG_ROWS, [], [], new Error("no such table")];
     purgeBundleRuns.mockRejectedValueOnce(new Error("bundle runs down"));
@@ -589,8 +601,13 @@ describe("runRetentionPurge", () => {
       [],
       [{ id: "log-9", at: "2026-08-01 10:00:00.000001" }],
     ];
-    vi.mocked(logSystemError).mockClear();
-    purgeBundleRuns.mockRejectedValueOnce(new Error("bundle runs down"));
+    vi.mocked(logWarn).mockClear();
+    // The query around it names organizations.
+    purgeBundleRuns.mockRejectedValueOnce(
+      new Error("Failed query: DELETE params: org-free", {
+        cause: Object.assign(new Error("bundle runs down"), { code: "57014" }),
+      })
+    );
     const error = await runRetentionPurge(enabledConfig(), NOW).catch(
       (thrown: unknown) => thrown
     );
@@ -604,7 +621,12 @@ describe("runRetentionPurge", () => {
     expect(
       incomplete.result.passes.find((pass) => pass.pass === "output_raw")?.rows
     ).toBe(1);
-    expect(logSystemError).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(logWarn).mock.calls).toEqual([
+      [
+        expect.stringContaining("bundle_runs pass failed"),
+        { pass: "bundle_runs", error: "bundle runs down (57014)" },
+      ],
+    ]);
     expect(state.writes).toContainEqual({
       op: "update",
       table: { id: "logs.id" },
