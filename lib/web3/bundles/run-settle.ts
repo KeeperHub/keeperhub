@@ -9,6 +9,7 @@ import {
   and,
   asc,
   eq,
+  getTableColumns,
   inArray,
   isNotNull,
   isNull,
@@ -234,31 +235,51 @@ async function otherUse(
   return used ? { kind: "other", hash: used } : undefined;
 }
 
-/** Not decided by its step: cut off or not checked, its public copy open, or a landing that may still move. */
-function isUndecided(row: BundleStepRun): boolean {
-  return (
-    row.result === null ||
-    row.reason === "public-pending" ||
-    sawLanding(row) ||
-    (row.reason === "cannot-tell" &&
-      (row.sendOutcome === null || row.sendOutcome === "not-checked"))
-  );
-}
-
 /** The step itself saw its transaction mined. */
-const sawLanding = (row: BundleStepRun): boolean =>
-  row.sendOutcome === "included" || row.sendOutcome === "reverted";
+const SAW_LANDING = ["included", "reverted"];
+const sawLanding = (row: Pick<BundleStepRun, "sendOutcome">): boolean =>
+  row.sendOutcome !== null && SAW_LANDING.includes(row.sendOutcome);
 
-// The same two in SQL, for rows closed without being read.
-const undecidedSql = sql`(${bundleStepRuns.result} IS NULL
+/** Not decided by its step: cut off or not checked, its public copy open, or a landing that may still move. */
+const undecided = sql<boolean>`(${bundleStepRuns.result} IS NULL
   OR coalesce(${bundleStepRuns.reason}, '') = 'public-pending'
   OR coalesce(${bundleStepRuns.sendOutcome}, '') IN ('included', 'reverted')
   OR (coalesce(${bundleStepRuns.reason}, '') = 'cannot-tell'
     AND coalesce(${bundleStepRuns.sendOutcome}, 'not-checked') = 'not-checked'))`;
-const sawLandingSql = inArray(bundleStepRuns.sendOutcome, [
-  "included",
-  "reverted",
-]);
+
+const WHOLE_ROW = { ...getTableColumns(bundleStepRuns), undecided };
+type WholeRow = BundleStepRun & { undecided: boolean };
+
+// What is read of every open row at a nonce: there can be tens of thousands, so not their blocks.
+const LIGHT_ROW = {
+  id: bundleStepRuns.id,
+  ref: bundleStepRuns.ref,
+  hashes: bundleStepRuns.hashes,
+  lastAt: bundleStepRuns.lastAt,
+  landedHash: bundleStepRuns.landedHash,
+  publicHash: bundleStepRuns.publicHash,
+  sendOutcome: bundleStepRuns.sendOutcome,
+  undecided,
+  firstTarget: sql<
+    number | null
+  >`least(${bundleStepRuns.lastTargetBlock}, (SELECT min((block ->> 'number')::bigint) FROM jsonb_array_elements(${bundleStepRuns.blocks}) AS block))::float8`,
+};
+type LightRow = Pick<
+  BundleStepRun,
+  | "id"
+  | "ref"
+  | "hashes"
+  | "lastAt"
+  | "landedHash"
+  | "publicHash"
+  | "sendOutcome"
+> & { undecided: boolean; firstTarget: number | null };
+
+// Not Math.max(...values): Node refuses that many arguments.
+const largest = (values: readonly number[]): number =>
+  values.reduce((a, b) => Math.max(a, b), Number.NEGATIVE_INFINITY);
+const smallest = (values: readonly number[]): number =>
+  values.reduce((a, b) => Math.min(a, b), Number.POSITIVE_INFINITY);
 
 const UNDECIDED_END = {
   result: "not-counted",
@@ -285,12 +306,11 @@ function resultOfLanding(
 
 /** The landed run's row: cost and day, and its result unless its step had decided one. */
 function landedColumns(
-  row: BundleStepRun,
+  row: WholeRow,
   use: Extract<NonceUse, { kind: "ours" }>,
   publicHash: string | null
 ) {
   const { mined } = use;
-  const undecided = isUndecided(row);
   const inTime =
     publicHash !== null ||
     (row.lastTargetBlock !== null && mined.blockNumber <= row.lastTargetBlock);
@@ -305,7 +325,7 @@ function landedColumns(
     landedHash,
     landedBlock: mined.blockNumber,
     landedOk: mined.succeeded,
-    landedLate: !(undecided && inTime),
+    landedLate: !(row.undecided && inTime),
     ...((sawLanding(row) || row.sendOutcome === "public-pending") && {
       sendOutcome: mined.succeeded ? "included" : "reverted",
     }),
@@ -317,14 +337,14 @@ function landedColumns(
     ...(publicHash && { publicHash }),
     // The tip is part of the signed transaction, whichever block takes it.
     ...(signed[0] && { tipWei: signed[0].tipWei }),
-    ...(undecided &&
+    ...(row.undecided &&
       resultOfLanding(mined.succeeded, publicHash !== null, inTime)),
   };
 }
 
 /** The public copy this row's own step sent at the nonce, if one went out. */
 function publicHashOf(
-  row: BundleStepRun,
+  row: Pick<BundleStepRun, "ref" | "hashes" | "publicHash">,
   pending: PendingRow | undefined
 ): string | null {
   if (row.publicHash) {
@@ -365,7 +385,7 @@ async function noteLanding(
   await db.transaction(async (tx) => {
     await boundStatements(tx);
     const [own] = await tx
-      .select()
+      .select(WHOLE_ROW)
       .from(bundleStepRuns)
       .where(and(atNonce(key), eq(bundleStepRuns.ref, ref)))
       .for("update");
@@ -391,34 +411,43 @@ async function noteLanding(
  * `settleLateLanding` credits the run that lists the landing for the same reason;
  * `ownerOf` knows only the signers, so there the oldest is the best guess.
  */
-function payerOf(
-  rows: readonly BundleStepRun[],
+async function payerOf(
+  key: NonceKey,
+  rows: readonly LightRow[],
   mined: MinedHash & { blockNumber: number },
   pending: PendingRow | undefined
-): BundleStepRun | undefined {
+): Promise<LightRow | undefined> {
   const hash = mined.hash.toLowerCase();
-  // A run cut off before its blocks were stored offered it for any block up to its last.
-  const offered = (row: BundleStepRun): boolean =>
-    row.blocks.length === 0
-      ? mined.blockNumber <= (row.lastTargetBlock ?? 0)
-      : row.blocks.some(
-          (block) =>
-            block.number === mined.blockNumber &&
-            block.hash.toLowerCase() === hash
-        );
+  const signers = rows.filter((row) => row.hashes.includes(hash));
+  if (signers.length < 2) {
+    return signers[0];
+  }
+  const block = [{ number: mined.blockNumber, hash }];
+  const offeredRows = await db
+    .select({ id: bundleStepRuns.id })
+    .from(bundleStepRuns)
+    .where(
+      and(
+        atNonce(key),
+        isOpen,
+        // A run cut off before its blocks were stored offered it for any block up to its last.
+        sql`CASE WHEN ${bundleStepRuns.blocks} = '[]'::jsonb
+          THEN ${bundleStepRuns.lastTargetBlock} >= ${mined.blockNumber}
+          ELSE ${bundleStepRuns.blocks} @> ${JSON.stringify(block)}::jsonb END`
+      )
+    );
+  const offered = new Set(offeredRows.map((row) => row.id));
   // Strongest sign first; each outweighs all that follow.
-  const rank = (row: BundleStepRun): number =>
+  const rank = (row: LightRow): number =>
     [
-      offered(row),
+      offered.has(row.id),
       row.landedHash === hash,
       sawLanding(row),
       publicHashOf(row, pending) === hash,
-      isUndecided(row),
+      row.undecided,
     ].reduce((sum, sign) => sum * 2 + Number(sign), 0);
   // The sort is stable and the rows come oldest first.
-  return rows
-    .filter((row) => row.hashes.includes(hash))
-    .toSorted((a, b) => rank(b) - rank(a))[0];
+  return signers.toSorted((a, b) => rank(b) - rank(a))[0];
 }
 
 // The offer is the first block's again, where a landing had put its own; after a repeat at the nonce, the first signing's.
@@ -430,8 +459,8 @@ const LANDING_TAKEN_BACK = {
 // What closes a row that pays nothing: a landing it had, and the step's word for it, go too.
 const LANDING_LOST = {
   ...LANDING_TAKEN_BACK,
-  result: sql`CASE WHEN ${undecidedSql} THEN ${UNDECIDED_END.result} ELSE ${bundleStepRuns.result} END`,
-  reason: sql`CASE WHEN ${undecidedSql} THEN ${UNDECIDED_END.reason} ELSE ${bundleStepRuns.reason} END`,
+  result: sql`CASE WHEN ${undecided} THEN ${UNDECIDED_END.result} ELSE ${bundleStepRuns.result} END`,
+  reason: sql`CASE WHEN ${undecided} THEN ${UNDECIDED_END.reason} ELSE ${bundleStepRuns.reason} END`,
   sendOutcome: sql`CASE WHEN ${bundleStepRuns.sendOutcome} IN ('included', 'reverted', 'public-pending') THEN 'not-checked' ELSE ${bundleStepRuns.sendOutcome} END`,
 };
 
@@ -484,10 +513,10 @@ async function closePayer(
   key: NonceKey,
   use: Extract<NonceUse, { kind: "ours" }>,
   pending: PendingRow | undefined,
-  payer: BundleStepRun
+  payer: LightRow
 ): Promise<void> {
   const [row] = await tx
-    .select()
+    .select(WHOLE_ROW)
     .from(bundleStepRuns)
     .where(and(eq(bundleStepRuns.id, payer.id), isOpen))
     .for("update");
@@ -523,6 +552,22 @@ async function settledLanding(
   return row?.hash ?? null;
 }
 
+/** What closed rows at the nonce say used it, when that was read. */
+async function settledUse(key: NonceKey): Promise<string | null> {
+  const [row] = await db
+    .select({ hash: bundleStepRuns.nonceUsedBy })
+    .from(bundleStepRuns)
+    .where(
+      and(
+        atNonce(key),
+        eq(bundleStepRuns.reserveOpen, false),
+        isNotNull(bundleStepRuns.nonceUsedBy)
+      )
+    )
+    .limit(1);
+  return row?.hash ?? null;
+}
+
 /**
  * Closes the open rows at the nonce that signed something: `payer` with the cost
  * and the win, then the others, which cost nothing, in batches. False when the time
@@ -533,7 +578,7 @@ async function closeNonce(
   key: NonceKey,
   use: NonceUse,
   pending: PendingRow | undefined,
-  payer: BundleStepRun | undefined,
+  payer: LightRow | undefined,
   deadline: number
 ): Promise<boolean> {
   await db.transaction(async (tx) => {
@@ -544,36 +589,39 @@ async function closeNonce(
     }
   });
   const usedBy = use.kind === "ours" ? use.mined.hash.toLowerCase() : use.hash;
-  for (;;) {
-    const closed = await db.transaction(async (tx) => {
-      await boundStatements(tx);
-      const rows = await tx
-        .select({ id: bundleStepRuns.id })
-        .from(bundleStepRuns)
-        .where(and(atNonce(key), isOpen, isSigned))
-        .orderBy(asc(bundleStepRuns.id))
-        .limit(CLOSE_AT_ONCE)
-        .for("update");
-      if (rows.length > 0) {
-        await tx
-          .update(bundleStepRuns)
-          .set({ ...LANDING_LOST, ...CLOSED, nonceUsedBy: usedBy })
-          .where(
-            inArray(
-              bundleStepRuns.id,
-              rows.map((row) => row.id)
-            )
-          );
-      }
-      return rows.length;
-    });
-    if (closed < CLOSE_AT_ONCE) {
-      return true;
-    }
-    if (Date.now() >= deadline) {
+  const others = and(atNonce(key), isOpen, isSigned);
+  const rows = await db
+    .select({ id: bundleStepRuns.id })
+    .from(bundleStepRuns)
+    .where(others)
+    .orderBy(asc(bundleStepRuns.id));
+  for (let at = 0; at < rows.length; at += CLOSE_AT_ONCE) {
+    if (at > 0 && Date.now() >= deadline) {
       return false;
     }
+    const some = and(
+      others,
+      inArray(
+        bundleStepRuns.id,
+        rows.slice(at, at + CLOSE_AT_ONCE).map((row) => row.id)
+      )
+    );
+    await db.transaction(async (tx) => {
+      await boundStatements(tx);
+      // Locked in one order, so that two sweeps do not wait for each other.
+      await tx
+        .select({ id: bundleStepRuns.id })
+        .from(bundleStepRuns)
+        .where(some)
+        .orderBy(asc(bundleStepRuns.id))
+        .for("update");
+      await tx
+        .update(bundleStepRuns)
+        .set({ ...LANDING_LOST, ...CLOSED, nonceUsedBy: usedBy })
+        .where(some);
+    });
   }
+  return true;
 }
 
 /**
@@ -589,7 +637,10 @@ async function clearLostLandings(read: Reader, key: NonceKey): Promise<void> {
       and(
         atNonce(key),
         isOpen,
-        or(isNotNull(bundleStepRuns.landedBlock), sawLandingSql)
+        or(
+          isNotNull(bundleStepRuns.landedBlock),
+          inArray(bundleStepRuns.sendOutcome, SAW_LANDING)
+        )
       )
     );
   const blockOf = (row: BundleStepRun): number | null =>
@@ -601,13 +652,18 @@ async function clearLostLandings(read: Reader, key: NonceKey): Promise<void> {
   }
   const head = await read((provider) => provider.getBlockNumber());
   const deep = head.value - NONCE_LAG_BLOCKS;
-  const seen = Math.max(...landed.map((row) => blockOf(row) ?? 0));
-  const newest = Math.max(...landed.map((row) => row.lastAt.getTime()));
-  // A block the chain has not reached an hour later is an organization's own RPC being wrong.
-  if (deep < seen && Date.now() - newest < HOUR_MS) {
+  // A block the chain has not reached an hour after the run is an organization's own RPC being wrong.
+  const checkable = landed.filter(
+    (row) =>
+      (blockOf(row) ?? 0) <= deep || Date.now() - row.lastAt.getTime() > HOUR_MS
+  );
+  if (checkable.length === 0) {
     return;
   }
-  const block = Math.min(seen, deep);
+  const block = Math.min(
+    largest(checkable.map((row) => blockOf(row) ?? 0)),
+    deep
+  );
   const count = await read((provider) =>
     provider.getTransactionCount(key.walletAddress, block)
   );
@@ -626,7 +682,7 @@ async function clearLostLandings(read: Reader, key: NonceKey): Promise<void> {
         isOpen,
         inArray(
           bundleStepRuns.id,
-          landed.map((row) => row.id)
+          checkable.map((row) => row.id)
         )
       )
     );
@@ -655,7 +711,7 @@ export async function settleLive(
 
 /** Every hash signed at the nonce: landings on record first, then the newest, which is the likeliest to have landed. */
 function hashesToRead(
-  rows: readonly BundleStepRun[],
+  rows: readonly LightRow[],
   pending: PendingRow | undefined
 ): string[] {
   const signed = rows
@@ -686,30 +742,22 @@ export async function settleNonce(
 ): Promise<"unused" | "unread" | "closed"> {
   const { deadline } = options;
   const pending = await pendingRowAt(key);
-  const refs = recordedRefs(pending);
   const [signed] = await db
     .select({ id: bundleStepRuns.id })
     .from(bundleStepRuns)
-    .where(
-      and(
-        atNonce(key),
-        isOpen,
-        refs.length > 0
-          ? or(isSigned, inArray(bundleStepRuns.ref, refs))
-          : isSigned
-      )
-    )
+    .where(and(atNonce(key), isOpen, isSigned))
     .limit(1);
   if (!signed) {
     return "unread";
   }
-  const close = async (use: NonceUse, payer?: BundleStepRun) =>
+  const close = async (use: NonceUse, payer?: LightRow) =>
     (await closeNonce(key, use, pending, payer, deadline))
       ? ("closed" as const)
       : ("unread" as const);
-  const settled = await settledLanding(db, key);
-  if (settled) {
-    return await close({ kind: "other", hash: settled });
+  // An earlier sweep proved the use, and its time ended before every row was closed.
+  const usedBy = (await settledLanding(db, key)) ?? (await settledUse(key));
+  if (usedBy) {
+    return await close({ kind: "other", hash: usedBy });
   }
   const read = options.read ?? (await platformReader(key.chainId));
   const count = options.minedCount
@@ -720,7 +768,7 @@ export async function settleNonce(
     return "unused";
   }
   const open = await db
-    .select()
+    .select(LIGHT_ROW)
     .from(bundleStepRuns)
     .where(and(atNonce(key), isOpen))
     .orderBy(asc(bundleStepRuns.firstAt), asc(bundleStepRuns.id));
@@ -782,7 +830,7 @@ export async function settleNonce(
       rows.some(sawLanding) ||
       (pending?.status === "confirmed" &&
         ours.has(pending.txHash.toLowerCase()));
-    const lastAt = Math.max(...rows.map((row) => row.lastAt.getTime()));
+    const lastAt = largest(rows.map((row) => row.lastAt.getTime()));
     const searchGaveUp =
       use === "no-old-state" || (!use && Date.now() - lastAt > DAY_MS);
     // The search will not get further: old state is gone, or a day of tries failed. Then the rule for a replaced bundle row decides.
@@ -807,7 +855,9 @@ export async function settleNonce(
   }
   return await close(
     use,
-    use.kind === "ours" ? payerOf(rows, use.mined, pending) : undefined
+    use.kind === "ours"
+      ? await payerOf(key, rows, use.mined, pending)
+      : undefined
   );
 }
 
@@ -815,18 +865,12 @@ export async function settleNonce(
 async function searchOtherUse(
   read: Reader,
   key: NonceKey,
-  rows: readonly BundleStepRun[],
+  rows: readonly LightRow[],
   pending: PendingRow | undefined,
   ours: ReadonlySet<string>,
   deadline: number
 ): Promise<OtherUse | OursFound | "no-old-state" | undefined> {
-  const firstTargets = rows.flatMap((row) => {
-    const targets = row.blocks.map((each) => each.number);
-    if (row.lastTargetBlock !== null) {
-      targets.push(row.lastTargetBlock);
-    }
-    return targets.length === 0 ? [] : [Math.min(...targets)];
-  });
+  const firstTargets = rows.flatMap((row) => row.firstTarget ?? []);
   try {
     const head = await read((provider) => provider.getBlockNumber());
     return await otherUse(
@@ -835,8 +879,8 @@ async function searchOtherUse(
       pending?.status === "confirmed" ? pending.txHash : undefined,
       // Each run signed with the nonce unused, so the newest run's first target is near; the last blocks may still be reorganised.
       {
-        from: Math.max(...firstTargets) - NONCE_SEARCH_WINDOW_BLOCKS,
-        widest: Math.min(...firstTargets) - NONCE_SEARCH_WINDOW_BLOCKS,
+        from: largest(firstTargets) - NONCE_SEARCH_WINDOW_BLOCKS,
+        widest: smallest(firstTargets) - NONCE_SEARCH_WINDOW_BLOCKS,
         to: head.value - NONCE_LAG_BLOCKS,
       },
       ours,
@@ -903,6 +947,19 @@ async function endUnsignedClaim(
       .for("update");
     // Signed after all: the nonce record has its hashes.
     if (!row || (await adoptSigned(tx, row))) {
+      return;
+    }
+    // A repeat of a run that did send is not a run that sent nothing.
+    const [sent] =
+      row.ref === null
+        ? []
+        : await tx
+            .select({ id: bundleStepRuns.id })
+            .from(bundleStepRuns)
+            .where(and(eq(bundleStepRuns.ref, row.ref), isSigned))
+            .limit(1);
+    if (sent) {
+      await tx.delete(bundleStepRuns).where(eq(bundleStepRuns.id, id));
       return;
     }
     await tx

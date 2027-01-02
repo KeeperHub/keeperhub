@@ -11,7 +11,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 // The purge logs an organization it has to skip. The real module pulls in
 // Sentry and the metrics collector, neither of which this suite is about.
-vi.mock("@/lib/logging", () => ({ logWarn: vi.fn() }));
+vi.mock("@/lib/logging", () => ({
+  ErrorCategory: { DATABASE: "database" },
+  logSystemError: vi.fn(),
+  logWarn: vi.fn(),
+}));
 
 // Operators become inert markers: the builder stub ignores them, and mocking
 // them keeps a sub-select stub from being fed into real drizzle internals.
@@ -191,6 +195,7 @@ const { state, dbStub } = vi.hoisted(() => {
 
 vi.mock("@/lib/db", () => ({ db: dbStub }));
 
+import { logSystemError } from "@/lib/logging";
 import {
   getRetentionConfig,
   PLAN_WINDOW_MIN_CEILING_MS,
@@ -563,6 +568,17 @@ describe("runRetentionPurge", () => {
     }
   );
 
+  it("names the organizations as well when both the plan window and the bundle runs fail", async () => {
+    state.selectPages = [ORG_ROWS, [], [], new Error("no such table")];
+    purgeBundleRuns.mockRejectedValueOnce(new Error("bundle runs down"));
+    const error = (await runRetentionPurge(enabledConfig(), NOW).catch(
+      (thrown: unknown) => thrown
+    )) as RetentionPurgeIncompleteError;
+    expect(error.failedOrganizationIds).toEqual(["org-free"]);
+    expect(error.message).toContain("org-free");
+    expect(error.message).toContain("bundle_runs");
+  });
+
   it("lets the pass behind the bundle runs work when they fail, then reports the failure", async () => {
     // orgs, floor, watermarks, free group, soft-deleted, then the output_raw page.
     state.selectPages = [
@@ -573,10 +589,22 @@ describe("runRetentionPurge", () => {
       [],
       [{ id: "log-9", at: "2026-08-01 10:00:00.000001" }],
     ];
+    vi.mocked(logSystemError).mockClear();
     purgeBundleRuns.mockRejectedValueOnce(new Error("bundle runs down"));
-    await expect(runRetentionPurge(enabledConfig(), NOW)).rejects.toThrow(
-      "bundle runs down"
+    const error = await runRetentionPurge(enabledConfig(), NOW).catch(
+      (thrown: unknown) => thrown
     );
+    expect(error).toBeInstanceOf(RetentionPurgeIncompleteError);
+    const incomplete = error as RetentionPurgeIncompleteError;
+    expect(incomplete.message).toBe(
+      "Retention purge could not finish the bundle_runs pass"
+    );
+    expect(incomplete.failedOrganizationIds).toEqual([]);
+    // The counts of the others are kept.
+    expect(
+      incomplete.result.passes.find((pass) => pass.pass === "output_raw")?.rows
+    ).toBe(1);
+    expect(logSystemError).toHaveBeenCalledTimes(1);
     expect(state.writes).toContainEqual({
       op: "update",
       table: { id: "logs.id" },

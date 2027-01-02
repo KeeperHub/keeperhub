@@ -108,8 +108,14 @@ function chain(mined: Record<string, Mined>, head = 200): void {
     Object.entries(mined).filter(([, each]) => each.block === block);
   h.provider = {
     getBlockNumber: async () => head,
-    getTransactionCount: async (_address: string, block: number) =>
-      7 + Object.values(mined).filter((each) => each.block <= block).length,
+    getTransactionCount: async (_address: string, block: number) => {
+      if (block > head) {
+        throw new Error("unknown block");
+      }
+      return (
+        7 + Object.values(mined).filter((each) => each.block <= block).length
+      );
+    },
     getTransactionReceipt: async (each: string) =>
       mined[each]
         ? {
@@ -2762,7 +2768,7 @@ describe.skipIf(SKIP)("bundle runs", () => {
       await recorder.finish(MISS);
       expect(await onlyRun()).toMatchObject({
         result: "won",
-        sendOutcome: "not-picked",
+        sendOutcome: "included",
         reserveOpen: false,
       });
     });
@@ -3004,6 +3010,24 @@ describe.skipIf(SKIP)("bundle runs", () => {
       expect(await count(sql`nonce_used_by = ${hash("a")}`)).toBe(MANY - 1);
     });
 
+    it("goes on after another transaction used it without reading the chain again", async () => {
+      chain({ [hash("e")]: { block: 101 } });
+      await sweepBundleRuns(new Date(), inAMinute());
+      await db.execute(
+        sql`UPDATE bundle_step_runs SET reserve_open = true, nonce_used_by = NULL, settled_at = NULL
+          WHERE workflow_id = ${WORKFLOW} AND ref <> 'run-1::node-1'`
+      );
+      h.provider = {};
+      expect(
+        await settleNonce(
+          { walletAddress: WALLET, chainId: 1, nonce: 7 },
+          { deadline: inAMinute() }
+        )
+      ).toBe("closed");
+      expect(await count(sql`reserve_open`)).toBe(0);
+      expect(await count(sql`nonce_used_by = ${hash("e")}`)).toBe(MANY);
+    });
+
     it("writes one row while the nonce is unused", async () => {
       await sweepBundleRuns(new Date(), inAMinute());
       expect(await count(sql`reserve_open`)).toBe(MANY);
@@ -3062,6 +3086,185 @@ describe.skipIf(SKIP)("bundle runs", () => {
         hashes: [hash("a")],
         result: "not-counted",
         reserveOpen: true,
+      });
+    }
+  );
+
+  it("counts that hour for each run, also while newer runs follow", async () => {
+    await send("run-1", { result: WIN });
+    await age(2 * 3_600_000);
+    await send("run-2", { result: WIN });
+    await age(10 * 60_000);
+    await db
+      .update(bundleStepRuns)
+      .set({ lastTargetBlock: 999_999_999 })
+      .where(eq(bundleStepRuns.workflowId, WORKFLOW));
+    await sweepBundleRuns(new Date(), inAMinute());
+    expect((await runs()).map((run) => run.result)).toEqual([
+      "not-counted",
+      "won",
+    ]);
+  });
+
+  it("keeps the signed row of the first attempt when a repeat's claim failed", async () => {
+    await send("run-1", { result: MISS });
+    const recorder = recorderOf("run-1");
+    const spy = vi
+      .spyOn(db, "transaction")
+      .mockRejectedValueOnce(new Error("lock timeout"));
+    await claim(recorder, offer({ nonce: 8 }));
+    spy.mockRestore();
+    await db.transaction((tx) => recorder.signed(tx, signedBlocks("c")));
+    await recorder.finish(MISS);
+    expect(
+      (await runs()).map((run) => [run.nonce, run.reserveOpen, run.hashes])
+    ).toEqual([
+      [7, true, [hash("a"), hash("b")]],
+      [8, true, [hash("c")]],
+    ]);
+  });
+
+  it("stores how a run ended when its claim and the tidying at its end both failed", async () => {
+    chain({ [hash("b")]: { block: 102 } });
+    const recorder = recorderOf("run-1");
+    const down = () =>
+      vi
+        .spyOn(db, "transaction")
+        .mockRejectedValueOnce(new Error("lock timeout"));
+    let spy = down();
+    await claim(recorder);
+    spy.mockRestore();
+    await db.transaction((tx) => recorder.signed(tx, signedBlocks("a", "b")));
+    spy = down();
+    await recorder.finish(WIN);
+    spy.mockRestore();
+    expect(h.logSystemError.mock.calls.map(([, message]) => message)).toEqual([
+      expect.stringContaining("(claim)"),
+      expect.stringContaining("(earlier attempt)"),
+    ]);
+    const run = await onlyRun();
+    expect(run).toMatchObject({
+      result: "won",
+      sendOutcome: "included",
+      ethPriceUsd: "3000.5",
+      builders: [{ name: "titan", accepted: true }],
+    });
+    expect(run.paidWei).not.toBeNull();
+  });
+
+  it("does not count a run that sent as not sent when its repeat is cut off", async () => {
+    await send("run-1", { result: MISS });
+    await claim(recorderOf("run-1"), offer({ nonce: 8 }));
+    expect(await runs()).toHaveLength(2);
+    await age(16 * 60_000);
+    await sweepBundleRuns(new Date(), inAMinute());
+    expect(await onlyRun()).toMatchObject({
+      nonce: 7,
+      result: "not-counted",
+      reserveOpen: true,
+    });
+  });
+
+  it("leaves a claim that its repeat renewed while the sweep waited for it", async () => {
+    await claim(recorderOf("run-1"));
+    await age(16 * 60_000);
+    const { id } = await onlyRun();
+    let sweep: Promise<unknown> | undefined;
+    await db.transaction(async (tx) => {
+      await tx
+        .update(bundleStepRuns)
+        .set({ lastAt: new Date() })
+        .where(eq(bundleStepRuns.id, id));
+      sweep = sweepBundleRuns(new Date(), inAMinute());
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    });
+    await sweep;
+    expect(await onlyRun()).toMatchObject({
+      ref: "run-1::node-1",
+      result: null,
+      reserveOpen: true,
+    });
+  });
+
+  it("goes on with the other nonces when a check cannot be noted", async () => {
+    await send("run-1", { result: MISS });
+    await send("run-2", { offer: { nonce: 8 }, hashes: ["c"], result: MISS });
+    await age(3_600_000);
+    const spy = vi.spyOn(db, "update").mockImplementation(() => {
+      throw new Error("deadlock detected");
+    });
+    try {
+      expect(await sweepBundleRuns(new Date(), inAMinute())).toMatchObject({
+        examined: 2,
+      });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it.each<[string, BundleStepResult, Record<string, Mined>, string]>([
+    [
+      "its bundle landed, the step still saw its copy open",
+      {
+        success: true,
+        included: false,
+        pending: true,
+        publicCopy: { hash: hash("a"), accepted: true },
+      },
+      { [hash("a")]: { block: 101 } },
+      "included",
+    ],
+    [
+      "its bundle reverted, the step still saw its copy open",
+      {
+        success: true,
+        included: false,
+        pending: true,
+        publicCopy: { hash: hash("a"), accepted: true },
+      },
+      { [hash("a")]: { block: 101, status: 0 } },
+      "reverted",
+    ],
+    [
+      "another transaction used the nonce, the step still saw its copy open",
+      {
+        success: true,
+        included: false,
+        pending: true,
+        publicCopy: { hash: hash("a"), accepted: true },
+      },
+      { [hash("e")]: { block: 101 } },
+      "not-checked",
+    ],
+    [
+      "another transaction used the nonce, the step says it won",
+      { ...WIN, transactionHash: hash("a") },
+      { [hash("e")]: { block: 101 } },
+      "not-checked",
+    ],
+    [
+      "another transaction used the nonce, the step says it missed",
+      MISS,
+      { [hash("e")]: { block: 101 } },
+      "not-picked",
+    ],
+  ])(
+    "a step that ends after the sweep closed its row contradicts nothing: %s",
+    async (_name, result, mined, sendOutcome) => {
+      const recorder = await send("run-1");
+      await age(3_600_000);
+      chain(mined);
+      await sweepBundleRuns(new Date(), inAMinute());
+      const closed = await onlyRun();
+      expect(closed.reserveOpen).toBe(false);
+      await recorder.finish(result);
+      expect(await onlyRun()).toMatchObject({
+        result: closed.result,
+        reason: closed.reason,
+        paidWei: closed.paidWei,
+        landedHash: closed.landedHash,
+        reserveOpen: false,
+        sendOutcome,
       });
     }
   );
@@ -3386,6 +3589,53 @@ describe.skipIf(SKIP)("bundle runs", () => {
         Array.from({ length: 5 }, (_, at) => `one-${at}`)
       );
     });
+
+    it.each([
+      [0, 2],
+      [999, 1001],
+      [1000, 1001],
+      [1500, 2500],
+    ])(
+      "reaches every organization of one window: number %i of %i",
+      async (at, of) => {
+        await insertRuns([{ ref: "old", lastAt: daysAgo(40) }]);
+        const windows = new Map(
+          Array.from({ length: of }, (_, index): [string, number] => [
+            index === at ? ORG : `made-up-${index}`,
+            30,
+          ])
+        );
+        expect(await purge({ windows, dryRun: true })).toMatchObject({
+          rows: 1,
+        });
+        expect(await purge({ windows })).toMatchObject({ rows: 1 });
+        expect(await runs()).toEqual([]);
+      }
+    );
+
+    it.each([true, false])(
+      "deletes old runs when the gone steps cannot be marked, then reports it: time left %s",
+      async (timeLeft) => {
+        await insertRuns([{ ref: "old", lastAt: daysAgo(40) }]);
+        const spy = vi
+          .spyOn(db, "execute")
+          .mockRejectedValueOnce(new Error("statement timeout"));
+        let asked = 0;
+        // The first question comes before the marking.
+        const isExhausted = () => {
+          asked += 1;
+          return !timeLeft && asked > 1;
+        };
+        try {
+          await expect(purge({ isExhausted })).rejects.toThrow(
+            "statement timeout"
+          );
+        } finally {
+          spy.mockRestore();
+        }
+        expect(await runs()).toHaveLength(timeLeft ? 0 : 1);
+      }
+    );
 
     it("lets the races of a step that is gone age out", async () => {
       await insertRuns([

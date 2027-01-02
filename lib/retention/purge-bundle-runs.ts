@@ -72,6 +72,16 @@ async function countOf(rows: SQL): Promise<number> {
   return row?.n ?? 0;
 }
 
+async function purgeGoneSteps(now: Date): Promise<number> {
+  await markGoneSteps(now);
+  const gone = await db.execute(sql`
+    DELETE FROM bundle_steps WHERE (workflow_id, node_id) IN (
+      SELECT step.workflow_id, step.node_id ${goneSteps(now)}
+    ) AND gone_since IS NOT NULL
+    RETURNING 1`);
+  return gone.length;
+}
+
 /**
  * Delete bundle runs as old as their organization's step-log window (at most 90
  * days), and the rows of steps that no longer exist. Runs go in batches, each its
@@ -100,18 +110,13 @@ export async function purgeBundleRuns(options: {
     ids.push(organizationId);
     byDays.set(days, ids);
   }
-  let rows: number;
-  if (dryRun) {
-    rows = await countOf(goneSteps(now));
-  } else {
-    await markGoneSteps(now);
-    // First, so the races of a step that is gone age out like any other run.
-    const gone = await db.execute(sql`
-      DELETE FROM bundle_steps WHERE (workflow_id, node_id) IN (
-        SELECT step.workflow_id, step.node_id ${goneSteps(now)}
-      ) AND gone_since IS NOT NULL
-      RETURNING 1`);
-    rows = gone.length;
+  let rows = 0;
+  let stepsError: unknown;
+  // First, so the races of a step that is gone age out like any other run.
+  try {
+    rows = dryRun ? await countOf(goneSteps(now)) : await purgeGoneSteps(now);
+  } catch (error) {
+    stepsError = error ?? new Error("gone steps failed");
   }
   const groups = [...byDays].flatMap(([days, ids]) =>
     Array.from(
@@ -134,6 +139,9 @@ export async function purgeBundleRuns(options: {
     }
     for (;;) {
       if (isExhausted()) {
+        if (stepsError) {
+          throw stepsError;
+        }
         return { rows, budgetExhausted: true };
       }
       // The window is checked again on the locked row: a run may have joined it meanwhile.
@@ -147,6 +155,10 @@ export async function purgeBundleRuns(options: {
         break;
       }
     }
+  }
+  // Reported only now: it must not keep the old runs.
+  if (stepsError) {
+    throw stepsError;
   }
   return { rows, budgetExhausted: false };
 }

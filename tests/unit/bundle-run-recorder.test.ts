@@ -698,6 +698,16 @@ describe("a run that sent nothing", () => {
       detail,
     ]) as [string, string, string][]),
     [
+      "a word of 19 characters with digits in two places",
+      "route a1b2cdefghijklmnopq down",
+      "route a#b#cdefghijklmnopq down",
+    ],
+    [
+      "a word of 20 characters with digits in two places",
+      "route a1b2cdefghijklmnopqr down",
+      "route ... down",
+    ],
+    [
       "the long name of an error",
       "reverted ERC20InsufficientAllowanceError",
       "reverted ERC#InsufficientAllowanceError",
@@ -831,7 +841,8 @@ describe("a failing write", () => {
   );
 
   it.each([
-    [470, true],
+    [493, true],
+    [494, false],
     [9000, false],
   ])("a node id of %i characters is recorded: %s", (length, recorded) => {
     const made = bundleRunRecorder(

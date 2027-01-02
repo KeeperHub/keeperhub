@@ -788,8 +788,9 @@ export type BundleStepRow = typeof bundleSteps.$inferSelect;
  *
  * While `reserve_open` the run may cost up to highest_cost_wei, whatever paid_wei
  * says; once closed it cost paid_wei (null: nothing) on the UTC day of paid_at.
- * Only proof that the nonce was used, or that nothing was signed, closes it. Of the rows at one nonce at most
- * one is paid once they are closed; open ones can each show the same landing.
+ * Only proof that the nonce was used, or that nothing was signed, closes it. Of
+ * the rows at one nonce at most one is paid once they are closed; open ones can
+ * each show the same landing.
  */
 export const bundleStepRuns = pgTable(
   "bundle_step_runs",

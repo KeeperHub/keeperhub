@@ -24,7 +24,7 @@ import { paygPayments } from "@/lib/db/schema-extensions";
 import { feedback } from "@/lib/db/schema-feedback";
 import { workflowPayments } from "@/lib/db/schema-payments";
 import type { WorkflowExecutionStatus } from "@/lib/errors/execution-status";
-import { logWarn } from "@/lib/logging";
+import { ErrorCategory, logSystemError, logWarn } from "@/lib/logging";
 import {
   daysBefore,
   getRetentionConfig,
@@ -186,16 +186,29 @@ export type RetentionRunResult = {
 
 /**
  * Thrown after a run that did all the work it could but could not drain every
- * organization. The route turns it into a 500, so the scheduled job still
+ * organization, or whose bundle pass failed. The route turns it into a 500, so the scheduled job still
  * reports the failure; `result` carries what the run did get done.
  */
 export class RetentionPurgeIncompleteError extends Error {
   readonly result: RetentionRunResult;
   readonly failedOrganizationIds: string[];
 
-  constructor(result: RetentionRunResult, failedOrganizationIds: string[]) {
+  constructor(
+    result: RetentionRunResult,
+    failedOrganizationIds: string[],
+    bundleRunsFailed = false
+  ) {
     super(
-      `Retention purge could not drain ${failedOrganizationIds.length} organization(s) in the plan-window pass: ${failedOrganizationIds.join(", ")}`
+      [
+        ...(failedOrganizationIds.length > 0
+          ? [
+              `Retention purge could not drain ${failedOrganizationIds.length} organization(s) in the plan-window pass: ${failedOrganizationIds.join(", ")}`,
+            ]
+          : []),
+        ...(bundleRunsFailed
+          ? ["Retention purge could not finish the bundle_runs pass"]
+          : []),
+      ].join(". ")
     );
     this.name = "RetentionPurgeIncompleteError";
     this.result = result;
@@ -294,8 +307,8 @@ export async function runRetentionPurge(
   );
   passes.push(await purgeSoftDeletedLogs(config, now, budget));
   passes.push(await purgeExecutionsPastFlatWindow(config, now, budget));
-  // Thrown only after the pass behind it has had its turn.
-  let bundleRunsError: unknown;
+  // Reported at the end: the pass behind it must have its turn.
+  let bundleRunsFailed = false;
   try {
     passes.push({
       pass: "bundle_runs",
@@ -309,7 +322,13 @@ export async function runRetentionPurge(
       })),
     });
   } catch (error) {
-    bundleRunsError = error ?? new Error("bundle_runs failed");
+    bundleRunsFailed = true;
+    logSystemError(
+      ErrorCategory.DATABASE,
+      "[Retention] The bundle_runs pass failed; the other passes go on",
+      error,
+      { pass: "bundle_runs" }
+    );
   }
   // output_raw last. It carries by far the largest backlog and can spend the
   // whole budget for many runs in a row, and it is the one pass whose dry run
@@ -318,9 +337,6 @@ export async function runRetentionPurge(
   // Last is also the cheaper order for a real run: a run row the pass above
   // retires takes its step logs with it, so they are never nulled first.
   passes.push(await stripExpiredOutputRaw(config, now, budget));
-  if (bundleRunsError) {
-    throw bundleRunsError;
-  }
 
   const result: RetentionRunResult = {
     enabled: true,
@@ -335,8 +351,12 @@ export async function runRetentionPurge(
   const failedOrganizationIds = passes.flatMap(
     (pass) => pass.failedOrganizationIds ?? []
   );
-  if (failedOrganizationIds.length > 0) {
-    throw new RetentionPurgeIncompleteError(result, failedOrganizationIds);
+  if (failedOrganizationIds.length > 0 || bundleRunsFailed) {
+    throw new RetentionPurgeIncompleteError(
+      result,
+      failedOrganizationIds,
+      bundleRunsFailed
+    );
   }
   return result;
 }

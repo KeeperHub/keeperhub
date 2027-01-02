@@ -1,7 +1,6 @@
 /**
  * The rows of bundle_step_runs, as strict writes: each throws when it cannot be
- * made. Manual fee wraps them so that a failure never stops a send
- * (run-recorder.ts); a fee with limits must let claimRun stop it.
+ * made. run-recorder.ts wraps them so that a failure never stops a send.
  *
  * Locks: the step's row in bundle_steps first, then its runs; the nonce record's
  * transaction takes only the run's own row.
@@ -570,6 +569,16 @@ export async function recordEthPrice(
   });
 }
 
+/** What a step says of a run whose nonce the sweep has closed: the chain's answer stays. */
+function closedOutcome(landedOk: boolean | null, said: string): string {
+  if (landedOk !== null) {
+    return landedOk ? "included" : "reverted";
+  }
+  return ["public-pending", "included", "reverted"].includes(said)
+    ? "not-checked"
+    : said;
+}
+
 /** Stores how a sent run ended. A result its landing already decided stays. */
 export async function recordEnding(
   run: BundleRunKey,
@@ -594,7 +603,9 @@ export async function recordEnding(
     await tx
       .update(bundleStepRuns)
       .set({
-        sendOutcome: ending.sendOutcome,
+        sendOutcome: row.reserveOpen
+          ? ending.sendOutcome
+          : closedOutcome(row.landedOk, ending.sendOutcome),
         builders: ending.builders,
         ...(ending.publicHash && {
           publicHash: ending.publicHash.toLowerCase(),

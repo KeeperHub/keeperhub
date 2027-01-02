@@ -310,8 +310,13 @@ function manualRecorder(run: BundleRunKey): BundleRunRecorder {
     if (!(result && current)) {
       return;
     }
-    if (!(hashesStored && claimed)) {
-      await recordSignedLate(run, current, blocks, hashesStored);
+    if (!hashesStored) {
+      await recordSignedLate(run, current, blocks, false);
+    } else if (!claimed) {
+      // Its row is there; only what an earlier attempt left is not tidied up when this fails.
+      await recordSignedLate(run, current, blocks, true).catch((error) =>
+        logFailure("earlier attempt", error)
+      );
     }
     await recordEnding(run, current, {
       ...endingOf(result, outcomeName),
