@@ -1466,7 +1466,9 @@ describe.skipIf(SKIP)("bundle runs", () => {
           const receipt = h.provider.getTransactionReceipt as (
             each: string
           ) => Promise<unknown>;
+          const read = new Set<string>();
           h.provider.getTransactionReceipt = async (each: string) => {
+            read.add(each);
             await new Promise((resolve) => setTimeout(resolve, 15));
             return await receipt(each);
           };
@@ -1474,6 +1476,8 @@ describe.skipIf(SKIP)("bundle runs", () => {
           expect(
             await settleNonce(offer(), { deadline: Date.now() + 8000 })
           ).toBe("closed");
+          // None left out; a landing ends it with its group of 10.
+          expect(read.size).toBe(landed ? 870 : MISSES * 3);
           const paid = (await runs()).filter((row) => row.paidWei !== null);
           expect(paid.map((row) => row.landedHash)).toEqual(
             landed ? [landed] : []
@@ -1552,7 +1556,7 @@ describe.skipIf(SKIP)("bundle runs", () => {
           "closed"
         );
         expect(reads.mock.calls[0]).toEqual([bytes(LAST)]);
-        expect(new Set(reads.mock.calls.flat()).size).toBeGreaterThan(800);
+        expect(new Set(reads.mock.calls.flat()).size).toBe(870);
       });
     });
 
