@@ -204,11 +204,11 @@ export function TransferOwnershipDialog({
                 exporting the audit trail move to them.
               </li>
               <li>
-                Billing receipts move to them if the billing email is still
-                yours; one set to a separate address stays. The organization
-                wallet&apos;s email moves to their verified email, if they have
-                one. Failure alerts go to them unless people are picked under
-                Settings &gt; Organization &gt; Alerts &gt; Who gets alerts.
+                Billing receipts and the organization wallet&apos;s email move
+                to their verified email, if they have one. Receipts move even if
+                they currently go to a shared or different address. Failure
+                alerts go to them unless people are picked under Settings &gt;
+                Organization &gt; Alerts &gt; Who gets alerts.
               </li>
               <li>
                 They have 7 days to accept. Until then you can resend the email

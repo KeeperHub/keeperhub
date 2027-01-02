@@ -358,10 +358,9 @@ export default function OwnershipTransferPage(): React.ReactElement {
             <li>
               Failure alerts come to you unless people are picked under Settings
               &gt; Organization &gt; Alerts &gt; Who gets alerts. Billing
-              receipts move to you if the billing email is still the current
-              Owner&apos;s; one set to a separate address stays. The
-              organization wallet&apos;s email moves to your verified email, if
-              you have one.
+              receipts and the organization wallet&apos;s email move to your
+              verified email, if you have one. Receipts move even if they
+              currently go to a shared or different address.
             </li>
             <li>
               After you accept, only you can make someone else the Owner, and
