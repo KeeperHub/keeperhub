@@ -534,6 +534,15 @@ describe.skipIf(SKIP)("digest recipients (db-backed)", () => {
         return applyDigestChoice(tx, { ...people, takeOver, planIncluded });
       });
 
+    const LAST_SENT = { daily: "2026-12-01T08:00:00.000Z" };
+    const storeSent = async (subscriberUserIds: string[]): Promise<void> => {
+      await store(subscriberUserIds);
+      await db
+        .update(settings)
+        .set({ lastSent: LAST_SENT })
+        .where(eq(settings.organizationId, ORG));
+    };
+
     it("offers it when the owner gets it and the new one does not", async () => {
       await store([OWNER, ADMIN_2]);
       expect(await offersDigest(people)).toBe(true);
@@ -596,33 +605,36 @@ describe.skipIf(SKIP)("digest recipients (db-backed)", () => {
     );
 
     it("puts the new owner in the previous one's place", async () => {
-      await store([OWNER, ADMIN_2, PLAIN]);
+      await storeSent([OWNER, ADMIN_2, PLAIN]);
       const result = await choose(true);
       expect(result.outcome).toBe("taken_over");
       expect(result.audit?.before.subscriberUserIds).toContain(OWNER);
       expect(await stored()).toMatchObject({
         enabled: true,
         cadences: ["daily"],
+        lastSent: LAST_SENT,
         subscriberUserIds: [ADMIN, ADMIN_2, PLAIN],
       });
     });
 
     it("keeps it on for the others when the new owner says no", async () => {
-      await store([OWNER, ADMIN_2]);
+      await storeSent([OWNER, ADMIN_2]);
       expect((await choose(false)).outcome).toBe("left_to_others");
       expect(await stored()).toMatchObject({
         enabled: true,
         cadences: ["daily"],
+        lastSent: LAST_SENT,
         subscriberUserIds: [ADMIN_2],
       });
     });
 
     it("turns it off when the new owner says no and nobody else can get it", async () => {
-      await store([OWNER, PLAIN]);
+      await storeSent([OWNER, PLAIN]);
       expect((await choose(false)).outcome).toBe("turned_off");
       expect(await stored()).toMatchObject({
         enabled: false,
         cadences: ["daily"],
+        lastSent: LAST_SENT,
         subscriberUserIds: [PLAIN],
       });
     });

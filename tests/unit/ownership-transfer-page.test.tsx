@@ -87,6 +87,7 @@ vi.mock("@/components/auth/email-otp-field", () => ({
 vi.mock("@/components/auth/dual-factor-steps", () => ({
   DualFactorSteps: ({
     dual,
+    onBack,
     onSubmit,
     submitLabel,
   }: {
@@ -94,6 +95,7 @@ vi.mock("@/components/auth/dual-factor-steps", () => ({
       setTotpCode: (v: string) => void;
       setEmailOtp: (v: string) => void;
     };
+    onBack: () => void;
     onSubmit: () => Promise<void>;
     submitLabel: string;
   }) => (
@@ -108,6 +110,9 @@ vi.mock("@/components/auth/dual-factor-steps", () => ({
       />
       <button onClick={() => onSubmit()} type="button">
         {submitLabel}
+      </button>
+      <button onClick={onBack} type="button">
+        Back
       </button>
     </div>
   ),
@@ -712,7 +717,26 @@ describe("the execution digest checkbox", () => {
     expect(digestBox()?.disabled).toBe(true);
   });
 
-  it("keeps an unticked choice for a wallet account that has to sign again", async () => {
+  it("keeps an unticked choice when going back from the codes", async () => {
+    await openWithDigest();
+    await untick();
+    acceptOwnershipLink.mockResolvedValue(
+      answer(401, { code: "factors_required", error: "Codes required" })
+    );
+    await click("Accept");
+    await click("Back");
+    expect(digestBox()?.getAttribute("aria-checked")).toBe("false");
+
+    acceptOwnershipLink.mockClear();
+    await click("Accept");
+    expect(acceptOwnershipLink).toHaveBeenLastCalledWith("tok_1", {
+      takeOverDigest: false,
+    });
+  });
+
+  // A wallet account is only asked when it confirmed an email, so the server
+  // always wants the emailed code from it too.
+  it("keeps an unticked choice for a wallet account through code and signature", async () => {
     session.email = WALLET_EMAIL;
     await openWithDigest();
     await untick();
@@ -720,21 +744,28 @@ describe("the execution digest checkbox", () => {
       answer(401, {
         code: "signature_required",
         challenge: id,
-        required: ["wallet"],
+        required: ["wallet", "email"],
       });
-    signStepUpChallenge.mockRejectedValueOnce(new Error("rejected"));
     acceptOwnershipLink.mockResolvedValueOnce(challenge("c1"));
     await click("Accept");
-    expect(digestBox()?.getAttribute("aria-checked")).toBe("false");
+
+    type("111111", field("accept-wallet-email-otp"));
+    signStepUpChallenge.mockRejectedValueOnce(new Error("rejected"));
+    acceptOwnershipLink.mockResolvedValueOnce(challenge("c2"));
+    await click("Sign and accept");
 
     signStepUpChallenge.mockResolvedValueOnce("0xsig");
     acceptOwnershipLink
-      .mockResolvedValueOnce(challenge("c2"))
+      .mockResolvedValueOnce(challenge("c3"))
       .mockResolvedValueOnce(answer(200, { organizationId: "org_1" }));
-    await click("Accept");
+    await click("Sign and accept");
     expect(acceptOwnershipLink).toHaveBeenLastCalledWith("tok_1", {
       signature: "0xsig",
+      emailOtp: "111111",
       takeOverDigest: false,
     });
+    for (const [, body] of acceptOwnershipLink.mock.calls) {
+      expect(body).toMatchObject({ takeOverDigest: false });
+    }
   });
 });

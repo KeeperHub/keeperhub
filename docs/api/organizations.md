@@ -172,7 +172,7 @@ POST /api/ownership-transfers/{token}/accept
 
 The admin confirms it is them with the same step-up as above, for their own account (`org_ownership_accept`): send `code` and `emailOtp`, or `signature` (and any codes their wallet account turned on). On success the roles swap at once, the organization wallet moves to the new owner (key export and the wallet's email), the billing email moves to the new owner, both people are emailed, and the answer is `{ "success": true, "organizationId": "org_123" }`. If the wallet or billing email cannot be updated, the accept fails with `500` and nothing changes, so it can be retried. From then on only the new owner can make the previous owner the owner again.
 
-When `offerDigest` is `true`, you can also send `takeOverDigest`: `true` gives the new owner the previous owner's place in the execution digest. `false` only takes the previous owner out of it, and turns the digest off when nobody else can get it. Leave it out to change nothing. If the digest changed in the meantime and the choice no longer applies, it is ignored and the transfer still goes through; the email to the new owner says so.
+When `offerDigest` is `true`, you can also send `takeOverDigest`: `true` gives the new owner the previous owner's place in the execution digest. `false` only takes the previous owner out of it, and turns the digest off when nobody else can get it. Leave it out to change nothing. Send it with every accept call, also the one that carries the codes or the signature: only the call that completes the transfer counts. If the choice no longer applies by then, it is ignored and the transfer still goes through; the email to the new owner says so.
 
 ```http
 POST /api/ownership-transfers/{token}/decline

@@ -404,6 +404,7 @@ export default function OwnershipTransferPage(): React.ReactElement {
                 <Checkbox
                   aria-describedby={`${digestId}-help`}
                   checked={takeOverDigest}
+                  className="mt-0.5"
                   disabled={busy}
                   id={digestId}
                   onCheckedChange={(next) => setTakeOverDigest(next === true)}
