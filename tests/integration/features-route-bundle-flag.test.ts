@@ -29,11 +29,11 @@ vi.mock("@/lib/logging", () => ({
 
 import { GET } from "@/app/api/features/route";
 
-async function flag(): Promise<unknown> {
+async function flag(name = "bundleSendEnabled"): Promise<unknown> {
   const response = await GET(new Request("http://localhost/api/features"));
   const body = (await response.json()) as Record<string, unknown>;
   expect(JSON.stringify(body)).not.toContain("orgs:");
-  return body.bundleSendEnabled;
+  return body[name];
 }
 
 describe.each([
@@ -54,6 +54,15 @@ describe.each([
   it("is true for an organization in the rollout", async () => {
     vi.stubEnv("BUNDLE_SEND_ROLLOUT", "orgs:org-in");
     expect(await flag()).toBe(true);
+  });
+
+  it("offers the automatic fee only to an organization in both rollouts", async () => {
+    vi.stubEnv("BUNDLE_SEND_ROLLOUT", "orgs:org-in");
+    expect(await flag("bundleAutoFeeEnabled")).toBe(false);
+    vi.stubEnv("BUNDLE_AUTO_FEE_ROLLOUT", "orgs:org-in");
+    expect(await flag("bundleAutoFeeEnabled")).toBe(true);
+    vi.stubEnv("BUNDLE_SEND_ROLLOUT", "orgs:someone-else");
+    expect(await flag("bundleAutoFeeEnabled")).toBe(false);
   });
 
   it("is false for an organization outside it, and with the rollout off", async () => {

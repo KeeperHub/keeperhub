@@ -51,6 +51,7 @@ import { explorerConfigs, workflowExecutions } from "@/lib/db/schema";
 import { orgHaltRefusal } from "@/lib/execute/org-halt-gate";
 import { checkStablecoinContractCall } from "@/lib/execute/stablecoin-cap";
 import type { ValueLease } from "@/lib/execute/value-ledger";
+import type { BundleRunRecorder } from "@/lib/web3/bundles/run-recorder";
 import { ownSafeTargetRefusal } from "@/lib/safe/own-safe-target";
 import { getTransactionUrl } from "@/lib/explorer";
 import {
@@ -217,6 +218,8 @@ export type WriteContractCoreInput = {
     loopPass?: number;
     // The step's value reservation, as a lease: a bundle records what it gives at the signing nonce.
     valueLease?: ValueLease;
+    // Keeps a bundle step's row in bundle_step_runs.
+    bundleRecorder?: BundleRunRecorder;
   };
 };
 

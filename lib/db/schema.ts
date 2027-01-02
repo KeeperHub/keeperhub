@@ -1205,6 +1205,8 @@ export { builderCoverage } from "./schema-builder-coverage";
 export {
   type BillingEvent,
   billingEvents,
+  bundleStepRuns,
+  bundleSteps,
   type DirectExecution,
   type DirectExecutionReceiptEntry,
   directExecutions,

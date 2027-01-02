@@ -42,6 +42,7 @@ import {
   RETENTION_EPOCH,
   setPurgeWatermark,
 } from "@/lib/retention/progress";
+import { purgeBundleRuns } from "@/lib/retention/purge-bundle-runs";
 import { SECOND_MS } from "@/lib/utils/duration";
 
 /**
@@ -134,7 +135,8 @@ export type RetentionPassName =
   | "logs_plan_window"
   | "output_raw"
   | "logs_soft_deleted"
-  | "executions_flat_window";
+  | "executions_flat_window"
+  | "bundle_runs";
 
 /** Per-window detail, so a dry run can be read as a pre-flight check. */
 export type RetentionWindowReport = {
@@ -184,16 +186,30 @@ export type RetentionRunResult = {
 
 /**
  * Thrown after a run that did all the work it could but could not drain every
- * organization. The route turns it into a 500, so the scheduled job still
- * reports the failure; `result` carries what the run did get done.
+ * organization, or whose bundle pass failed. The route turns it into a 500, so
+ * the scheduled job still reports the failure; `result` carries what the run did
+ * get done.
  */
 export class RetentionPurgeIncompleteError extends Error {
   readonly result: RetentionRunResult;
   readonly failedOrganizationIds: string[];
 
-  constructor(result: RetentionRunResult, failedOrganizationIds: string[]) {
+  constructor(
+    result: RetentionRunResult,
+    failedOrganizationIds: string[],
+    bundleRunsFailed = false
+  ) {
     super(
-      `Retention purge could not drain ${failedOrganizationIds.length} organization(s) in the plan-window pass: ${failedOrganizationIds.join(", ")}`
+      [
+        ...(failedOrganizationIds.length > 0
+          ? [
+              `Retention purge could not drain ${failedOrganizationIds.length} organization(s) in the plan-window pass: ${failedOrganizationIds.join(", ")}`,
+            ]
+          : []),
+        ...(bundleRunsFailed
+          ? ["Retention purge could not finish the bundle_runs pass"]
+          : []),
+      ].join(". ")
     );
     this.name = "RetentionPurgeIncompleteError";
     this.result = result;
@@ -217,7 +233,7 @@ class RunBudget {
 /**
  * KEEP-1042: delete aged workflow execution data on a schedule.
  *
- * Five passes, deliberately ordered child-before-parent because every foreign
+ * Six passes, deliberately ordered child-before-parent because every foreign
  * key into `workflow_executions` is ON DELETE NO ACTION -- nothing cascades, so
  * a parent delete with a surviving child simply fails. The one exception is
  * `workflow_step_claims`, which is ephemeral coordination state rather than
@@ -292,6 +308,31 @@ export async function runRetentionPurge(
   );
   passes.push(await purgeSoftDeletedLogs(config, now, budget));
   passes.push(await purgeExecutionsPastFlatWindow(config, now, budget));
+  // Reported at the end: the pass behind it must have its turn.
+  let bundleRunsFailed = false;
+  const bundleRunsFault = (error: unknown): void => {
+    bundleRunsFailed = true;
+    logWarn("[Retention] The bundle_runs pass failed; the other passes go on", {
+      pass: "bundle_runs",
+      error: describeError(error),
+    });
+  };
+  try {
+    const { stepsError, ...done } = await purgeBundleRuns({
+      windows: schedule.windows,
+      deferred,
+      now,
+      batchSize: config.batchSize,
+      dryRun: config.dryRun,
+      isExhausted: () => budget.exhausted,
+    });
+    passes.push({ pass: "bundle_runs", ...done });
+    if (stepsError) {
+      bundleRunsFault(stepsError);
+    }
+  } catch (error) {
+    bundleRunsFault(error);
+  }
   // output_raw last. It carries by far the largest backlog and can spend the
   // whole budget for many runs in a row, and it is the one pass whose dry run
   // walks pages rather than counting in one statement, so a dry run can spend
@@ -313,8 +354,12 @@ export async function runRetentionPurge(
   const failedOrganizationIds = passes.flatMap(
     (pass) => pass.failedOrganizationIds ?? []
   );
-  if (failedOrganizationIds.length > 0) {
-    throw new RetentionPurgeIncompleteError(result, failedOrganizationIds);
+  if (failedOrganizationIds.length > 0 || bundleRunsFailed) {
+    throw new RetentionPurgeIncompleteError(
+      result,
+      failedOrganizationIds,
+      bundleRunsFailed
+    );
   }
   return result;
 }

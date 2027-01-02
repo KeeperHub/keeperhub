@@ -2,16 +2,19 @@ import { ErrorCategory, logInfo, logSystemError, logWarn } from "@/lib/logging";
 import { isEnabledForOrg, isRolloutActive } from "@/lib/rollout";
 import { searcherKeyState } from "./searcher-key-state";
 
-let warnedPercent = false;
+const warnedPercent = new Set<string>();
 
-function isPercent(rollout: string | undefined): boolean {
+function isPercent(
+  rollout: string | undefined,
+  setting = "BUNDLE_SEND_ROLLOUT"
+): boolean {
   if (!rollout?.trim().startsWith("percent:")) {
     return false;
   }
-  if (!warnedPercent) {
-    warnedPercent = true;
+  if (!warnedPercent.has(setting)) {
+    warnedPercent.add(setting);
     logWarn(
-      "[Bundle] BUNDLE_SEND_ROLLOUT takes off, all or orgs:<ids>; a percent turns it off"
+      `[Bundle] ${setting} takes off, all or orgs:<ids>; a percent turns it off`
     );
   }
   return true;
@@ -36,6 +39,29 @@ export function isBundleSendEnabledForOrg(
 export function bundlesOfferedToOrg(organizationId: string): boolean {
   return (
     isBundleSendEnabledForOrg(organizationId) && searcherKeyState() === "ok"
+  );
+}
+
+/**
+ * BUNDLE_AUTO_FEE_ROLLOUT, read as BUNDLE_SEND_ROLLOUT: who has the automatic
+ * bundle fee, and whose bundle runs are recorded for it. Off by default.
+ */
+export function isBundleAutoFeeEnabledForOrg(
+  organizationId: string,
+  rollout: string | undefined = process.env.BUNDLE_AUTO_FEE_ROLLOUT
+): boolean {
+  return (
+    !isPercent(rollout, "BUNDLE_AUTO_FEE_ROLLOUT") &&
+    isEnabledForOrg(organizationId, rollout)
+  );
+}
+
+/** Whether any organization is in BUNDLE_AUTO_FEE_ROLLOUT. */
+export function isBundleAutoFeeActive(
+  rollout: string | undefined = process.env.BUNDLE_AUTO_FEE_ROLLOUT
+): boolean {
+  return (
+    !isPercent(rollout, "BUNDLE_AUTO_FEE_ROLLOUT") && isRolloutActive(rollout)
   );
 }
 

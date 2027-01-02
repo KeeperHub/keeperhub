@@ -25,6 +25,7 @@ describe("runner-env", () => {
 
     it("forwards the operator settings a send reads at run time (bundles, wallet queue)", () => {
       for (const name of [
+        "BUNDLE_AUTO_FEE_ROLLOUT",
         "BUNDLE_BUILDER_RPS",
         "BUNDLE_SEND_ORG_HOURLY_LIMIT",
         "BUNDLE_SEND_ROLLOUT",

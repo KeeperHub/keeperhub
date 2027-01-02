@@ -238,6 +238,21 @@ vi.mock("@/lib/web3/chain-adapter", () => ({
   }),
 }));
 
+// The step's recorder is real; only its writes are caught.
+const rows = vi.hoisted(() => ({
+  ending: vi.fn(async (..._args: unknown[]) => undefined),
+  notSent: vi.fn(async (..._args: unknown[]) => undefined),
+}));
+vi.mock("@/lib/web3/bundles/run-record", () => ({
+  claimRun: async () => "claimed",
+  recordSigned: vi.fn(),
+  recordSignedWithNonce: vi.fn(),
+  recordEthPrice: vi.fn(),
+  recordEnding: rows.ending,
+  recordNotSent: rows.notSent,
+}));
+vi.mock("@/lib/web3/bundles/run-settle", () => ({ settleLive: vi.fn() }));
+
 import { db } from "@/lib/db";
 import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
 import { logInfo, logSystemError, logSystemWarn } from "@/lib/logging";
@@ -247,6 +262,7 @@ import {
   LONGEST_BUNDLE_HOLD_MS,
 } from "@/lib/web3/bundles/bundle-history";
 import { DeadlinePassedError } from "@/lib/web3/bundles/inclusion";
+import { bundleRunRecorder } from "@/lib/web3/bundles/run-recorder";
 import { getOrgSearcherWallet } from "@/lib/web3/bundles/searcher-key";
 import {
   BundleRecordError,
@@ -294,6 +310,7 @@ import {
 import {
   applyFailOnError,
   type WriteContractResult,
+  writeContractCore,
 } from "@/plugins/web3/steps/write-contract-core";
 
 const SEARCHER_KEY = `0x${"33".repeat(32)}`;
@@ -3050,5 +3067,425 @@ describe("bundleSendOutcome", () => {
     expect(bundleSendOutcome(result as unknown as WriteContractResult)).toBe(
       outcome
     );
+  });
+});
+
+// What a run of each configuration leaves in bundle_step_runs, from the step's real outputs.
+describe("the recorded run", () => {
+  const MODES = ["bundle", "bundle-and-public"] as const;
+  // If not included exists on Bundle only.
+  const CONFIGS: Record<string, unknown>[] = [
+    { sendMode: "bundle" },
+    { sendMode: "bundle", bundleFallback: "" },
+    { sendMode: "bundle", bundleFallback: "stop" },
+    { sendMode: "bundle", bundleFallback: "public" },
+    { sendMode: "bundle-and-public" },
+  ];
+  const recorderFor = (config: Record<string, unknown>) => {
+    vi.stubEnv("BUNDLE_AUTO_FEE_ROLLOUT", "all");
+    const recorder = bundleRunRecorder(config, {
+      ...CONTEXT,
+      organizationId: "org-1",
+    });
+    if (!recorder) {
+      throw new Error("expected a recorder");
+    }
+    return recorder;
+  };
+  const stored = () =>
+    rows.ending.mock.calls.map((call) => {
+      const { result, reason, sendOutcome } = call[2] as Record<
+        string,
+        unknown
+      >;
+      return [result, reason, sendOutcome];
+    });
+  const notSent = () => rows.notSent.mock.calls.map((call) => call[1]);
+
+  async function run(
+    config: Record<string, unknown>,
+    overrides: Partial<BundleWrite> = {}
+  ): Promise<WriteContractResult> {
+    const recorder = recorderFor(config);
+    const prepared = await prepare({
+      config,
+      context: { bundleRecorder: recorder },
+    });
+    if (!prepared.ok) {
+      await recorder.finish(prepared.failure);
+      return prepared.failure;
+    }
+    const result = await write({ route: prepared.route, ...overrides });
+    await recorder.finish(result);
+    return result;
+  }
+
+  const reverted = { ...landed("0xcd").mined, succeeded: false };
+  const copyOut = (accepted: boolean | null) => ({
+    ...REPORT,
+    publicCopy: { hash: "0xcd", accepted },
+  });
+  const noneTook = {
+    ...REPORT,
+    builders: [{ name: "flashbots", accepted: false }],
+  };
+  const missed = (reason: string, report: unknown = REPORT) => ({
+    kind: "not-included",
+    reason,
+    report,
+  });
+
+  const OUTCOMES: [string, unknown, [string, string | null, string]][] = [
+    ["landed", landed("0xcd"), ["won", null, "included"]],
+    [
+      "landed, public copy out",
+      { ...landed("0xcd"), report: copyOut(true) },
+      ["not-counted", "public-won", "included"],
+    ],
+    [
+      "landed, public copy unclear",
+      { ...landed("0xcd"), report: copyOut(null) },
+      ["not-counted", "public-won", "included"],
+    ],
+    [
+      "landed, public copy refused",
+      { ...landed("0xcd"), report: copyOut(false) },
+      ["won", null, "included"],
+    ],
+    [
+      "reverted in the bundle",
+      { ...landed("0xcd"), mined: reverted },
+      ["not-counted", "reverted", "reverted"],
+    ],
+    [
+      "public copy reverted",
+      {
+        ...landed("0xcd"),
+        mined: reverted,
+        report: copyOut(true),
+        paidRevert: { publicCopy: true, lostRace: true },
+      },
+      ["not-counted", "public-lost", "reverted"],
+    ],
+    [
+      "not picked",
+      missed("not-picked"),
+      ["not-counted", "cannot-tell", "not-picked"],
+    ],
+    [
+      "no longer needed",
+      missed("no-longer-needed"),
+      ["not-counted", "cannot-tell", "no-longer-needed"],
+    ],
+    [
+      "not checked",
+      missed("not-checked"),
+      ["not-counted", "cannot-tell", "not-checked"],
+    ],
+    [
+      "public copy open",
+      { kind: "public-pending", hash: "0xcd", report: copyOut(null) },
+      ["not-counted", "public-pending", "public-pending"],
+    ],
+    [
+      "public fallback refused",
+      { kind: "fallback-refused", report: copyOut(false) },
+      ["not-counted", "cannot-tell", "fallback-refused"],
+    ],
+    [
+      "no builder took it",
+      { kind: "no-builder-accepted", report: noneTook },
+      ["not-counted", "builder-without-offer", "no-builder-accepted"],
+    ],
+    [
+      "nonce used elsewhere",
+      { kind: "used-elsewhere", report: REPORT },
+      ["not-counted", "cannot-tell", "used-elsewhere"],
+    ],
+  ];
+
+  it.each(
+    CONFIGS.flatMap((config) =>
+      OUTCOMES.map(([name, outcome, expected]) => ({
+        config,
+        name,
+        outcome,
+        expected,
+      }))
+    )
+  )("$config $name", async ({ config, outcome, expected }) => {
+    h.send.mockImplementation(async ({ recorder }) => {
+      // A bundle that went out was claimed and signed first.
+      recorder.claim({ chainId: 1, walletAddress: "0xabc", nonce: 7 });
+      await new Promise((resolve) => setImmediate(resolve));
+      await recorder.signed({}, []);
+      return outcome;
+    });
+    await run(config);
+    expect(stored()).toEqual([expected]);
+    expect(notSent()).toEqual([]);
+  });
+
+  const waitingReport = {
+    notBefore: 1_800_000_060,
+    firstAllowedBlock: 20,
+    latestBlock: 10,
+    sendAheadBlocks: 0,
+  };
+  // Every way out before anything is signed.
+  const UNSENT: [string, string, () => Partial<BundleWrite> | undefined][] = [
+    [
+      "paused",
+      "paused",
+      () => {
+        h.switchesOff.add("bundle_send");
+        return undefined;
+      },
+    ],
+    [
+      "paused while it waited for the wallet",
+      "paused",
+      () => {
+        h.pauseInSession = true;
+        return undefined;
+      },
+    ],
+    [
+      "the pause unread",
+      "switch-unread",
+      () => {
+        h.switchesUnread.add("bundle_send");
+        return undefined;
+      },
+    ],
+    [
+      "another run's bundle open",
+      "earlier-offer-open",
+      () => {
+        h.inFlight.mockResolvedValue({ kind: "other", untilBlock: 15 });
+        return undefined;
+      },
+    ],
+    [
+      "another run's public copy open",
+      "earlier-offer-open",
+      () => {
+        h.inFlight.mockResolvedValue({ kind: "other", publicHash: "0xcd" });
+        return undefined;
+      },
+    ],
+    [
+      "too early",
+      "too-early",
+      () => {
+        h.send.mockResolvedValue({ kind: "waiting", report: waitingReport });
+        return undefined;
+      },
+    ],
+    [
+      "the hourly limit",
+      "refused",
+      () => {
+        h.sentThisHour = 1_000_000;
+        return undefined;
+      },
+    ],
+    [
+      "the hourly limit, met while it waited",
+      "refused",
+      () => {
+        h.sentInSession = 1_000_000;
+        return undefined;
+      },
+    ],
+    [
+      "the organization halted",
+      "refused",
+      () => {
+        mockOrgHalt.mockReturnValueOnce({ success: false, error: "halted" });
+        return undefined;
+      },
+    ],
+    [
+      "Max Fee below the base fee",
+      "gas-too-high",
+      () => {
+        h.capError = "Max fee is below the base fee";
+        return { gas: { maxFeeOverride: BigInt(1) } };
+      },
+    ],
+    [
+      "a low wallet",
+      "wallet-too-low",
+      () => {
+        h.affordable = false;
+        return undefined;
+      },
+    ],
+    [
+      "a busy wallet",
+      "refused",
+      () => {
+        h.sessionError = new WalletBusyError("0xabc", 1, 3);
+        return undefined;
+      },
+    ],
+    [
+      "a wait for the wallet that ran out",
+      "refused",
+      () => {
+        h.sessionError = new NonceLockWaitEndedError("waited");
+        return undefined;
+      },
+    ],
+    [
+      "slow reads under the lock",
+      "refused",
+      () => {
+        h.sessionError = new DeadlinePassedError("late");
+        return undefined;
+      },
+    ],
+    [
+      "a call that reverts",
+      "call-failed",
+      () => {
+        h.send.mockRejectedValue(
+          ethers.makeError("execution reverted", "CALL_EXCEPTION", {
+            action: "call",
+            data: "0x08c379a0",
+            reason: null,
+            transaction: { to: null, data: "0x" },
+            invocation: null,
+            revert: null,
+          })
+        );
+        return undefined;
+      },
+    ],
+    [
+      "an RPC that is down",
+      "refused",
+      () => {
+        h.send.mockRejectedValue(new Error("connect ECONNREFUSED"));
+        return undefined;
+      },
+    ],
+    [
+      "signing that failed",
+      "refused",
+      () => {
+        h.send.mockRejectedValue(new BundleSigningError("no key"));
+        return undefined;
+      },
+    ],
+    [
+      "a nonce record that failed",
+      "refused",
+      () => {
+        h.send.mockRejectedValue(new BundleRecordError("db down"));
+        return undefined;
+      },
+    ],
+    [
+      "a send refused before signing",
+      "refused",
+      () => {
+        h.send.mockResolvedValue({ kind: "refused", error: "no", report: {} });
+        return undefined;
+      },
+    ],
+    ["arguments that do not fit the call", "refused", () => ({ args: [1] })],
+  ];
+
+  it.each(
+    MODES.flatMap((sendMode) =>
+      UNSENT.map(([name, reason, setUp]) => ({ sendMode, name, reason, setUp }))
+    )
+  )(
+    "$sendMode sends nothing, $name: $reason",
+    async ({ sendMode, reason, setUp }) => {
+      const overrides = setUp();
+      await run({ sendMode }, overrides);
+      expect(notSent()).toEqual([reason]);
+      expect(stored()).toEqual([]);
+    }
+  );
+
+  it.each(MODES)(
+    "%s outside BUNDLE_SEND_ROLLOUT is a refused run, though its runs are recorded",
+    async (sendMode) => {
+      vi.stubEnv("BUNDLE_SEND_ROLLOUT", "off");
+      await run({ sendMode });
+      expect(h.send).not.toHaveBeenCalled();
+      expect(notSent()).toEqual(["refused"]);
+    }
+  );
+
+  const INVALID: Record<string, unknown>[] = [
+    { bundleBlocks: "0" },
+    { bundleBlocks: "6" },
+    { bundleBlocks: "{{@a:B.c}}" },
+    { bundleTipIncreasePercent: "-1" },
+    { bundleTipIncreasePercent: "101" },
+    { bundleTipIncreasePercent: "{{@a:B.c}}" },
+    { bundleBuilders: "{{@a:B.c}}" },
+    { bundleBuilders: ["nobody"] },
+    { bundleFallback: "later" },
+    { bundleFallback: "{{@a:B.c}}" },
+    { notBefore: "soon" },
+    { notBefore: "{{@a:B.c}}" },
+    { notBefore: "1" },
+    { notBefore: "1800000000", sendAheadBlocks: "4" },
+  ];
+  it.each(
+    MODES.flatMap((sendMode) =>
+      INVALID.map((setting) => ({ sendMode, ...setting }))
+    )
+  )("a setting that cannot be used is a refused run: %j", async (config) => {
+    await run(config);
+    expect(h.send).not.toHaveBeenCalled();
+    expect(notSent()).toEqual(["refused"]);
+  });
+
+  it.each(
+    MODES.flatMap((sendMode) =>
+      ["priorityFeeGwei", "maxFeeGwei"].flatMap((field) =>
+        ["{{@a:B.c}}", "-1", "abc", "10001"].map((value) => ({
+          sendMode,
+          [field]: value,
+        }))
+      )
+    )
+  )("a fee that cannot be used is a refused run: %j", async (fees) => {
+    const recorder = recorderFor(fees);
+    const result = await writeContractCore({
+      contractAddress: `0x${"cc".repeat(20)}`,
+      network: "1",
+      abi: JSON.stringify([
+        { type: "function", name: "kick", inputs: [], outputs: [] },
+      ]),
+      abiFunction: "kick",
+      allowBundle: true,
+      ...fees,
+      _context: { ...CONTEXT, bundleRecorder: recorder },
+    } as Parameters<typeof writeContractCore>[0]);
+    await recorder.finish(result);
+    expect(!result.success && result.error).toMatch(/fee/i);
+    expect(notSent()).toEqual(["refused"]);
+  });
+
+  it.each([
+    ["landed", { landedHash: "0xab" }],
+    ["missed", { missed: "not-picked" }],
+    ["refused by every builder", { missed: "no-builder-accepted" }],
+    ["fallback refused", { missed: "fallback-refused" }],
+    ["public copy open", { publicHash: "0xab" }],
+    ["undecided", {}],
+  ])("a repeat of a sent step stores nothing new: %s", async (_name, found) => {
+    h.inFlight.mockResolvedValue({ kind: "replay", nonce: 7, ...found });
+    await run({ sendMode: "bundle" });
+    expect(stored()).toEqual([]);
+    expect(notSent()).toEqual([]);
   });
 });

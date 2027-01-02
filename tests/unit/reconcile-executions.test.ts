@@ -27,8 +27,12 @@ const {
   mockRecordSkipped,
   mockSweepLateBundles,
   mockMinedBundleHashFor,
+  mockSweepTraces,
+  mockSweepRuns,
 } = vi.hoisted(() => ({
   mockMinedBundleHashFor: vi.fn(),
+  mockSweepTraces: vi.fn(async (..._args: unknown[]) => undefined),
+  mockSweepRuns: vi.fn(async (..._args: unknown[]) => undefined),
   mockLoadSignals: vi.fn(),
   mockLoadHashes: vi.fn(),
   mockRecordSkipped: vi.fn(),
@@ -149,6 +153,12 @@ vi.mock("@/lib/workflow/executor/success-log-facts", () => ({
   }),
 }));
 
+vi.mock("@/lib/web3/bundles/bundle-trace", () => ({
+  sweepBundleTraces: mockSweepTraces,
+}));
+vi.mock("@/lib/web3/bundles/run-settle", () => ({
+  sweepBundleRuns: mockSweepRuns,
+}));
 vi.mock("@/lib/web3/bundles/late-landing-sweep", () => ({
   sweepLateBundles: mockSweepLateBundles,
 }));
@@ -706,6 +716,39 @@ describe("workflow runs", () => {
     });
   });
 
+  it.each([
+    [undefined, 0],
+    ["off", 0],
+    ["percent:50", 0],
+    ["orgs:org-1", 10_000],
+    ["all", 10_000],
+  ])(
+    "sweeps the bundle runs last; the sweeps before it leave it a share only with the rollout %s on",
+    async (rollout, shareMs) => {
+      vi.stubEnv("BUNDLE_AUTO_FEE_ROLLOUT", rollout);
+      await run([], []);
+      vi.unstubAllEnvs();
+      const [late, traces, runs] = [
+        mockSweepLateBundles,
+        mockSweepTraces,
+        mockSweepRuns,
+      ].map((sweep) => ({
+        order: sweep.mock.invocationCallOrder.at(-1) ?? 0,
+        deadline: sweep.mock.calls.at(-1)?.[1] as number,
+      }));
+      expect(late.order).toBeLessThan(traces.order);
+      expect(traces.order).toBeLessThan(runs.order);
+      expect(traces.deadline).toBe(late.deadline);
+      expect(runs.deadline - traces.deadline).toBe(shareMs);
+    }
+  );
+
+  it("keeps the report when the bundle run sweep fails", async () => {
+    mockSweepRuns.mockRejectedValueOnce(new Error("db down"));
+    await expect(run([], [])).resolves.toBeDefined();
+    expect(mockLogSystemWarn).toHaveBeenCalled();
+  });
+
   it("keeps the report when the late bundle sweep fails", async () => {
     mockSweepLateBundles.mockRejectedValue(new Error("db down"));
 
@@ -1108,6 +1151,26 @@ describe("scheduling safety", () => {
     expect(report.workflows.examined).toBe(3);
     expect(report.workflows.deferred).toBe(7);
   });
+
+  it.each([
+    [undefined, 6],
+    ["all", 5],
+  ])(
+    "ends the workflow rows before the bundle run sweep's share, with the rollout %s",
+    async (rollout, examined) => {
+      vi.stubEnv("BUNDLE_AUTO_FEE_ROLLOUT", rollout);
+      mockVerify.mockImplementation(async () => {
+        vi.setSystemTime(Date.now() + 10_000);
+        return { allVerified: true, results: [receipt("success")] };
+      });
+      const workflows = Array.from({ length: 10 }, (_, i) =>
+        workflowRow({ id: `we_${i}` })
+      );
+      const report = await run([], workflows, { budgetMs: 60_000 });
+      vi.unstubAllEnvs();
+      expect(report.workflows.examined).toBe(examined);
+    }
+  );
 
   it("does not warn when everything was examined", async () => {
     verifyResolves("success");

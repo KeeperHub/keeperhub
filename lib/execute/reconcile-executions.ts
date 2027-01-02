@@ -43,6 +43,8 @@ import {
   type LateBundleSweep,
   sweepLateBundles,
 } from "@/lib/web3/bundles/late-landing-sweep";
+import { isBundleAutoFeeActive } from "@/lib/web3/bundles/rollout";
+import { sweepBundleRuns } from "@/lib/web3/bundles/run-settle";
 import {
   describeVerificationFailure,
   hasUnreadableReceipt,
@@ -100,6 +102,8 @@ const OLDEST_SLICE_ROWS = 100;
 // unreachable chain would keep a run going indefinitely and every other row
 // would wait behind it.
 const DEFAULT_TIME_BUDGET_MS = 60 * 1000;
+// A sixth of the budget.
+const RUN_SWEEP_SHARE = 6;
 
 export type ReconcileSummary = {
   examined: number;
@@ -874,32 +878,46 @@ export async function reconcileUnconfirmedExecutions(
       .limit(sliceRows),
   ]);
 
+  // Kept for the bundle run sweep, last in line; nothing while its rollout is off.
+  const runSweepShareMs = isBundleAutoFeeActive()
+    ? timeBudgetMs / RUN_SWEEP_SHARE
+    : 0;
+  const othersEnd = startedAt + timeBudgetMs - runSweepShareMs;
+
   const workflows = await drain(
     tailFirst(oldestWorkflows, newestWorkflows),
-    startedAt + timeBudgetMs,
+    othersEnd,
     (execution) => reconcileWorkflow(execution, now),
     "[Reconciler] Failed to re-verify an unconfirmed workflow run; leaving it open"
   );
 
   // Not landed runs whose bundle was mined later; uses what the budget left.
-  const lateBundles = await sweepLateBundles(
-    now,
-    startedAt + timeBudgetMs
-  ).catch((error: unknown): LateBundleSweep => {
-    logSystemWarn(
-      ErrorCategory.DATABASE,
-      "[Reconciler] Late bundle sweep failed; retried next run",
-      error instanceof Error ? error : new Error(String(error))
-    );
-    return { examined: 0, landed: 0, replaced: 0, runsChecked: 0 };
-  });
+  const lateBundles = await sweepLateBundles(now, othersEnd).catch(
+    (error: unknown): LateBundleSweep => {
+      logSystemWarn(
+        ErrorCategory.DATABASE,
+        "[Reconciler] Late bundle sweep failed; retried next run",
+        error instanceof Error ? error : new Error(String(error))
+      );
+      return { examined: 0, landed: 0, replaced: 0, runsChecked: 0 };
+    }
+  );
 
   // Builder status of tracked bundles, read back once the builder has it.
-  await sweepBundleTraces(now, startedAt + timeBudgetMs).catch(
+  await sweepBundleTraces(now, othersEnd).catch((error: unknown) => {
+    logSystemWarn(
+      ErrorCategory.DATABASE,
+      "[Reconciler] Bundle trace sweep failed; retried next run",
+      error instanceof Error ? error : new Error(String(error))
+    );
+  });
+
+  // What recorded bundle runs cost, and reserves whose nonce was used.
+  await sweepBundleRuns(now, startedAt + timeBudgetMs).catch(
     (error: unknown) => {
       logSystemWarn(
         ErrorCategory.DATABASE,
-        "[Reconciler] Bundle trace sweep failed; retried next run",
+        "[Reconciler] Bundle run sweep failed; retried next run",
         error instanceof Error ? error : new Error(String(error))
       );
     }

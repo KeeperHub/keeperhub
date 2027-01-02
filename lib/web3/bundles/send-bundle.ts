@@ -8,6 +8,7 @@ import {
   describeNativeShortfall,
   getNativeSymbol,
 } from "@/lib/execute/native-balance";
+import { ORG_HALTED_REASON } from "@/lib/execute/org-circuit-breaker";
 import type { ValueLease } from "@/lib/execute/value-ledger";
 import { ErrorCategory, logInfo, logSystemError, logWarn } from "@/lib/logging";
 import {
@@ -64,9 +65,11 @@ import {
 import { reportPaidRevert } from "./paid-revert";
 import {
   maxFeeForTips,
+  nextBaseFee,
   type PlannedTarget,
   planSendAhead,
   planTips,
+  projectedBaseFee,
   type SendAheadPlan,
   type SkippedTarget,
   toGwei,
@@ -78,6 +81,7 @@ import {
   sendPublicCopy,
   stillNeeded,
 } from "./public-copy";
+import type { BundleRunRecorder } from "./run-recorder";
 import {
   BUNDLE_FALLBACK,
   type BundleFallback,
@@ -191,6 +195,8 @@ export type BundleSendInput = {
   node: NonNullable<BundleRun["node"]>;
   // The step's value reservation, asked once at the signing key; the record stores it. A refusal sends nothing.
   valueLease?: ValueLease;
+  // Keeps the step's row in bundle_step_runs; none outside the rollout.
+  recorder?: BundleRunRecorder;
   // Read again before the public fallback: minutes may have passed since the bundle was signed.
   isHalted: () => Promise<boolean>;
   // When the run is stopped (epoch ms), if known: the hold must end before it.
@@ -514,6 +520,7 @@ async function refusalBeforeSigning(
       required,
       holder: call.from,
     });
+    input.recorder?.notSent("wallet-too-low");
     return { kind: "refused", error: shortfall.message, report: {} };
   }
   const mined = await rpcManager.executeWithFailover((provider) =>
@@ -521,6 +528,9 @@ async function refusalBeforeSigning(
   );
   if (nonce > mined) {
     const stuck = await stuckPublicCopy(input, mined);
+    if (stuck) {
+      input.recorder?.notSent("earlier-offer-open");
+    }
     return {
       kind: "refused",
       error: stuck
@@ -794,6 +804,7 @@ async function sendInBudget(
     if (simulated.firstError !== undefined) {
       throw simulated.firstError;
     }
+    input.recorder?.notSent("gas-too-high");
     // Past latest + 1 the base fee is a worst case: a later run, nearer U, may fit the cap.
     if (aheadReport && firstTarget > latest + 1) {
       return {
@@ -828,6 +839,9 @@ async function sendInBudget(
   }
   const reserved = await reservationFor(input, nonce);
   if (!reserved.allowed) {
+    if (reserved.reason !== ORG_HALTED_REASON) {
+      input.recorder?.notSent("value-cap");
+    }
     return {
       kind: "refused",
       error: reserved.reason,
@@ -838,6 +852,20 @@ async function sendInBudget(
   if (Date.now() >= preRecordEnd) {
     return TOO_SLOW;
   }
+  const lastPlanned = Math.max(...plan.targets.map(({ block }) => block));
+  // Returns at once: nothing waits for the row.
+  input.recorder?.claim({
+    chainId: input.chainId,
+    walletAddress: input.session.walletAddress,
+    nonce,
+    lastTargetBlock: lastPlanned,
+    tipWei: plan.targets[0].tip,
+    maxFeeWei: maxFee,
+    projectedBaseFeeWei:
+      parent && projectedBaseFee(nextBaseFee(parent), lastPlanned - latest - 1),
+    gasEstimate: estimates.reduce((max, gas) => (gas > max ? gas : max)),
+    gasLimit: gasConfig.gasLimit,
+  });
   const allSigned = await inBudget(
     signTargets(input, plan.targets, {
       nonce,
@@ -879,6 +907,7 @@ async function sendInBudget(
       report: skippedField,
     };
   }
+  const { recorder } = input;
   let stepHashes: string[];
   try {
     stepHashes = await nonceManager.recordBundle(input.session, nonce, {
@@ -889,6 +918,17 @@ async function sendInBudget(
       node: input.node,
       ...(reserved.reservationId && {
         valueReservationId: reserved.reservationId,
+      }),
+      ...(recorder && {
+        inTransaction: (tx) =>
+          recorder.signed(
+            tx,
+            live.targets.map((target, index) => ({
+              number: target.block,
+              tipWei: target.tip.toString(),
+              hash: ethers.keccak256(live.signed[index]),
+            }))
+          ),
       }),
     });
   } catch (error) {
@@ -1054,21 +1094,23 @@ async function afterRecord(
   markBroadcast();
   let answers: BuilderAnswer[] | undefined;
   try {
-    answers = (
-      await Promise.all(
-        recorded.targets.map((target, index) =>
-          sendBundle({
-            builders: input.builders,
-            signedTxs: [recorded.signed[index]],
-            targetBlock: target.block,
-            searcher: input.searcher,
-            ...(recorded.minTimestamp !== undefined && {
-              minTimestamp: recorded.minTimestamp,
-            }),
-          })
-        )
+    const perTarget = await Promise.all(
+      recorded.targets.map((target, index) =>
+        sendBundle({
+          builders: input.builders,
+          signedTxs: [recorded.signed[index]],
+          targetBlock: target.block,
+          searcher: input.searcher,
+          ...(recorded.minTimestamp !== undefined && {
+            minTimestamp: recorded.minTimestamp,
+          }),
+        })
       )
-    ).flat();
+    );
+    for (const [index, target] of recorded.targets.entries()) {
+      input.recorder?.answered(target.block, perTarget[index]);
+    }
+    answers = perTarget.flat();
   } catch (error) {
     // Some builders may have the bundle: watch the chain as if they all do.
     logAfterSend(

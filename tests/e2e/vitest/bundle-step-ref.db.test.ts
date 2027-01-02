@@ -15,6 +15,7 @@ vi.mock("@/lib/workflow/executor/step-handler", () => ({
 }));
 vi.mock("@/lib/web3/bundles/rollout", () => ({
   isBundleSendEnabledForOrg: () => true,
+  isBundleAutoFeeEnabledForOrg: () => false,
 }));
 vi.mock("@/lib/web3/bundles/builders", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/web3/bundles/builders")>()),

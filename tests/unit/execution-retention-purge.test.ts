@@ -46,6 +46,14 @@ vi.mock("@/lib/db/schema-extensions", () => ({
   organizationSubscriptions: {},
   paygPayments: {},
 }));
+// Plain SQL against the real database: tests/db/bundle-runs.db.test.ts.
+const { purgeBundleRuns } = vi.hoisted(() => ({
+  purgeBundleRuns: vi.fn(async (_options: Record<string, unknown>) => ({
+    rows: 0,
+    budgetExhausted: false,
+  })),
+}));
+vi.mock("@/lib/retention/purge-bundle-runs", () => ({ purgeBundleRuns }));
 vi.mock("@/lib/db/schema-feedback", () => ({ feedback: {} }));
 vi.mock("@/lib/db/schema-payments", () => ({ workflowPayments: {} }));
 vi.mock("@/lib/billing/plans", () => ({
@@ -183,6 +191,7 @@ const { state, dbStub } = vi.hoisted(() => {
 
 vi.mock("@/lib/db", () => ({ db: dbStub }));
 
+import { logWarn } from "@/lib/logging";
 import {
   getRetentionConfig,
   PLAN_WINDOW_MIN_CEILING_MS,
@@ -344,6 +353,7 @@ describe("runRetentionPurge", () => {
       "logs_plan_window",
       "logs_soft_deleted",
       "executions_flat_window",
+      "bundle_runs",
       // Last: its backlog, and its dry-run walk, can spend the whole budget.
       "output_raw",
     ]);
@@ -508,6 +518,119 @@ describe("runRetentionPurge", () => {
     expect(planPass?.rows).toBe(0);
     // Deferred, not drained: it must not claim a watermark.
     expect(state.watermarks).toEqual([]);
+  });
+
+  it.each([
+    { dryRun: false, batchSize: 2, changed: [] },
+    { dryRun: true, batchSize: 7, changed: ["org-free"] },
+  ])(
+    "hands the bundle runs its windows, deferrals and settings: $dryRun, $batchSize, $changed",
+    async ({ dryRun, batchSize, changed }) => {
+      state.selectPages = [ORG_ROWS];
+      state.changed = changed;
+      purgeBundleRuns.mockClear();
+      await runRetentionPurge(enabledConfig({ dryRun, batchSize }), NOW);
+      expect(purgeBundleRuns.mock.calls).toEqual([
+        [
+          {
+            windows: new Map([
+              ["org-free", 7],
+              ["org-ent", 365],
+            ]),
+            deferred: new Set(changed),
+            now: NOW,
+            batchSize,
+            dryRun,
+            isExhausted: expect.any(Function),
+          },
+        ],
+      ]);
+    }
+  );
+
+  it.each([
+    [60_000, false],
+    [0, true],
+  ])(
+    "tells the bundle runs when the time is up: %i ms",
+    async (maxRuntimeMs, exhausted) => {
+      state.selectPages = [ORG_ROWS];
+      purgeBundleRuns.mockClear();
+      await runRetentionPurge(enabledConfig({ maxRuntimeMs }), NOW);
+      const { isExhausted } = purgeBundleRuns.mock.calls[0][0] as {
+        isExhausted: () => boolean;
+      };
+      expect(isExhausted()).toBe(exhausted);
+    }
+  );
+
+  it("keeps the count of the deleted runs when only the gone steps failed", async () => {
+    state.selectPages = [ORG_ROWS];
+    purgeBundleRuns.mockResolvedValueOnce({
+      rows: 7,
+      budgetExhausted: false,
+      stepsError: new Error("steps down"),
+    } as never);
+    const error = (await runRetentionPurge(enabledConfig(), NOW).catch(
+      (thrown: unknown) => thrown
+    )) as RetentionPurgeIncompleteError;
+    expect(error).toBeInstanceOf(RetentionPurgeIncompleteError);
+    expect(
+      error.result.passes.find((pass) => pass.pass === "bundle_runs")
+    ).toEqual({ pass: "bundle_runs", rows: 7, budgetExhausted: false });
+  });
+
+  it("names the organizations as well when both the plan window and the bundle runs fail", async () => {
+    state.selectPages = [ORG_ROWS, [], [], new Error("no such table")];
+    purgeBundleRuns.mockRejectedValueOnce(new Error("bundle runs down"));
+    const error = (await runRetentionPurge(enabledConfig(), NOW).catch(
+      (thrown: unknown) => thrown
+    )) as RetentionPurgeIncompleteError;
+    expect(error.failedOrganizationIds).toEqual(["org-free"]);
+    expect(error.message).toContain("org-free");
+    expect(error.message).toContain("bundle_runs");
+  });
+
+  it("lets the pass behind the bundle runs work when they fail, then reports the failure", async () => {
+    // orgs, floor, watermarks, free group, soft-deleted, then the output_raw page.
+    state.selectPages = [
+      ORG_ROWS,
+      [],
+      [],
+      [],
+      [],
+      [{ id: "log-9", at: "2026-08-01 10:00:00.000001" }],
+    ];
+    vi.mocked(logWarn).mockClear();
+    // The query around it names organizations.
+    purgeBundleRuns.mockRejectedValueOnce(
+      new Error("Failed query: DELETE params: org-free", {
+        cause: Object.assign(new Error("bundle runs down"), { code: "57014" }),
+      })
+    );
+    const error = await runRetentionPurge(enabledConfig(), NOW).catch(
+      (thrown: unknown) => thrown
+    );
+    expect(error).toBeInstanceOf(RetentionPurgeIncompleteError);
+    const incomplete = error as RetentionPurgeIncompleteError;
+    expect(incomplete.message).toBe(
+      "Retention purge could not finish the bundle_runs pass"
+    );
+    expect(incomplete.failedOrganizationIds).toEqual([]);
+    // The counts of the others are kept.
+    expect(
+      incomplete.result.passes.find((pass) => pass.pass === "output_raw")?.rows
+    ).toBe(1);
+    expect(vi.mocked(logWarn).mock.calls).toEqual([
+      [
+        expect.stringContaining("bundle_runs pass failed"),
+        { pass: "bundle_runs", error: "bundle runs down (57014)" },
+      ],
+    ]);
+    expect(state.writes).toContainEqual({
+      op: "update",
+      table: { id: "logs.id" },
+    });
   });
 
   it("advances to the cutoff when it skipped nothing", async () => {
@@ -1246,6 +1369,7 @@ describe("runRetentionPurge", () => {
       ["logs_plan_window", 0, false],
       ["logs_soft_deleted", 3, false],
       ["executions_flat_window", 1, false],
+      ["bundle_runs", 0, false],
       ["output_raw", 2, true],
     ]);
     expect(state.writes).toEqual([]);

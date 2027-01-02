@@ -1,7 +1,10 @@
 import "server-only";
 
 import { withPluginMetrics } from "@/lib/metrics/instrumentation/plugin";
+import { ORG_HALTED_REASON } from "@/lib/execute/org-circuit-breaker";
 import { withStepValueCap } from "@/lib/execute/value-ledger";
+import { parseNodeNativeValueWei } from "@/lib/execute/reserved-value";
+import { bundleRunRecorder } from "@/lib/web3/bundles/run-recorder";
 import { resolveExplorerLink } from "@/lib/web3/explorer-link";
 import {
   type BundleStepPosition,
@@ -78,35 +81,57 @@ export async function writeContractStep(
         // actually produced the returned value, so a cap denial is never
         // passed to applyFailOnError and always hard-fails.
         let coreResult: WriteContractResult | undefined;
-        const result = await withStepValueCap(
-          {
-            organizationId: input._context?.organizationId,
-            stepFunction: "writeContractStep",
-            config: { ethValue: input.ethValue },
-            executionId: input._context?.executionId,
-            valueCapReserved: input._context?.valueCapReserved,
-            ...bundleStepOf(input),
-          },
-          async (valueLease) => {
-            // payerParam is an internal core option: only protocolWriteStep and
-            // the protocol execute route set it, and both build the core input
-            // themselves. A generic write-contract config must never reach it,
-            // or it could rewrite an argument after the stablecoin ceiling read it.
-            const { payerParam: _ignoredPayerParam, ...coreInput } =
-              input as typeof input & { payerParam?: unknown };
-            coreResult = await writeContractCore({
-              ...coreInput,
-              allowBundle: true,
-              ignoreLockedFees: true,
-              // A bundle records it, so a held miss counts while it may land.
-              ...(valueLease && {
-                _context: { ...coreInput._context, valueLease },
-              }),
-            });
-            return coreResult;
-          },
-          bundleReservationEnd
-        );
+        const recorder = bundleRunRecorder(input, input._context);
+        let result: WriteContractResult | undefined;
+        try {
+          result = await withStepValueCap(
+            {
+              organizationId: input._context?.organizationId,
+              stepFunction: "writeContractStep",
+              config: { ethValue: input.ethValue },
+              executionId: input._context?.executionId,
+              valueCapReserved: input._context?.valueCapReserved,
+              ...bundleStepOf(input),
+            },
+            async (valueLease) => {
+              // payerParam is an internal core option: only protocolWriteStep and
+              // the protocol execute route set it, and both build the core input
+              // themselves. A generic write-contract config must never reach it,
+              // or it could rewrite an argument after the stablecoin ceiling read it.
+              const { payerParam: _ignoredPayerParam, ...coreInput } =
+                input as typeof input & { payerParam?: unknown };
+              coreResult = await writeContractCore({
+                ...coreInput,
+                allowBundle: true,
+                ignoreLockedFees: true,
+                // A bundle records it, so a held miss counts while it may land.
+                ...((valueLease || recorder) && {
+                  _context: {
+                    ...coreInput._context,
+                    ...(valueLease && { valueLease }),
+                    ...(recorder && { bundleRecorder: recorder }),
+                  },
+                }),
+              });
+              return coreResult;
+            },
+            bundleReservationEnd
+          );
+        } finally {
+          // Refused by the cap, not by a halted organization or an ETH value that cannot be read.
+          if (
+            recorder &&
+            result &&
+            result !== coreResult &&
+            !(result.success === false && result.error === ORG_HALTED_REASON) &&
+            parseNodeNativeValueWei("writeContractStep", {
+              ethValue: input.ethValue,
+            }).ok
+          ) {
+            recorder.notSent("value-cap");
+          }
+          await recorder?.finish(result ?? coreResult);
+        }
         return result === coreResult
           ? applyFailOnError(result, input.failOnError)
           : result;
