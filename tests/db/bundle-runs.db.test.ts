@@ -7,6 +7,7 @@ import "dotenv/config";
 import { asc, eq, sql } from "drizzle-orm";
 import {
   afterAll,
+  afterEach,
   beforeAll,
   beforeEach,
   describe,
@@ -63,6 +64,7 @@ import {
   bundleStepRuns,
   bundleSteps,
   type NewBundleStepRun,
+  orgValueReservations,
 } from "@/lib/db/schema-extensions";
 import type { Tx } from "@/lib/db/tx";
 import { purgeBundleRuns } from "@/lib/retention/purge-bundle-runs";
@@ -254,9 +256,16 @@ async function send(
 ): Promise<BundleRunRecorder> {
   const recorder = recorderOf(executionId, options.context);
   await claim(recorder, offer(options.offer));
-  await db.transaction((tx) =>
-    recorder.signed(tx, signedBlocks(...(options.hashes ?? ["a", "b"])))
-  );
+  // That write gives up after 150 ms, which a busy machine can need: then again.
+  for (let tries = 0; tries < 5; tries += 1) {
+    const logged = h.logSystemError.mock.calls.length;
+    await db.transaction((tx) =>
+      recorder.signed(tx, signedBlocks(...(options.hashes ?? ["a", "b"])))
+    );
+    if (h.logSystemError.mock.calls.length === logged) {
+      break;
+    }
+  }
   if (options.result) {
     await recorder.finish(options.result);
   }
@@ -657,10 +666,118 @@ describe.skipIf(SKIP)("bundle runs", () => {
           }
         },
       });
+    const recorded = () =>
+      db
+        .select()
+        .from(pendingTransactions)
+        .where(eq(pendingTransactions.walletAddress, WALLET));
     await expect(record(true)).rejects.toThrow("undone");
     expect(await onlyRun()).toMatchObject({ hashes: [] });
+    expect(await recorded()).toEqual([]);
     await record(false);
     expect(await onlyRun()).toMatchObject({ hashes: [hash("a")] });
+    expect(await recorded()).toHaveLength(1);
+  });
+
+  // The value cap's reservation, the nonce record and the run's hashes are written together or not at all.
+  describe("with an ETH value under the organization's cap", () => {
+    const reservation = (over: object = {}) =>
+      db
+        .insert(orgValueReservations)
+        .values({ organizationId: ORG, valueWei: "5", ...over })
+        .returning({ id: orgValueReservations.id });
+    const record = async (
+      valueReservationId: string | undefined,
+      recorder: BundleRunRecorder | undefined
+    ) =>
+      new NonceManager().recordBundle(
+        {
+          walletAddress: WALLET,
+          chainId: 1,
+          executionId: "run-1",
+          currentNonce: 7,
+          startedAt: new Date(),
+          lockToken: "token",
+        } as never,
+        7,
+        {
+          hashes: [hash("a")],
+          lastTargetBlock: 102,
+          workflowId: WORKFLOW,
+          node: { id: NODE, name: NODE },
+          valueReservationId,
+          ...(recorder && {
+            inTransaction: (tx: Tx) => recorder.signed(tx, signedBlocks("a")),
+          }),
+        }
+      );
+    afterEach(async () => {
+      await db
+        .delete(orgValueReservations)
+        .where(eq(orgValueReservations.organizationId, ORG));
+    });
+
+    it.each([
+      { reserved: false, recorded: false },
+      { reserved: false, recorded: true },
+      { reserved: true, recorded: false },
+      { reserved: true, recorded: true },
+    ])(
+      "stores all there is: reservation $reserved, recorder $recorded",
+      async ({ reserved, recorded }) => {
+        const [held] = reserved ? await reservation() : [];
+        const recorder = recorded ? recorderOf("run-1") : undefined;
+        if (recorder) {
+          await claim(recorder);
+        }
+        expect(await record(held?.id, recorder)).toEqual([hash("a")]);
+        const [pending] = await db
+          .select()
+          .from(pendingTransactions)
+          .where(eq(pendingTransactions.walletAddress, WALLET));
+        expect(pending.bundleRuns?.[0]).toMatchObject({
+          hashes: [hash("a")],
+          ...(held && { valueReservationId: held.id }),
+        });
+        const linked = await db
+          .select()
+          .from(orgValueReservations)
+          .where(eq(orgValueReservations.organizationId, ORG));
+        expect(
+          linked.map((row) => [row.bundleNonce, row.bundleChainId])
+        ).toEqual(reserved ? [[7, 1]] : []);
+        expect((await runs()).map((run) => run.hashes)).toEqual(
+          recorded ? [[hash("a")]] : []
+        );
+      }
+    );
+
+    it.each([true, false])(
+      "stores nothing when the reservation is another nonce's, recorder %s",
+      async (recorded) => {
+        const [held] = await reservation({
+          bundleChainId: 1,
+          bundleWalletAddress: WALLET,
+          bundleNonce: 6,
+        });
+        const recorder = recorded ? recorderOf("run-1") : undefined;
+        if (recorder) {
+          await claim(recorder);
+        }
+        await expect(record(held.id, recorder)).rejects.toThrow(
+          "recorded at another nonce"
+        );
+        expect(
+          await db
+            .select()
+            .from(pendingTransactions)
+            .where(eq(pendingTransactions.walletAddress, WALLET))
+        ).toEqual([]);
+        expect((await runs()).map((run) => run.hashes)).toEqual(
+          recorded ? [[]] : []
+        );
+      }
+    );
   });
 
   describe("runs that send nothing", () => {
@@ -1126,6 +1243,191 @@ describe.skipIf(SKIP)("bundle runs", () => {
       });
     });
 
+    // The count passed the nonce, but the block where it did shows neither us nor another use of it.
+    it.each<[string, BundleStepResult, number, boolean]>([
+      ["a landing on record, an hour", WIN, 3_600_000, true],
+      ["a landing on record, two days", WIN, 2 * DAY_MS, true],
+      ["a miss, an hour", MISS, 3_600_000, true],
+      // Also a nonce used without a transaction: an authorization signed by the wallet.
+      ["a miss, more than a day", MISS, DAY_MS + 60_000, false],
+    ])(
+      "a block without any use of the nonce is no proof: %s",
+      async (_name, result, ms, open) => {
+        chain({ [hash("b")]: { block: 102 } });
+        await send("run-1", { result });
+        const before = await onlyRun();
+        await age(ms);
+        const healthy = h.provider;
+        h.provider = {
+          ...healthy,
+          getTransactionReceipt: async () => null,
+          getBlock: async (block: number) => ({
+            number: block,
+            timestamp: blockTime(block),
+            transactions: [],
+            prefetchedTransactions: [],
+          }),
+        };
+        await sweepBundleRuns(new Date(), inAMinute());
+        expect(await onlyRun()).toMatchObject({
+          result: before.result,
+          landedHash: before.landedHash,
+          paidWei: before.paidWei,
+          nonceUsedBy: null,
+          reserveOpen: open,
+        });
+        if (open) {
+          h.provider = healthy;
+          await settleNonce(offer(), { deadline: inAMinute() });
+          expect(await onlyRun()).toMatchObject({
+            landedHash: hash("b"),
+            paidWei: expect.any(String),
+            reserveOpen: false,
+          });
+        }
+      }
+    );
+
+    describe("a step that missed for a day at one nonce", () => {
+      const MISSES = 300;
+      const bytes = (index: number): string =>
+        `0x${index.toString(16).padStart(64, "0")}`;
+      // A run every 24 blocks with 3 targets each; the oldest first.
+      const first = (index: number): number => 1000 + index * 24;
+      const HEAD = first(MISSES) + 50;
+      const insertMisses = () =>
+        db.insert(bundleStepRuns).values(
+          Array.from({ length: MISSES }, (_, index) => {
+            const blocks = [0, 1, 2].map((each) => ({
+              number: first(index) + each,
+              tipWei: GWEI.toString(),
+              hash: bytes(index * 3 + each),
+            }));
+            const at = new Date(Date.now() - (MISSES - index) * 288_000);
+            return {
+              ref: `run-${index}::${NODE}`,
+              organizationId: ORG,
+              workflowId: WORKFLOW,
+              nodeId: NODE,
+              stepName: "Keeper call",
+              executionId: `run-${index}`,
+              sendMode: "bundle",
+              feeMode: "manual" as const,
+              walletAddress: WALLET,
+              chainId: 1,
+              nonce: 7,
+              lastTargetBlock: first(index) + 2,
+              blocks,
+              hashes: blocks.map((block) => block.hash),
+              result: "not-counted" as const,
+              reason: "cannot-tell" as const,
+              sendOutcome: "not-picked",
+              reserveOpen: true,
+              firstAt: at,
+              lastAt: at,
+            };
+          })
+        );
+      const LAST = (MISSES - 1) * 3;
+
+      // `full`: how many receipts the whole search may read.
+      it.each<
+        [string, Record<string, Mined>, string | null, string | null, number]
+      >([
+        [
+          "the newest run landed",
+          { [bytes(LAST)]: { block: first(MISSES - 1) } },
+          bytes(LAST),
+          null,
+          1,
+        ],
+        [
+          "an old run's offer landed late",
+          { [bytes(30)]: { block: HEAD - 20 } },
+          bytes(30),
+          null,
+          21,
+        ],
+        [
+          "another transaction used the nonce",
+          { [hash("e")]: { block: HEAD - 20 } },
+          null,
+          hash("e"),
+          20,
+        ],
+        [
+          "the first run landed unseen, the others signed on a stale node",
+          { [bytes(0)]: { block: first(0) } },
+          bytes(0),
+          null,
+          21,
+        ],
+      ])(
+        "closes with few reads: %s",
+        async (_name, mined, landed, usedBy, most) => {
+          await insertMisses();
+          chain(mined, HEAD);
+          const receipt = h.provider.getTransactionReceipt as (
+            each: string
+          ) => Promise<unknown>;
+          const reads = vi.fn(receipt);
+          h.provider.getTransactionReceipt = reads;
+          expect(await settleNonce(offer(), { deadline: inAMinute() })).toBe(
+            "closed"
+          );
+          expect(reads.mock.calls.length).toBeLessThanOrEqual(most);
+          const rows = await runs();
+          expect(rows.filter((row) => row.reserveOpen)).toEqual([]);
+          const paid = rows.filter((row) => row.paidWei !== null);
+          expect(paid.map((row) => row.landedHash)).toEqual(
+            landed ? [landed] : []
+          );
+          expect(
+            new Set(
+              rows
+                .filter((row) => !paid.includes(row))
+                .map((row) => row.nonceUsedBy)
+            )
+          ).toEqual(new Set([landed ?? usedBy]));
+        }
+      );
+
+      it("reads a landing on record before anything else", async () => {
+        await insertMisses();
+        await db
+          .update(bundleStepRuns)
+          .set({ landedHash: bytes(30) })
+          .where(eq(bundleStepRuns.ref, `run-10::${NODE}`));
+        chain({ [bytes(30)]: { block: first(10) } }, HEAD);
+        const reads = vi.fn(
+          h.provider.getTransactionReceipt as (each: string) => Promise<unknown>
+        );
+        h.provider.getTransactionReceipt = reads;
+        await settleNonce(offer(), { deadline: inAMinute() });
+        expect(reads.mock.calls).toEqual([[bytes(30)]]);
+      });
+
+      it("reads every receipt, newest first, when old state is gone", async () => {
+        await insertMisses();
+        chain({ [bytes(30)]: { block: first(10) } }, HEAD);
+        const reads = vi.fn(
+          h.provider.getTransactionReceipt as (each: string) => Promise<unknown>
+        );
+        h.provider.getTransactionReceipt = reads;
+        h.provider.getTransactionCount = async (_: string, block: number) => {
+          if (block < HEAD - 10) {
+            throw new Error("missing trie node");
+          }
+          return 8;
+        };
+        expect(await settleNonce(offer(), { deadline: inAMinute() })).toBe(
+          "closed"
+        );
+        expect(reads.mock.calls[0]).toEqual([bytes(LAST)]);
+        expect(new Set(reads.mock.calls.flat()).size).toBeGreaterThan(800);
+      });
+    });
+
     it("stops the search for another use when the time is up, and decides nothing", async () => {
       await send("run-1", { result: MISS });
       await age(600_000);
@@ -1384,6 +1686,53 @@ describe.skipIf(SKIP)("bundle runs", () => {
       await sweepBundleRuns(new Date(), inAMinute());
       expect(await onlyRun()).toMatchObject(expected);
     });
+
+    it.each<[string, Record<string, Mined>]>([
+      ["the nonce unused again", {}],
+      ["another transaction used it", { [hash("e")]: { block: 104 } }],
+    ])(
+      "leaves no bundle hash or raised tip of a landing taken back: %s",
+      async (_name, now) => {
+        chain({ [hash("b")]: { block: 102 } }, 102);
+        const recorder = await send("run-1");
+        recorder.answered(102, [
+          { builder: "titan", delivery: "accepted", bundleHash: "0xbb" },
+        ] as never);
+        await recorder.finish(WIN);
+        await age(600_000);
+        // The second block's tip, and the bundle it was in.
+        expect(await onlyRun()).toMatchObject({
+          tipWei: (BigInt(3) * GWEI).toString(),
+          bundleHash: "0xbb",
+        });
+        chain(now);
+        await sweepBundleRuns(new Date(), inAMinute());
+        expect(await onlyRun()).toMatchObject({
+          landedHash: null,
+          tipWei: (BigInt(2) * GWEI).toString(),
+          bundleHash: null,
+        });
+      }
+    );
+
+    it.each([
+      [1, 0, "reverted"],
+      [0, 1, "included"],
+    ])(
+      "says how it ended after the block changed its status from %s to %s",
+      async (was, is, sendOutcome) => {
+        chain({ [hash("b")]: { block: 102, status: was } }, 102);
+        await send("run-1", { result: { ...WIN, success: was === 1 } });
+        await age(600_000);
+        chain({ [hash("b")]: { block: 103, status: is } });
+        await sweepBundleRuns(new Date(), inAMinute());
+        expect(await onlyRun()).toMatchObject({
+          landedOk: is === 1,
+          sendOutcome,
+          reserveOpen: false,
+        });
+      }
+    );
 
     it("is not taken back while its block is too new", async () => {
       chain({ [hash("a")]: { block: 101 } }, 101);
@@ -2457,6 +2806,66 @@ describe.skipIf(SKIP)("bundle runs", () => {
         expect.arrayContaining(["open", "young", "race-0", "race-19"])
       );
       expect(left).not.toContain("race-20");
+    });
+
+    /** Runs `first` in a transaction left open while `second` waits for its row, then commits it. */
+    async function overlap(
+      first: (tx: Tx) => Promise<unknown>,
+      second: () => Promise<unknown>
+    ): Promise<void> {
+      let waiting: Promise<unknown> | undefined;
+      await db.transaction(async (tx) => {
+        await first(tx);
+        waiting = second();
+        for (let tries = 0; tries < 100; tries += 1) {
+          const [{ n }] = await db.execute<{ n: number }>(
+            sql`SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`
+          );
+          if (n > 0) {
+            return;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+        throw new Error("the second never waited");
+      });
+      await waiting;
+    }
+    const OLD_SHARED = {
+      id: `${PREFIX}shared`,
+      result: "not-sent" as const,
+      reason: "too-early" as const,
+      runs: 3,
+      lastAt: daysAgo(31),
+    };
+
+    it.each(["lastAt", "settledAt", "paidAt"] as const)(
+      "keeps a row that changes while the purge waits for it: %s",
+      async (column) => {
+        await insertRuns([OLD_SHARED]);
+        await overlap(
+          (tx) =>
+            tx
+              .update(bundleStepRuns)
+              .set({ [column]: NOW })
+              .where(eq(bundleStepRuns.id, OLD_SHARED.id)),
+          () => purge()
+        );
+        expect(await runs()).toHaveLength(1);
+      }
+    );
+
+    it("counts a run whose shared row the purge deletes under it in a new row", async () => {
+      await insertRuns([OLD_SHARED]);
+      await overlap(
+        (tx) =>
+          tx.delete(bundleStepRuns).where(eq(bundleStepRuns.id, OLD_SHARED.id)),
+        () => recorderOf("run-1").finish(WAITING)
+      );
+      expect(await onlyRun()).toMatchObject({
+        reason: "too-early",
+        runs: 1,
+        countedRefs: ["run-1::node-1"],
+      });
     });
 
     it("keeps at most 90 days, waits after a plan change and stops with the budget", async () => {

@@ -74,6 +74,7 @@ vi.mock("@/lib/web3/bundles/run-recorder", () => ({
   bundleRunRecorder: () => recorder.current,
 }));
 
+import { ORG_HALTED_REASON } from "@/lib/execute/org-circuit-breaker";
 import {
   type WriteContractInput,
   writeContractStep,
@@ -186,6 +187,54 @@ describe("writeContractStep value-cap interaction", () => {
       expect(notSent).toHaveBeenCalledWith("value-cap");
       expect(finish).toHaveBeenCalledWith(denial);
     });
+
+    it("is not told of a cap when the organization is halted", async () => {
+      const halted = { success: false, error: ORG_HALTED_REASON };
+      mockWithStepValueCap.mockResolvedValue(halted);
+      await writeContractStep({ ...input, ethValue: "0.1" });
+      expect(notSent).not.toHaveBeenCalled();
+      expect(finish).toHaveBeenCalledWith(halted);
+    });
+
+    it("gets the core's result when ending the reservation throws after it", async () => {
+      const landed = { success: true, route: "bundle", included: true };
+      mockWriteContractCore.mockResolvedValue(landed);
+      mockWithStepValueCap.mockImplementation(
+        async (_args: unknown, run: () => Promise<unknown>) => {
+          await run();
+          throw new Error("settle failed");
+        }
+      );
+      await expect(writeContractStep(input)).rejects.toThrow("settle failed");
+      expect(finish.mock.calls).toEqual([[landed]]);
+      expect(notSent).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { lease: false, recorded: false },
+      { lease: false, recorded: true },
+      { lease: true, recorded: false },
+      { lease: true, recorded: true },
+    ])(
+      "the core gets what there is: lease $lease, recorder $recorded",
+      async ({ lease, recorded }) => {
+        const valueLease = { at: vi.fn() };
+        if (!recorded) {
+          recorder.current = undefined;
+        }
+        mockWriteContractCore.mockResolvedValue({ success: true });
+        mockWithStepValueCap.mockImplementation(
+          async (_args: unknown, run: (held?: unknown) => Promise<unknown>) =>
+            run(lease ? valueLease : undefined)
+        );
+        await writeContractStep(input);
+        expect(mockWriteContractCore.mock.calls[0][0]._context).toEqual({
+          ...input._context,
+          ...(lease && { valueLease }),
+          ...(recorded && { bundleRecorder: recorder.current }),
+        });
+      }
+    );
 
     it.each(["abc", "{{@a:B.c}}", "-1"])(
       "is not told of a cap when the ETH value cannot be read: %s",

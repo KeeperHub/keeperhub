@@ -1315,14 +1315,26 @@ describe("a stuck public copy", () => {
     );
   });
 
-  it("keeps the plain message when no public copy is pending, or the lookup fails", async () => {
-    chain.minedCount = NONCE - 1;
-    h.pendingPublicCopyHash.mockRejectedValue(new Error("db down"));
-    const outcome = expectKind(await sendBundleInSession(input()), "refused");
-    expect(outcome.error).toContain(
-      `An earlier transaction from this wallet (nonce ${NONCE - 1}) is still waiting`
-    );
-  });
+  it.each([
+    ["no public copy is pending", () => Promise.resolve(undefined)],
+    ["the lookup fails", () => Promise.reject(new Error("db down"))],
+  ])(
+    "keeps the plain message, and names no earlier offer, when %s",
+    async (_why, lookup) => {
+      chain.minedCount = NONCE - 1;
+      h.pendingPublicCopyHash.mockImplementation(lookup);
+      const notSent = vi.fn();
+      const recorder = { notSent } as unknown as BundleSendInput["recorder"];
+      const outcome = expectKind(
+        await sendBundleInSession(input({ recorder })),
+        "refused"
+      );
+      expect(outcome.error).toContain(
+        `An earlier transaction from this wallet (nonce ${NONCE - 1}) is still waiting`
+      );
+      expect(notSent).not.toHaveBeenCalled();
+    }
+  );
 });
 
 describe("review round 1", () => {

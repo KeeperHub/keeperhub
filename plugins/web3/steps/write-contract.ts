@@ -1,6 +1,7 @@
 import "server-only";
 
 import { withPluginMetrics } from "@/lib/metrics/instrumentation/plugin";
+import { ORG_HALTED_REASON } from "@/lib/execute/org-circuit-breaker";
 import { withStepValueCap } from "@/lib/execute/value-ledger";
 import { parseNodeNativeValueWei } from "@/lib/execute/reserved-value";
 import { bundleRunRecorder } from "@/lib/web3/bundles/run-recorder";
@@ -117,10 +118,11 @@ export async function writeContractStep(
             bundleReservationEnd
           );
         } finally {
-          // Refused by the cap, not by an ETH value that cannot be read.
+          // Refused by the cap, not by a halted organization or an ETH value that cannot be read.
           if (
             result &&
             result !== coreResult &&
+            !(result.success === false && result.error === ORG_HALTED_REASON) &&
             parseNodeNativeValueWei("writeContractStep", {
               ethValue: input.ethValue,
             }).ok

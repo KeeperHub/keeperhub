@@ -133,6 +133,7 @@ vi.mock("@/lib/web3/bundles/client", async (importOriginal) => {
 });
 
 import { ExecutionErrorType } from "@/lib/errors/execution-error-type";
+import { ORG_HALTED_REASON } from "@/lib/execute/org-circuit-breaker";
 import { bundlePaidRevertsTotal } from "@/lib/metrics/collectors/prometheus";
 import { RpcProviderManager } from "@/lib/rpc/providers";
 import {
@@ -739,7 +740,7 @@ describe("sendBundleInSession", () => {
         { builder: "alpha", delivery: "refused" },
       ]);
       const progress = { sent: false };
-      const outcome = await sendBundleInSession(
+      await sendBundleInSession(
         input({
           progress,
           blocks,
@@ -758,12 +759,10 @@ describe("sendBundleInSession", () => {
       );
       h.recordBundle.mockReset();
       if (!progress.sent) {
-        // Max Fee under the base fee: a later run may fit when the blocks are ahead.
+        // Max Fee under the base fee, also when a later run may fit because the blocks are ahead.
         expect(max !== undefined && max < gwei("10")).toBe(true);
         expect(claim).not.toHaveBeenCalled();
-        expect(notSent.mock.calls.flat()).toEqual(
-          outcome.kind === "waiting" ? [] : ["gas-too-high"]
-        );
+        expect(notSent.mock.calls.flat()).toEqual(["gas-too-high"]);
         return;
       }
       const txs = signed.map((raw) => ethers.Transaction.from(raw));
@@ -795,7 +794,7 @@ describe("sendBundleInSession", () => {
     }
   );
 
-  it.each<[string, string, () => Partial<BundleSendInput>]>([
+  it.each<[string, string | undefined, () => Partial<BundleSendInput>]>([
     [
       "a low wallet",
       "wallet-too-low",
@@ -818,12 +817,22 @@ describe("sendBundleInSession", () => {
         } as unknown as BundleSendInput["valueLease"],
       }),
     ],
+    // The recorder reads "refused" and its cause from the result.
+    [
+      "the organization halted while the step ran",
+      undefined,
+      () => ({
+        valueLease: {
+          at: async () => ({ allowed: false, reason: ORG_HALTED_REASON }),
+        } as unknown as BundleSendInput["valueLease"],
+      }),
+    ],
   ])("tells the recorder nothing was sent: %s", async (_why, reason, setUp) => {
     const notSent = vi.fn();
     const recorder = { notSent } as unknown as BundleSendInput["recorder"];
     const progress = { sent: false };
     await sendBundleInSession(input({ ...setUp(), recorder, progress }));
-    expect(notSent.mock.calls).toEqual([[reason]]);
+    expect(notSent.mock.calls).toEqual(reason ? [[reason]] : []);
     nothingSigned(progress);
   });
 

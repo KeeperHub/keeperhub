@@ -17,6 +17,7 @@ const h = vi.hoisted(() => ({
   settleLive: vi.fn(),
   ethPrice: vi.fn(),
   logSystemError: vi.fn(),
+  logWarn: vi.fn(),
 }));
 vi.mock("@/lib/web3/bundles/run-record", () => ({
   claimRun: h.claimRun,
@@ -39,6 +40,7 @@ vi.mock("@/lib/billing/gas-credits", () => ({
 vi.mock("@/lib/logging", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/logging")>()),
   logSystemError: h.logSystemError,
+  logWarn: h.logWarn,
 }));
 
 import type { Tx } from "@/lib/db/tx";
@@ -490,10 +492,32 @@ describe("a run that sent nothing", () => {
       reason: noted,
     })),
     {
-      name: "a wait says more than an earlier note",
+      name: "close enough to send, but the gas is too high",
       result: { success: true, route: "waiting", included: false },
       noted: "gas-too-high" as const,
-      reason: "too-early",
+      reason: "gas-too-high",
+    },
+    {
+      name: "a pause says more than an earlier note",
+      result: {
+        success: true,
+        route: "waiting",
+        included: false,
+        paused: true,
+      },
+      noted: "gas-too-high" as const,
+      reason: "paused",
+    },
+    {
+      name: "an unread pause says more than an earlier note",
+      result: {
+        success: true,
+        route: "waiting",
+        included: false,
+        switchUnread: true,
+      },
+      noted: "gas-too-high" as const,
+      reason: "switch-unread",
     },
   ] as {
     name: string;
@@ -696,7 +720,6 @@ describe("a failing write", () => {
     "recordSignedWithNonce",
     "recordEnding",
     "recordEthPrice",
-    "settleLive",
   ] as const)("%s is logged, never thrown", async (name) => {
     h[name].mockRejectedValueOnce(new Error("db down"));
     const run = recorder();
@@ -708,6 +731,48 @@ describe("a failing write", () => {
       transactionHash: "0xa",
     });
     expect(h.logSystemError).toHaveBeenCalledTimes(1);
+  });
+
+  it("a landing that cannot be read is a warning: the sweep reads it later", async () => {
+    h.settleLive.mockRejectedValueOnce(new Error("rpc down"));
+    const run = recorder();
+    await claim(run);
+    await run.signed(TX, BLOCKS);
+    await run.finish({
+      success: true,
+      included: true,
+      transactionHash: "0xa",
+    });
+    expect(h.recordEnding).toHaveBeenCalledTimes(1);
+    expect(h.logSystemError).not.toHaveBeenCalled();
+    expect(h.logWarn).toHaveBeenCalledTimes(1);
+  });
+
+  // Nothing else frees the workflow from a database that never answers.
+  it.each<[string, "recordEnding" | "recordNotSent", BundleStepResult]>([
+    [
+      "a sent run",
+      "recordEnding",
+      { success: true, included: true, transactionHash: "0xa" },
+    ],
+    ["a run that sent nothing", "recordNotSent", { success: false }],
+  ])("holds the step for 5 s at most: %s", async (_name, write, result) => {
+    h[write].mockReturnValue(new Promise(() => undefined));
+    const run = recorder();
+    await claim(run);
+    await run.signed(TX, BLOCKS);
+    vi.useFakeTimers();
+    try {
+      const ended = vi.fn();
+      const finishing = run.finish(result).then(ended);
+      await vi.advanceTimersByTimeAsync(4999);
+      expect(ended).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      await finishing;
+      expect(h.logSystemError).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("is logged as the database's own code and message, without the query's parameters", async () => {

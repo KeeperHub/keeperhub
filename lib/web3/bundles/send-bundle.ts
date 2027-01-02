@@ -8,6 +8,7 @@ import {
   describeNativeShortfall,
   getNativeSymbol,
 } from "@/lib/execute/native-balance";
+import { ORG_HALTED_REASON } from "@/lib/execute/org-circuit-breaker";
 import type { ValueLease } from "@/lib/execute/value-ledger";
 import { ErrorCategory, logInfo, logSystemError, logWarn } from "@/lib/logging";
 import {
@@ -805,6 +806,7 @@ async function sendInBudget(
     }
     // Past latest + 1 the base fee is a worst case: a later run, nearer U, may fit the cap.
     if (aheadReport && firstTarget > latest + 1) {
+      input.recorder?.notSent("gas-too-high");
       return {
         kind: "waiting",
         report: { bundleTargetsSkipped: sortedSkips(skipped), ...aheadReport },
@@ -838,7 +840,9 @@ async function sendInBudget(
   }
   const reserved = await reservationFor(input, nonce);
   if (!reserved.allowed) {
-    input.recorder?.notSent("value-cap");
+    if (reserved.reason !== ORG_HALTED_REASON) {
+      input.recorder?.notSent("value-cap");
+    }
     return {
       kind: "refused",
       error: reserved.reason,

@@ -36,14 +36,17 @@ const goneSteps = (now: Date): SQL => sql`
         AND run.node_id = step.node_id
         AND run.reserve_open)`;
 
+const pastWindow = (cutoff: Date): SQL => sql`
+    run.last_at < ${cutoff.toISOString()}::timestamptz
+    AND (run.settled_at IS NULL OR run.settled_at < ${cutoff.toISOString()}::timestamptz)
+    AND (run.paid_at IS NULL OR run.paid_at < ${cutoff.toISOString()}::timestamptz)
+    AND NOT run.reserve_open`;
+
 // Runs past their window: never one that can still cost money, nor the newest races of a step that exists.
 const agedRuns = (organizationIds: string[], cutoff: Date): SQL => sql`
   FROM bundle_step_runs AS run
   WHERE run.organization_id IN ${organizationIds}
-    AND run.last_at < ${cutoff.toISOString()}::timestamptz
-    AND (run.settled_at IS NULL OR run.settled_at < ${cutoff.toISOString()}::timestamptz)
-    AND (run.paid_at IS NULL OR run.paid_at < ${cutoff.toISOString()}::timestamptz)
-    AND NOT run.reserve_open
+    AND ${pastWindow(cutoff)}
     AND (
       run.result IS NULL
       OR run.result NOT IN ('won', 'lost')
@@ -107,7 +110,8 @@ export async function purgeBundleRuns(options: {
     rows = gone.length;
   }
   for (const [days, organizationIds] of byDays) {
-    const aged = agedRuns(organizationIds, daysBefore(now, days));
+    const cutoff = daysBefore(now, days);
+    const aged = agedRuns(organizationIds, cutoff);
     if (dryRun) {
       rows += await countOf(aged);
       continue;
@@ -116,9 +120,11 @@ export async function purgeBundleRuns(options: {
       if (isExhausted()) {
         return { rows, budgetExhausted: true };
       }
+      // The window is checked again on the locked row: a run may have joined it meanwhile.
       const deleted = await db.execute(sql`
-        DELETE FROM bundle_step_runs
-        WHERE NOT reserve_open AND id IN (SELECT run.id ${aged} LIMIT ${batchSize})
+        DELETE FROM bundle_step_runs AS run
+        WHERE ${pastWindow(cutoff)}
+          AND run.id IN (SELECT run.id ${aged} LIMIT ${batchSize})
         RETURNING 1`);
       rows += deleted.length;
       if (deleted.length < batchSize) {

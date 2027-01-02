@@ -64,7 +64,8 @@ const STEP_NAME_MAX = 200;
 // Refs a shared row remembers. A repeat comes from the same run, so its ref is among the newest.
 const COUNTED_REFS = 50;
 // How far back a shared row that counted this run can be: a run is long over by then.
-const COUNTED_WITHIN = sql.raw("interval '1 hour'");
+// now(), not CLOCK: only a value fixed for the statement can use the index.
+const COUNTED_SINCE = sql`now() - interval '1 hour'`;
 
 // The order of the rows follows the lock, not each transaction's start.
 const CLOCK = sql`clock_timestamp()`;
@@ -218,7 +219,7 @@ async function newestRun(
         eq(bundleStepRuns.nodeId, run.nodeId),
         ...(counted
           ? [
-              sql`${bundleStepRuns.lastAt} > ${CLOCK} - ${COUNTED_WITHIN}`,
+              sql`${bundleStepRuns.lastAt} > ${COUNTED_SINCE}`,
               sql`${bundleStepRuns.countedRefs} @> jsonb_build_array(${run.ref}::text)`,
             ]
           : [])
@@ -278,6 +279,7 @@ export const NO_LANDING = {
   baseFeeWei: null,
   paidWei: null,
   paidAt: null,
+  bundleHash: null,
 } satisfies Partial<NewBundleStepRun>;
 
 /** The run's rows, locked. */
@@ -489,7 +491,7 @@ export async function recordNotSent(
       last.sendMode === run.sendMode &&
       last.feeMode === run.feeMode
     ) {
-      await tx
+      const joined = await tx
         .update(bundleStepRuns)
         .set({
           runs: last.runs + 1,
@@ -498,8 +500,12 @@ export async function recordNotSent(
           stepName: rowOf(run).stepName,
           lastAt: CLOCK,
         })
-        .where(eq(bundleStepRuns.id, last.id));
-      return;
+        .where(eq(bundleStepRuns.id, last.id))
+        .returning({ id: bundleStepRuns.id });
+      // The purge may have deleted it since it was read: then a new row.
+      if (joined.length > 0) {
+        return;
+      }
     }
     await tx.insert(bundleStepRuns).values({
       ...rowOf(run),

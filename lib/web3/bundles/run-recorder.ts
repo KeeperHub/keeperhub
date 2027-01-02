@@ -14,7 +14,7 @@ import type {
 } from "@/lib/db/schema-extensions";
 import type { Tx } from "@/lib/db/tx";
 import { bundleStepRef } from "@/lib/execute/value-ledger";
-import { ErrorCategory, logSystemError } from "@/lib/logging";
+import { ErrorCategory, logSystemError, logWarn } from "@/lib/logging";
 import { orgScope } from "@/lib/rpc/engine";
 import { redactAllUrls } from "@/lib/rpc/scrub-rpc-urls";
 import {
@@ -105,7 +105,7 @@ function notSentReason(
     }
     return RUN_OUTCOME_OUTPUT.switchUnreadKey in result
       ? "switch-unread"
-      : "too-early";
+      : (noted ?? "too-early");
   }
   return result?.included === undefined ? (noted ?? "refused") : undefined;
 }
@@ -295,6 +295,12 @@ function manualRecorder(run: BundleRunKey): BundleRunRecorder {
             current,
             { ref: run.ref, hash: result.transactionHash },
             Date.now() + FINISH_MS
+          ).catch((error: unknown) =>
+            logWarn("[Bundle] A landing could not be read; the sweep does it", {
+              workflow_id: run.workflowId,
+              execution_id: run.executionId,
+              error: error instanceof Error ? error.name : "unknown",
+            })
           )
         : undefined,
     ]);
