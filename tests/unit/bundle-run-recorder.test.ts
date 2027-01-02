@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 const h = vi.hoisted(() => ({
   claimRun: vi.fn(),
-  recordSigned: vi.fn(),
+  recordSignedLate: vi.fn(),
   recordSignedWithNonce: vi.fn(),
   recordEnding: vi.fn(),
   recordEthPrice: vi.fn(),
@@ -21,7 +21,7 @@ const h = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/web3/bundles/run-record", () => ({
   claimRun: h.claimRun,
-  recordSigned: h.recordSigned,
+  recordSignedLate: h.recordSignedLate,
   recordSignedWithNonce: h.recordSignedWithNonce,
   recordEnding: h.recordEnding,
   recordEthPrice: h.recordEthPrice,
@@ -98,7 +98,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   for (const write of [
     h.claimRun,
-    h.recordSigned,
+    h.recordSignedLate,
     h.recordSignedWithNonce,
     h.recordEnding,
     h.recordNotSent,
@@ -427,7 +427,7 @@ describe("a sent run's result", () => {
     const end = run.finish({ success: true, included: false });
     through();
     await end;
-    expect(h.recordSigned.mock.calls[0].slice(2)).toEqual([OFFER, BLOCKS]);
+    expect(h.recordSignedLate.mock.calls[0].slice(2)).toEqual([BLOCKS, false]);
     expect(h.recordEnding).toHaveBeenCalledTimes(1);
   });
 
@@ -589,66 +589,124 @@ describe("a run that sent nothing", () => {
       "and/or in lib/bundles/send",
       "and/or in lib/bundles/send",
     ],
-    ...([
+    ...((
       [
-        "escaped quotes",
-        String.raw`bad (value="{\"token\":\"SECRET\"}")`,
-        'bad (value="...")',
-      ],
-      ["an escape at the cut", 'bad "SECRET\\', 'bad "..."'],
-      [
-        "an apostrophe inside quotes",
-        "bad 'my SECRET isn't ok' now",
-        'bad "..." now',
-      ],
-      [
-        "a query without a path",
-        "failed host.com?apikey=SECRET",
-        "failed [address]",
-      ],
-      ["a fragment", "failed host.com#SECRET", "failed [address]"],
-      [
-        "an IP address without a port",
-        "failed 10.0.0.1/SECRET",
-        "failed [address]",
-      ],
-      [
-        "an IPv6 address",
-        "failed [::1]:8545/SECRET now",
-        "failed [address] now",
-      ],
-      [
-        "a host without port or dot",
-        "failed localhost/SECRET",
-        "failed [address]",
-      ],
-      [
-        "a user and password",
-        "failed user:SECRET@host now",
-        "failed [address] now",
-      ],
-      [
-        "an email address",
-        "no account for me@example.com",
-        "no account for [address]",
-      ],
-      ["a key header", "sent x-api-key: SECRET now", "sent x-api-key ... now"],
-      ["a key with =", "sent api key=SECRET", "sent api key ..."],
-      ["a key after is", "api key is sk_live_SECRET", "api key ..."],
-      ["a short name", "sent pwd=SECRET", "sent pwd ..."],
-      ["a digest", "authorization: Digest SECRET", "authorization ..."],
-      [
-        "a key after its name",
-        "Invalid API key sk_live_SECRET",
-        "Invalid API key ...",
-      ],
-      ["a token", "token : SECRET", "token ..."],
-      ["a secret", "client_secret=SECRET", "client_secret ..."],
-      ["a password", "Password: SECRET", "Password ..."],
-      ["an authorization", "Authorization: Basic SECRET", "Authorization ..."],
-      ["a basic login", "sent Basic SECRET", "sent Basic ..."],
-      ["a bearer login", "sent bearer SECRET", "sent bearer ..."],
-    ] as [string, string, string][]),
+        [
+          "escaped quotes",
+          String.raw`bad (value="{\"token\":\"SECRET\"}")`,
+          'bad (value="...")',
+        ],
+        ["an escape at the cut", 'bad "SECRET\\', 'bad "..."'],
+        [
+          "an apostrophe inside quotes",
+          "bad 'my SECRET isn't ok' now",
+          'bad "..." now',
+        ],
+        [
+          "a query without a path",
+          "failed host.com?apikey=SECRET",
+          "failed [address]",
+        ],
+        ["a fragment", "failed host.com#SECRET", "failed [address]"],
+        [
+          "an IP address without a port",
+          "failed 10.0.0.1/SECRET",
+          "failed [address]",
+        ],
+        [
+          "an IPv6 address",
+          "failed [::1]:8545/SECRET now",
+          "failed [address] now",
+        ],
+        [
+          "a host without port or dot",
+          "failed localhost/SECRET",
+          "failed [address]",
+        ],
+        [
+          "a user and password",
+          "failed user:SECRET@host now",
+          "failed [address] now",
+        ],
+        [
+          "an email address",
+          "no account for me@example.com",
+          "no account for [address]",
+        ],
+        [
+          "a key header",
+          "sent x-api-key: SECRET now",
+          "sent x-api-key ... now",
+        ],
+        ["a key with =", "sent api key=SECRET", "sent api key ..."],
+        ["a key after is", "api key is sk_live_SECRET", "api key ..."],
+        ["a short name", "sent pwd=SECRET", "sent pwd ..."],
+        ["a digest", "authorization: Digest SECRET", "authorization ..."],
+        [
+          "a key after its name",
+          "Invalid API key sk_live_SECRET",
+          "Invalid API key ...",
+        ],
+        ["a token", "token : SECRET", "token ..."],
+        ["a secret", "client_secret=SECRET", "client_secret ..."],
+        ["a password", "Password: SECRET", "Password ..."],
+        [
+          "an authorization",
+          "Authorization: Basic SECRET",
+          "Authorization ...",
+        ],
+        ["a basic login", "sent Basic SECRET", "sent Basic ..."],
+        ["a bearer login", "sent bearer SECRET", "sent bearer ..."],
+        ["a key in a path", "POST /v3/%K 429", "POST /v#/... #"],
+        [
+          "escaped slashes",
+          String.raw`failed https:\/\/rpc.example.com\/eth\/%K now`,
+          "failed [REDACTED-URL] now",
+        ],
+        [
+          "an encoded address",
+          "failed https%3A%2F%2Frpc.example.com%2F%K now",
+          "failed [REDACTED-URL] now",
+        ],
+        [
+          "a key among words",
+          "project id %K exceeded its rate limit",
+          "project id ... exceeded its rate limit",
+        ],
+        ["a bot's path", "bot123456:%K/sendMessage", "bot#:.../sendMessage"],
+        [
+          "a signed token",
+          "jwt eyJhbGciOi.eyJzdWIiOi.abcDEFxyz invalid",
+          "jwt ... invalid",
+        ],
+        ["auth", "sent auth=SECRET", "sent auth ..."],
+        ["pass", "sent pass=SECRET", "sent pass ..."],
+        ["a passphrase", "passphrase: SECRET", "passphrase ..."],
+        ["creds", "sent creds=SECRET", "sent creds ..."],
+        ["a credential", "credential %K rejected", "credential ... rejected"],
+        ["a session", "sid=SECRET", "sid ..."],
+        ["a session's name", "sessionId=SECRET", "sessionId ..."],
+        [
+          "a key without digits after its name",
+          "invalid api key abcdefghijKLMNOPQRSTuvwxyz",
+          "invalid api key ...",
+        ],
+      ] as [string, string, string][]
+    ).map(([name, error, detail]) => [
+      name,
+      error.replace("%K", "aB3dEfGh1jKlmN0pQrStUv9xYz2aBcDe"),
+      detail,
+    ]) as [string, string, string][]),
+    [
+      "the long name of an error",
+      "reverted ERC20InsufficientAllowanceError",
+      "reverted ERC#InsufficientAllowanceError",
+    ],
+    [
+      "a long hex number",
+      `block 0x${"1a".repeat(32)} not found`,
+      "block # not found",
+    ],
     [
       "words about a key",
       "The token balance is too low",
@@ -746,6 +804,41 @@ describe("a failing write", () => {
     expect(h.recordEnding).toHaveBeenCalledTimes(1);
     expect(h.logSystemError).not.toHaveBeenCalled();
     expect(h.logWarn).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["settleLive", "ethPrice"] as const)(
+    "a network that never answers is not logged as a slow database: %s",
+    async (name) => {
+      vi.useFakeTimers();
+      try {
+        h[name].mockReturnValue(new Promise(() => undefined));
+        const run = recorder();
+        run.claim(OFFER);
+        await run.signed(TX, BLOCKS);
+        const finish = run.finish({
+          success: true,
+          included: true,
+          transactionHash: "0xa",
+        });
+        await vi.advanceTimersByTimeAsync(4500);
+        await finish;
+        expect(h.logSystemError).not.toHaveBeenCalled();
+        expect(h.logWarn).toHaveBeenCalledTimes(name === "settleLive" ? 1 : 0);
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+  );
+
+  it.each([
+    [470, true],
+    [9000, false],
+  ])("a node id of %i characters is recorded: %s", (length, recorded) => {
+    const made = bundleRunRecorder(
+      { sendMode: "bundle" },
+      { ...CONTEXT, nodeId: "n".repeat(length) }
+    );
+    expect(made !== undefined).toBe(recorded);
   });
 
   // Nothing else frees the workflow from a database that never answers.

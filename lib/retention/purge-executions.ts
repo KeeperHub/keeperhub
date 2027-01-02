@@ -294,17 +294,23 @@ export async function runRetentionPurge(
   );
   passes.push(await purgeSoftDeletedLogs(config, now, budget));
   passes.push(await purgeExecutionsPastFlatWindow(config, now, budget));
-  passes.push({
-    pass: "bundle_runs",
-    ...(await purgeBundleRuns({
-      windows: schedule.windows,
-      deferred,
-      now,
-      batchSize: config.batchSize,
-      dryRun: config.dryRun,
-      isExhausted: () => budget.exhausted,
-    })),
-  });
+  // Thrown only after the pass behind it has had its turn.
+  let bundleRunsError: unknown;
+  try {
+    passes.push({
+      pass: "bundle_runs",
+      ...(await purgeBundleRuns({
+        windows: schedule.windows,
+        deferred,
+        now,
+        batchSize: config.batchSize,
+        dryRun: config.dryRun,
+        isExhausted: () => budget.exhausted,
+      })),
+    });
+  } catch (error) {
+    bundleRunsError = error ?? new Error("bundle_runs failed");
+  }
   // output_raw last. It carries by far the largest backlog and can spend the
   // whole budget for many runs in a row, and it is the one pass whose dry run
   // walks pages rather than counting in one statement, so a dry run can spend
@@ -312,6 +318,9 @@ export async function runRetentionPurge(
   // Last is also the cheaper order for a real run: a run row the pass above
   // retires takes its step logs with it, so they are never nulled first.
   passes.push(await stripExpiredOutputRaw(config, now, budget));
+  if (bundleRunsError) {
+    throw bundleRunsError;
+  }
 
   const result: RetentionRunResult = {
     enabled: true,

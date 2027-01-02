@@ -418,6 +418,31 @@ export async function recordSigned(
     .where(eq(bundleStepRuns.id, own.id));
 }
 
+/**
+ * What the end of a step makes up for when its claim or its hashes' write failed:
+ * the run leaves the rows that say it sent nothing, and gets its own (`stored`: it has one).
+ */
+export async function recordSignedLate(
+  run: BundleRunKey,
+  offer: BundleOffer,
+  signed: BundleRunBlock[],
+  stored: boolean
+): Promise<void> {
+  await db.transaction(async (tx) => {
+    await boundStatements(tx);
+    await lockStep(tx, run);
+    await leaveSharedRow(tx, run);
+    for (const row of await ownRows(tx, run)) {
+      if (!(isAt(row, offer) || (await adoptSigned(tx, row)))) {
+        await tx.delete(bundleStepRuns).where(eq(bundleStepRuns.id, row.id));
+      }
+    }
+    if (!stored) {
+      await recordSigned(tx, run, offer, signed);
+    }
+  });
+}
+
 /** `recordSigned` inside the nonce record: a savepoint, so a failure leaves that record whole, and a short limit. */
 export async function recordSignedWithNonce(
   tx: Tx,
@@ -536,10 +561,13 @@ export async function recordEthPrice(
   key: NonceKey,
   usd: string
 ): Promise<void> {
-  await db
-    .update(bundleStepRuns)
-    .set({ ethPriceUsd: usd })
-    .where(and(ownRow(run, key), isNull(bundleStepRuns.ethPriceUsd)));
+  await db.transaction(async (tx) => {
+    await boundStatements(tx);
+    await tx
+      .update(bundleStepRuns)
+      .set({ ethPriceUsd: usd })
+      .where(and(ownRow(run, key), isNull(bundleStepRuns.ethPriceUsd)));
+  });
 }
 
 /** Stores how a sent run ended. A result its landing already decided stays. */

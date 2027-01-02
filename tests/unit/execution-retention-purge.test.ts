@@ -563,6 +563,26 @@ describe("runRetentionPurge", () => {
     }
   );
 
+  it("lets the pass behind the bundle runs work when they fail, then reports the failure", async () => {
+    // orgs, floor, watermarks, free group, soft-deleted, then the output_raw page.
+    state.selectPages = [
+      ORG_ROWS,
+      [],
+      [],
+      [],
+      [],
+      [{ id: "log-9", at: "2026-08-01 10:00:00.000001" }],
+    ];
+    purgeBundleRuns.mockRejectedValueOnce(new Error("bundle runs down"));
+    await expect(runRetentionPurge(enabledConfig(), NOW)).rejects.toThrow(
+      "bundle runs down"
+    );
+    expect(state.writes).toContainEqual({
+      op: "update",
+      table: { id: "logs.id" },
+    });
+  });
+
   it("advances to the cutoff when it skipped nothing", async () => {
     const startedAt = new Date(FREE_CUTOFF.getTime() - SLICE_MS / 2);
     state.selectPages = [

@@ -2,12 +2,10 @@
  * What a bundle step tells its row while it runs. For Manual fee it is best
  * effort: nothing waits for the claim, the write in the nonce record's
  * transaction is bounded to about 300 ms, and a failure is logged, never thrown.
- * A fee with limits needs its own recorder, whose `claim` the send waits for.
  */
 import "server-only";
 
 import { getFreshGasTokenPriceUsd } from "@/lib/billing/gas-credits";
-import { db } from "@/lib/db";
 import type {
   BundleNotSentReason,
   BundleRunBlock,
@@ -34,7 +32,7 @@ import {
   recordEnding,
   recordEthPrice,
   recordNotSent,
-  recordSigned,
+  recordSignedLate,
   recordSignedWithNonce,
 } from "./run-record";
 import { settleLive } from "./run-settle";
@@ -43,6 +41,10 @@ import { settleLive } from "./run-settle";
 const CLAIM_MS = 2000;
 // Most time the end of a step waits for its row and the landing's real cost; the sweep does the rest.
 const FINISH_MS = 5000;
+// Its reads of the network stop this much earlier, so a slow one is not taken for a slow database.
+const READS_STOP_MS = 500;
+// A longer key does not fit the tables' indexes; real ones have about 60 characters.
+const REF_MAX = 500;
 const DETAIL_MAX = 200;
 // Cut before the patterns below run over it.
 const DETAIL_READ = 2000;
@@ -56,8 +58,16 @@ const BARE_ADDRESS =
   /(?:\[[\da-f:.]+\]|localhost|[\w.-]*\.[\w-]+|[\w-]+(?=:\d))\.?(?::\d+)?[/?#]\S+/gi;
 // What follows a name like "api key": any value after ":" or "=", else a word that looks like a key.
 const NAMED_SECRET =
-  /(key|token|secret|password|pwd|authorization)([\w-]*)(?:\s*[:=]\s*(?:(?:basic|bearer|digest)\s+)?\S+|\s+(?:is\s+)?(?=\S*[\d_])\S{8,})/gi;
+  /(key|token|secret|password|pwd|authorization|\b(?:auth|pass(?:phrase)?|creds?|credentials?|sid|session))([\w-]*)(?:\s*[:=]\s*(?:(?:basic|bearer|digest)\s+)?\S+|\s+(?:is\s+)?(?=\S*[\d_]|[a-z]{20})\S{8,})/gi;
 const SCHEME_SECRET = /\b(basic|bearer)\s+\S+/gi;
+const SIGNED_TOKEN = /\beyJ[\w-]+\.[\w.-]+/g;
+// A word this long with digits in several places is a key, not a name; hex numbers are dealt with after it.
+const LONG_WORD = /[\w-]{20,}/g;
+const HEX_NUMBER = /^0x[0-9a-f]+$/i;
+const DIGITS = /\d+/g;
+// Slashes and colons written so that an address does not look like one.
+const ESCAPED_SLASH = /\\+\/|%2f/gi;
+const ESCAPED_COLON = /%3a/gi;
 const NUMBERS = /0x[0-9a-f]+|\d+(?:[.,]\d+)*/gi;
 
 /** The part of a Write Contract result that says how its bundle ended. */
@@ -110,18 +120,27 @@ function notSentReason(
   return result?.included === undefined ? (noted ?? "refused") : undefined;
 }
 
+const withoutKey = (word: string): string =>
+  !HEX_NUMBER.test(word) && (word.match(DIGITS)?.length ?? 0) > 1
+    ? "..."
+    : word;
+
 /** Which failure "refused" was: the step's error without addresses, secrets, quoted values and numbers, so the same cause reads the same. */
 function refusalDetail(result: BundleStepResult | undefined): string {
   const text = (result?.error ?? "The step failed unexpectedly")
     // Postgres refuses a zero byte.
     .replaceAll(String.fromCharCode(0), "")
     .slice(0, DETAIL_READ);
-  return redactAllUrls(text)
+  return redactAllUrls(
+    text.replace(ESCAPED_SLASH, "/").replace(ESCAPED_COLON, ":")
+  )
     .replace(QUOTED, '"..."')
     .replace(WITH_USER, "[address]")
     .replace(BARE_ADDRESS, "[address]")
     .replace(NAMED_SECRET, "$1$2 ...")
     .replace(SCHEME_SECRET, "$1 ...")
+    .replace(SIGNED_TOKEN, "...")
+    .replace(LONG_WORD, withoutKey)
     .replace(NUMBERS, "#")
     .slice(0, DETAIL_MAX);
 }
@@ -214,8 +233,16 @@ export function bundleRunRecorder(
   ) {
     return;
   }
+  const ref = bundleStepRef({
+    executionId,
+    nodeId,
+    ...bundleStepPosition(context),
+  });
+  if (ref.length > REF_MAX) {
+    return;
+  }
   return manualRecorder({
-    ref: bundleStepRef({ executionId, nodeId, ...bundleStepPosition(context) }),
+    ref,
     organizationId,
     workflowId,
     nodeId,
@@ -257,13 +284,19 @@ function manualRecorder(run: BundleRunKey): BundleRunRecorder {
     }
   };
 
-  const finish = async (result: BundleStepResult | undefined) => {
+  const finish = async (
+    result: BundleStepResult | undefined,
+    readsEnd: number
+  ) => {
     // The earlier attempt's row stays; this one made no offer, and the sweep reads its nonce.
     if (replay) {
       return;
     }
     // A claim still out would otherwise land after the row below is given back.
-    await claiming?.catch(() => undefined);
+    const claimed = await claiming?.then(
+      () => true,
+      () => false
+    );
     const reason = notSentReason(result, noted);
     if (reason) {
       await recordNotSent(run, reason, {
@@ -277,8 +310,8 @@ function manualRecorder(run: BundleRunKey): BundleRunRecorder {
     if (!(result && current)) {
       return;
     }
-    if (!hashesStored) {
-      await db.transaction((tx) => recordSigned(tx, run, current, blocks));
+    if (!(hashesStored && claimed)) {
+      await recordSignedLate(run, current, blocks, hashesStored);
     }
     await recordEnding(run, current, {
       ...endingOf(result, outcomeName),
@@ -289,12 +322,15 @@ function manualRecorder(run: BundleRunKey): BundleRunRecorder {
       ...(blocks.length > 0 && { blocks }),
     });
     await Promise.all([
-      storeEthPrice(run, current),
+      storeEthPrice(run, current, readsEnd),
       result.included && result.transactionHash
-        ? settleLive(
-            current,
-            { ref: run.ref, hash: result.transactionHash },
-            Date.now() + FINISH_MS
+        ? beforeDeadline(
+            settleLive(
+              current,
+              { ref: run.ref, hash: result.transactionHash },
+              readsEnd
+            ),
+            readsEnd
           ).catch((error: unknown) =>
             logWarn("[Bundle] A landing could not be read; the sweep does it", {
               workflow_id: run.workflowId,
@@ -358,20 +394,24 @@ function manualRecorder(run: BundleRunKey): BundleRunRecorder {
     replayed: () => {
       replay = true;
     },
-    finish: (result) => attempt("result", FINISH_MS, () => finish(result)),
+    finish: (result) =>
+      attempt("result", FINISH_MS, () =>
+        finish(result, Date.now() + FINISH_MS - READS_STOP_MS)
+      ),
   };
 }
 
 /** The run's ETH price, to show its amounts in dollars later; none when it cannot be read. */
 async function storeEthPrice(
   run: BundleRunKey,
-  offer: BundleOffer
+  offer: BundleOffer,
+  deadline: number
 ): Promise<void> {
   let price: number;
   try {
-    price = await getFreshGasTokenPriceUsd(
-      offer.chainId,
-      orgScope(run.organizationId)
+    price = await beforeDeadline(
+      getFreshGasTokenPriceUsd(offer.chainId, orgScope(run.organizationId)),
+      deadline
     );
   } catch {
     return;

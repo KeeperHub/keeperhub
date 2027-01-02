@@ -5,7 +5,18 @@
  */
 import "server-only";
 
-import { and, asc, eq, inArray, isNull, lt, type SQL, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  or,
+  type SQL,
+  sql,
+} from "drizzle-orm";
 import type { ethers } from "ethers";
 import { db } from "@/lib/db";
 import {
@@ -14,6 +25,7 @@ import {
   pendingTransactions,
 } from "@/lib/db/schema-extensions";
 import type { Tx } from "@/lib/db/tx";
+import { bundleStepRef } from "@/lib/execute/value-ledger";
 import { logWarn } from "@/lib/logging";
 import { DAY_MS, HOUR_MS, MINUTE_MS } from "@/lib/utils/duration";
 import {
@@ -23,6 +35,7 @@ import {
   NONCE_SEARCH_WINDOW_BLOCKS,
   usedAt,
 } from "@/lib/web3/nonce-use";
+import { bundleEntryStep } from "@/lib/web3/send-mode";
 import {
   findMinedHash,
   LATE_BUNDLE_CHECK_MS,
@@ -56,6 +69,8 @@ const RECENT_STATE_BLOCKS = 120;
 
 // Unsigned claims one sweep gives back.
 const SWEEP_CLAIMS = 100;
+// Rows closed in one transaction; a step that misses for weeks leaves thousands at one nonce.
+const CLOSE_AT_ONCE = 500;
 
 type Answer<T> = { value: T; endpoint: ethers.Provider | undefined };
 type Reader = <T>(
@@ -94,6 +109,7 @@ const atNonce = (key: NonceKey) =>
   );
 
 const isOpen = eq(bundleStepRuns.reserveOpen, true);
+const isSigned = sql`${bundleStepRuns.hashes} <> '[]'::jsonb`;
 
 type PendingRow = Pick<
   typeof pendingTransactions.$inferSelect,
@@ -233,6 +249,17 @@ function isUndecided(row: BundleStepRun): boolean {
 const sawLanding = (row: BundleStepRun): boolean =>
   row.sendOutcome === "included" || row.sendOutcome === "reverted";
 
+// The same two in SQL, for rows closed without being read.
+const undecidedSql = sql`(${bundleStepRuns.result} IS NULL
+  OR coalesce(${bundleStepRuns.reason}, '') = 'public-pending'
+  OR coalesce(${bundleStepRuns.sendOutcome}, '') IN ('included', 'reverted')
+  OR (coalesce(${bundleStepRuns.reason}, '') = 'cannot-tell'
+    AND coalesce(${bundleStepRuns.sendOutcome}, 'not-checked') = 'not-checked'))`;
+const sawLandingSql = inArray(bundleStepRuns.sendOutcome, [
+  "included",
+  "reverted",
+]);
+
 const UNDECIDED_END = {
   result: "not-counted",
   reason: "cannot-tell",
@@ -266,7 +293,6 @@ function landedColumns(
   const undecided = isUndecided(row);
   const inTime =
     publicHash !== null ||
-    sawLanding(row) ||
     (row.lastTargetBlock !== null && mined.blockNumber <= row.lastTargetBlock);
   const landedHash = mined.hash.toLowerCase();
   const signed = row.blocks.filter(
@@ -280,7 +306,7 @@ function landedColumns(
     landedBlock: mined.blockNumber,
     landedOk: mined.succeeded,
     landedLate: !(undecided && inTime),
-    ...(sawLanding(row) && {
+    ...((sawLanding(row) || row.sendOutcome === "public-pending") && {
       sendOutcome: mined.succeeded ? "included" : "reverted",
     }),
     gasUsed: mined.gasUnits?.toString() ?? null,
@@ -316,22 +342,6 @@ function publicHashOf(
   return copies.at(-1) ?? null;
 }
 
-/** The nonce's rows, locked, each with every hash the nonce record has for it. */
-async function lockedRows(
-  tx: Tx,
-  key: NonceKey,
-  pending: PendingRow | undefined
-): Promise<BundleStepRun[]> {
-  await boundStatements(tx);
-  const rows = await tx
-    .select()
-    .from(bundleStepRuns)
-    .where(atNonce(key))
-    .orderBy(asc(bundleStepRuns.firstAt), asc(bundleStepRuns.id))
-    .for("update");
-  return rows.map((row) => ({ ...row, hashes: allHashes(row, pending) }));
-}
-
 /** A row's hashes, and those its step signed at the nonce whose write to the row failed. */
 function allHashes(
   row: Pick<BundleStepRun, "ref" | "hashes">,
@@ -353,8 +363,13 @@ async function noteLanding(
   ref: string
 ): Promise<void> {
   await db.transaction(async (tx) => {
-    const rows = await lockedRows(tx, key, pending);
-    const row = rows.find((each) => each.ref === ref);
+    await boundStatements(tx);
+    const [own] = await tx
+      .select()
+      .from(bundleStepRuns)
+      .where(and(atNonce(key), eq(bundleStepRuns.ref, ref)))
+      .for("update");
+    const row = own && { ...own, hashes: allHashes(own, pending) };
     if (
       !(row?.reserveOpen && row.hashes.includes(use.mined.hash.toLowerCase()))
     ) {
@@ -371,8 +386,8 @@ async function noteLanding(
 }
 
 /**
- * The one row that pays for the mined hash, and wins with it: a closed row that
- * has it, else the best of the open rows that signed it, by the signs below.
+ * The one row that pays for the mined hash, and wins with it: the best of the
+ * nonce's open rows, oldest first, that signed it, by the signs below.
  * `settleLateLanding` credits the run that lists the landing for the same reason;
  * `ownerOf` knows only the signers, so there the oldest is the best guess.
  */
@@ -382,12 +397,6 @@ function payerOf(
   pending: PendingRow | undefined
 ): BundleStepRun | undefined {
   const hash = mined.hash.toLowerCase();
-  const closed = rows.find(
-    (row) => !row.reserveOpen && row.landedHash === hash
-  );
-  if (closed) {
-    return closed;
-  }
   // A run cut off before its blocks were stored offered it for any block up to its last.
   const offered = (row: BundleStepRun): boolean =>
     row.blocks.length === 0
@@ -408,7 +417,7 @@ function payerOf(
     ].reduce((sum, sign) => sum * 2 + Number(sign), 0);
   // The sort is stable and the rows come oldest first.
   return rows
-    .filter((row) => row.reserveOpen && row.hashes.includes(hash))
+    .filter((row) => row.hashes.includes(hash))
     .toSorted((a, b) => rank(b) - rank(a))[0];
 }
 
@@ -418,44 +427,153 @@ const LANDING_TAKEN_BACK = {
   tipWei: sql`CASE WHEN ${bundleStepRuns.landedHash} IS NULL THEN ${bundleStepRuns.tipWei} ELSE coalesce((${bundleStepRuns.blocks} -> 0 ->> 'tipWei')::numeric, ${bundleStepRuns.tipWei}) END`,
 };
 
-/** What a row loses with its landing: the step's word for it as well. */
-const landingLost = (row: BundleStepRun) => ({
+// What closes a row that pays nothing: a landing it had, and the step's word for it, go too.
+const LANDING_LOST = {
   ...LANDING_TAKEN_BACK,
-  ...(isUndecided(row) && UNDECIDED_END),
-  ...(sawLanding(row) && { sendOutcome: "not-checked" }),
-});
+  result: sql`CASE WHEN ${undecidedSql} THEN ${UNDECIDED_END.result} ELSE ${bundleStepRuns.result} END`,
+  reason: sql`CASE WHEN ${undecidedSql} THEN ${UNDECIDED_END.reason} ELSE ${bundleStepRuns.reason} END`,
+  sendOutcome: sql`CASE WHEN ${bundleStepRuns.sendOutcome} IN ('included', 'reverted', 'public-pending') THEN 'not-checked' ELSE ${bundleStepRuns.sendOutcome} END`,
+};
 
-/** Closes every open row at the nonce. One row gets the cost and the win; the others cost nothing. */
+const CLOSED = {
+  reserveOpen: false,
+  settledAt: sql`clock_timestamp()`,
+};
+
+/** The steps that signed at the nonce according to its record, which keeps the newest few. */
+const recordedRefs = (pending: PendingRow | undefined): string[] =>
+  (pending?.bundleRuns ?? []).flatMap((entry) => {
+    const step = bundleEntryStep(entry);
+    return step && entry.hashes.length > 0 ? [bundleStepRef(step)] : [];
+  });
+
+/** Gives open rows the hashes that only the nonce record has: their own write failed. */
+async function adoptRecorded(
+  tx: Tx,
+  key: NonceKey,
+  pending: PendingRow | undefined
+): Promise<void> {
+  const refs = recordedRefs(pending);
+  if (refs.length === 0) {
+    return;
+  }
+  const rows = await tx
+    .select({
+      id: bundleStepRuns.id,
+      ref: bundleStepRuns.ref,
+      hashes: bundleStepRuns.hashes,
+    })
+    .from(bundleStepRuns)
+    .where(and(atNonce(key), isOpen, inArray(bundleStepRuns.ref, refs)))
+    .orderBy(asc(bundleStepRuns.id))
+    .for("update");
+  for (const row of rows) {
+    const hashes = allHashes(row, pending);
+    if (hashes.length > row.hashes.length) {
+      await tx
+        .update(bundleStepRuns)
+        .set({ hashes })
+        .where(eq(bundleStepRuns.id, row.id));
+    }
+  }
+}
+
+/** Gives the mined hash's cost and win to its row, unless a closed row has them already. */
+async function closePayer(
+  tx: Tx,
+  key: NonceKey,
+  use: Extract<NonceUse, { kind: "ours" }>,
+  pending: PendingRow | undefined,
+  payer: BundleStepRun
+): Promise<void> {
+  const [row] = await tx
+    .select()
+    .from(bundleStepRuns)
+    .where(and(eq(bundleStepRuns.id, payer.id), isOpen))
+    .for("update");
+  if (!row || (await settledLanding(tx, key))) {
+    return;
+  }
+  const publicHash = publicHashOf(
+    { ...row, hashes: allHashes(row, pending) },
+    pending
+  );
+  await tx
+    .update(bundleStepRuns)
+    .set({ ...landedColumns(row, use, publicHash), ...CLOSED })
+    .where(eq(bundleStepRuns.id, row.id));
+}
+
+/** The landing of a closed row at the nonce: proved blocks deep, so it used the nonce. */
+async function settledLanding(
+  from: Tx | typeof db,
+  key: NonceKey
+): Promise<string | null> {
+  const [row] = await from
+    .select({ hash: bundleStepRuns.landedHash })
+    .from(bundleStepRuns)
+    .where(
+      and(
+        atNonce(key),
+        eq(bundleStepRuns.reserveOpen, false),
+        isNotNull(bundleStepRuns.landedHash)
+      )
+    )
+    .limit(1);
+  return row?.hash ?? null;
+}
+
+/**
+ * Closes the open rows at the nonce that signed something: `payer` with the cost
+ * and the win, then the others, which cost nothing, in batches. False when the time
+ * ended first: the next sweep goes on. A claim that signed nothing is left to
+ * endUnsignedClaims, which ends it as not sent.
+ */
 async function closeNonce(
   key: NonceKey,
   use: NonceUse,
-  pending: PendingRow | undefined
-): Promise<void> {
+  pending: PendingRow | undefined,
+  payer: BundleStepRun | undefined,
+  deadline: number
+): Promise<boolean> {
   await db.transaction(async (tx) => {
-    const rows = await lockedRows(tx, key, pending);
-    const usedBy =
-      use.kind === "ours" ? use.mined.hash.toLowerCase() : use.hash;
-    const payer =
-      use.kind === "ours" ? payerOf(rows, use.mined, pending) : undefined;
-    for (const row of rows) {
-      if (!row.reserveOpen) {
-        continue;
-      }
-      const columns =
-        use.kind === "ours" && row === payer
-          ? landedColumns(row, use, publicHashOf(row, pending))
-          : { ...landingLost(row), nonceUsedBy: usedBy };
-      await tx
-        .update(bundleStepRuns)
-        .set({
-          ...columns,
-          hashes: row.hashes,
-          reserveOpen: false,
-          settledAt: sql`clock_timestamp()`,
-        })
-        .where(eq(bundleStepRuns.id, row.id));
+    await boundStatements(tx);
+    await adoptRecorded(tx, key, pending);
+    if (use.kind === "ours" && payer) {
+      await closePayer(tx, key, use, pending, payer);
     }
   });
+  const usedBy = use.kind === "ours" ? use.mined.hash.toLowerCase() : use.hash;
+  for (;;) {
+    const closed = await db.transaction(async (tx) => {
+      await boundStatements(tx);
+      const rows = await tx
+        .select({ id: bundleStepRuns.id })
+        .from(bundleStepRuns)
+        .where(and(atNonce(key), isOpen, isSigned))
+        .orderBy(asc(bundleStepRuns.id))
+        .limit(CLOSE_AT_ONCE)
+        .for("update");
+      if (rows.length > 0) {
+        await tx
+          .update(bundleStepRuns)
+          .set({ ...LANDING_LOST, ...CLOSED, nonceUsedBy: usedBy })
+          .where(
+            inArray(
+              bundleStepRuns.id,
+              rows.map((row) => row.id)
+            )
+          );
+      }
+      return rows.length;
+    });
+    if (closed < CLOSE_AT_ONCE) {
+      return true;
+    }
+    if (Date.now() >= deadline) {
+      return false;
+    }
+  }
 }
 
 /**
@@ -463,11 +581,17 @@ async function closeNonce(
  * unused after it. A bundle whose block was never read is at its last target at the
  * latest; a public copy can land later, so it waits for the nonce.
  */
-async function clearLostLandings(
-  read: Reader,
-  key: NonceKey,
-  rows: readonly BundleStepRun[]
-): Promise<void> {
+async function clearLostLandings(read: Reader, key: NonceKey): Promise<void> {
+  const rows = await db
+    .select()
+    .from(bundleStepRuns)
+    .where(
+      and(
+        atNonce(key),
+        isOpen,
+        or(isNotNull(bundleStepRuns.landedBlock), sawLandingSql)
+      )
+    );
   const blockOf = (row: BundleStepRun): number | null =>
     row.landedBlock ??
     (sawLanding(row) && row.publicHash === null ? row.lastTargetBlock : null);
@@ -475,11 +599,15 @@ async function clearLostLandings(
   if (landed.length === 0) {
     return;
   }
-  const block = Math.max(...landed.map((row) => blockOf(row) ?? 0));
   const head = await read((provider) => provider.getBlockNumber());
-  if (head.value - NONCE_LAG_BLOCKS < block) {
+  const deep = head.value - NONCE_LAG_BLOCKS;
+  const seen = Math.max(...landed.map((row) => blockOf(row) ?? 0));
+  const newest = Math.max(...landed.map((row) => row.lastAt.getTime()));
+  // A block the chain has not reached an hour later is an organization's own RPC being wrong.
+  if (deep < seen && Date.now() - newest < HOUR_MS) {
     return;
   }
+  const block = Math.min(seen, deep);
   const count = await read((provider) =>
     provider.getTransactionCount(key.walletAddress, block)
   );
@@ -532,7 +660,7 @@ function hashesToRead(
 ): string[] {
   const signed = rows
     .toSorted((a, b) => b.lastAt.getTime() - a.lastAt.getTime())
-    .flatMap((row) => allHashes(row, pending));
+    .flatMap((row) => row.hashes);
   const ours = new Set(signed);
   const landed = [
     ...rows.map((row) => row.landedHash),
@@ -544,7 +672,7 @@ function hashesToRead(
 /**
  * Reads what happened at one nonce and closes its open rows. "unused": the nonce
  * is still free, so they stay open; "unread": what used it could not be proved,
- * or a read failed.
+ * a read failed, or the time ended before every row was closed.
  * Reads the chain first and holds no lock while it does.
  */
 export async function settleNonce(
@@ -557,26 +685,51 @@ export async function settleNonce(
   }
 ): Promise<"unused" | "unread" | "closed"> {
   const { deadline } = options;
-  const all = await db.select().from(bundleStepRuns).where(atNonce(key));
-  const rows = all.filter((row) => row.reserveOpen);
   const pending = await pendingRowAt(key);
-  const hashes = hashesToRead(rows, pending);
-  if (hashes.length === 0) {
+  const refs = recordedRefs(pending);
+  const [signed] = await db
+    .select({ id: bundleStepRuns.id })
+    .from(bundleStepRuns)
+    .where(
+      and(
+        atNonce(key),
+        isOpen,
+        refs.length > 0
+          ? or(isSigned, inArray(bundleStepRuns.ref, refs))
+          : isSigned
+      )
+    )
+    .limit(1);
+  if (!signed) {
     return "unread";
   }
-  // A closed row's landing was proved blocks deep: it used the nonce.
-  const settled = all.find((row) => !row.reserveOpen && row.landedHash);
+  const close = async (use: NonceUse, payer?: BundleStepRun) =>
+    (await closeNonce(key, use, pending, payer, deadline))
+      ? ("closed" as const)
+      : ("unread" as const);
+  const settled = await settledLanding(db, key);
   if (settled) {
-    await closeNonce(key, { kind: "other", hash: settled.landedHash }, pending);
-    return "closed";
+    return await close({ kind: "other", hash: settled });
   }
   const read = options.read ?? (await platformReader(key.chainId));
   const count = options.minedCount
     ? await options.minedCount(read)
     : await read((provider) => laggedMinedCount(provider, key.walletAddress));
   if (count.value <= key.nonce) {
-    await clearLostLandings(read, key, rows);
+    await clearLostLandings(read, key);
     return "unused";
+  }
+  const open = await db
+    .select()
+    .from(bundleStepRuns)
+    .where(and(atNonce(key), isOpen))
+    .orderBy(asc(bundleStepRuns.firstAt), asc(bundleStepRuns.id));
+  const rows = open
+    .map((row) => ({ ...row, hashes: allHashes(row, pending) }))
+    .filter((row) => row.hashes.length > 0);
+  const hashes = hashesToRead(rows, pending);
+  if (hashes.length === 0) {
+    return "unread";
   }
   let oneEndpoint = true;
   const scan = (some: readonly string[]) =>
@@ -652,8 +805,10 @@ export async function settleNonce(
   if (!use || typeof use === "string" || use.kind === "ours-found") {
     return "unread";
   }
-  await closeNonce(key, use, pending);
-  return "closed";
+  return await close(
+    use,
+    use.kind === "ours" ? payerOf(rows, use.mined, pending) : undefined
+  );
 }
 
 /** The search for another use near the rows' blocks; undefined when it cannot tell, any other failed read included. */
@@ -721,6 +876,20 @@ async function endUnsignedClaims(now: Date, deadline: number): Promise<void> {
   }
 }
 
+// A run that sent nothing has no offer.
+const NO_OFFER = {
+  chainId: null,
+  walletAddress: null,
+  nonce: null,
+  lastTargetBlock: null,
+  tipWei: null,
+  maxFeeWei: null,
+  projectedBaseFeeWei: null,
+  gasEstimate: null,
+  gasLimit: null,
+  highestCostWei: null,
+};
+
 async function endUnsignedClaim(
   id: string,
   unsigned: SQL | undefined
@@ -745,8 +914,7 @@ async function endUnsignedClaim(
         reason: "refused",
         notSentDetail: "The step was cut off before it sent anything",
         reserveOpen: false,
-        nonce: null,
-        highestCostWei: null,
+        ...NO_OFFER,
       })
       .where(eq(bundleStepRuns.id, id));
   });
@@ -767,6 +935,29 @@ async function endCutOffRuns(key: NonceKey, now: Date): Promise<void> {
     );
 }
 
+/** Puts the nonce at the end of the queue; a failure only means it is looked at again sooner. */
+async function noteCheck(key: NonceKey, now: Date): Promise<void> {
+  try {
+    await db
+      .update(bundleStepRuns)
+      .set({ checkedAt: now })
+      .where(
+        eq(
+          bundleStepRuns.id,
+          db
+            .select({ id: sql`min(${bundleStepRuns.id})` })
+            .from(bundleStepRuns)
+            .where(and(atNonce(key), isOpen, isSigned))
+        )
+      );
+  } catch (error) {
+    logWarn("[Bundle] A nonce's check could not be noted", {
+      chain_id: String(key.chainId),
+      error: error instanceof Error ? error.name : "unknown",
+    });
+  }
+}
+
 /**
  * The open reserves, at any age and for any step, also one that no longer runs.
  * Oldest check first. Nothing is read while the rollout is off; rows wait.
@@ -780,7 +971,8 @@ export async function sweepBundleRuns(
     return summary;
   }
   await endUnsignedClaims(now, deadline);
-  const checked = sql`min(coalesce(${bundleStepRuns.checkedAt}, 'epoch'::timestamptz))`;
+  // Written to one row of the nonce only: it can have thousands.
+  const checked = sql`coalesce(max(${bundleStepRuns.checkedAt}), 'epoch'::timestamptz)`;
   const newest = sql`max(${bundleStepRuns.lastAt})`;
   const at = (ms: number) =>
     sql`${new Date(now.getTime() - ms).toISOString()}::timestamptz`;
@@ -791,7 +983,7 @@ export async function sweepBundleRuns(
       nonce: bundleStepRuns.nonce,
     })
     .from(bundleStepRuns)
-    .where(and(isOpen, sql`${bundleStepRuns.hashes} <> '[]'::jsonb`))
+    .where(and(isOpen, isSigned))
     .groupBy(
       bundleStepRuns.walletAddress,
       bundleStepRuns.chainId,
@@ -846,10 +1038,7 @@ export async function sweepBundleRuns(
         error: error instanceof Error ? error.name : "unknown",
       });
     }
-    await db
-      .update(bundleStepRuns)
-      .set({ checkedAt: now })
-      .where(and(atNonce(key), isOpen));
+    await noteCheck(key, now);
   }
   return summary;
 }

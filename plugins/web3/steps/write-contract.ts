@@ -120,6 +120,7 @@ export async function writeContractStep(
         } finally {
           // Refused by the cap, not by a halted organization or an ETH value that cannot be read.
           if (
+            recorder &&
             result &&
             result !== coreResult &&
             !(result.success === false && result.error === ORG_HALTED_REASON) &&
@@ -127,7 +128,7 @@ export async function writeContractStep(
               ethValue: input.ethValue,
             }).ok
           ) {
-            recorder?.notSent("value-cap");
+            recorder.notSent("value-cap");
           }
           await recorder?.finish(result ?? coreResult);
         }

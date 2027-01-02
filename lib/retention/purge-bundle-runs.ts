@@ -8,6 +8,8 @@ import { daysBefore } from "@/lib/retention/config";
 const MAX_BUNDLE_RUN_DAYS = 90;
 /** Races of a step that stay at any age, so its results are never empty. */
 const KEPT_RACES = 20;
+// Organizations in one statement, which takes a parameter for each.
+const ORGANIZATIONS_AT_ONCE = 1000;
 // A step taken out and put back within a day of being found gone keeps what it learned.
 const STEP_GRACE_DAYS = 1;
 
@@ -72,8 +74,8 @@ async function countOf(rows: SQL): Promise<number> {
 
 /**
  * Delete bundle runs as old as their organization's step-log window (at most 90
- * days), and the rows of steps that no longer exist. In batches, each its own
- * statement, so no lock is held for long. Organizations in `deferred` wait.
+ * days), and the rows of steps that no longer exist. Runs go in batches, each its
+ * own statement, so no lock is held for long. Organizations in `deferred` wait.
  * Runs with the rollout off too: rows written before still have to age out.
  */
 export async function purgeBundleRuns(options: {
@@ -94,7 +96,9 @@ export async function purgeBundleRuns(options: {
       continue;
     }
     const days = Math.min(window, MAX_BUNDLE_RUN_DAYS);
-    byDays.set(days, [...(byDays.get(days) ?? []), organizationId]);
+    const ids = byDays.get(days) ?? [];
+    ids.push(organizationId);
+    byDays.set(days, ids);
   }
   let rows: number;
   if (dryRun) {
@@ -109,7 +113,19 @@ export async function purgeBundleRuns(options: {
       RETURNING 1`);
     rows = gone.length;
   }
-  for (const [days, organizationIds] of byDays) {
+  const groups = [...byDays].flatMap(([days, ids]) =>
+    Array.from(
+      { length: Math.ceil(ids.length / ORGANIZATIONS_AT_ONCE) },
+      (_, at) => ({
+        days,
+        organizationIds: ids.slice(
+          at * ORGANIZATIONS_AT_ONCE,
+          (at + 1) * ORGANIZATIONS_AT_ONCE
+        ),
+      })
+    )
+  );
+  for (const { days, organizationIds } of groups) {
     const cutoff = daysBefore(now, days);
     const aged = agedRuns(organizationIds, cutoff);
     if (dryRun) {

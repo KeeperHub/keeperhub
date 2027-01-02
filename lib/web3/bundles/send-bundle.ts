@@ -804,15 +804,14 @@ async function sendInBudget(
     if (simulated.firstError !== undefined) {
       throw simulated.firstError;
     }
+    input.recorder?.notSent("gas-too-high");
     // Past latest + 1 the base fee is a worst case: a later run, nearer U, may fit the cap.
     if (aheadReport && firstTarget > latest + 1) {
-      input.recorder?.notSent("gas-too-high");
       return {
         kind: "waiting",
         report: { bundleTargetsSkipped: sortedSkips(skipped), ...aheadReport },
       };
     }
-    input.recorder?.notSent("gas-too-high");
     return {
       kind: "refused",
       error: maxFeeRefusal(maxFee, plan.lowestSkippedBaseFee, userMaxFeeBinds),
@@ -853,31 +852,26 @@ async function sendInBudget(
   if (Date.now() >= preRecordEnd) {
     return TOO_SLOW;
   }
-  // With a fixed fee the claim returns at once and nothing waits for it; a fee with limits returns a promise.
-  const [allSigned] = await inBudget(
-    Promise.all([
-      signTargets(input, plan.targets, {
-        nonce,
-        gasLimit: gasConfig.gasLimit,
-        maxFee,
-      }),
-      input.recorder?.claim({
-        chainId: input.chainId,
-        walletAddress: input.session.walletAddress,
-        nonce,
-        lastTargetBlock: Math.max(...plan.targets.map(({ block }) => block)),
-        tipWei: plan.targets[0].tip,
-        maxFeeWei: maxFee,
-        projectedBaseFeeWei:
-          parent &&
-          projectedBaseFee(
-            nextBaseFee(parent),
-            Math.max(...plan.targets.map(({ block }) => block)) - latest - 1
-          ),
-        gasEstimate: estimates.reduce((max, gas) => (gas > max ? gas : max)),
-        gasLimit: gasConfig.gasLimit,
-      }),
-    ])
+  const lastPlanned = Math.max(...plan.targets.map(({ block }) => block));
+  // Returns at once: nothing waits for the row.
+  input.recorder?.claim({
+    chainId: input.chainId,
+    walletAddress: input.session.walletAddress,
+    nonce,
+    lastTargetBlock: lastPlanned,
+    tipWei: plan.targets[0].tip,
+    maxFeeWei: maxFee,
+    projectedBaseFeeWei:
+      parent && projectedBaseFee(nextBaseFee(parent), lastPlanned - latest - 1),
+    gasEstimate: estimates.reduce((max, gas) => (gas > max ? gas : max)),
+    gasLimit: gasConfig.gasLimit,
+  });
+  const allSigned = await inBudget(
+    signTargets(input, plan.targets, {
+      nonce,
+      gasLimit: gasConfig.gasLimit,
+      maxFee,
+    })
   );
   const live = await inBudget(
     dropPassedTargets(input, plan.targets, allSigned)

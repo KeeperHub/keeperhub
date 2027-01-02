@@ -788,7 +788,7 @@ export type BundleStepRow = typeof bundleSteps.$inferSelect;
  *
  * While `reserve_open` the run may cost up to highest_cost_wei, whatever paid_wei
  * says; once closed it cost paid_wei (null: nothing) on the UTC day of paid_at.
- * Only proof that the nonce was used closes it. Of the rows at one nonce at most
+ * Only proof that the nonce was used, or that nothing was signed, closes it. Of the rows at one nonce at most
  * one is paid once they are closed; open ones can each show the same landing.
  */
 export const bundleStepRuns = pgTable(
@@ -881,7 +881,7 @@ export const bundleStepRuns = pgTable(
 
     reserveOpen: boolean("reserve_open").notNull().default(false),
     settledAt: timestamp("settled_at", { withTimezone: true }),
-    // When the sweep last looked at its nonce.
+    // When the sweep last looked at its nonce; on one of the nonce's rows only.
     checkedAt: timestamp("checked_at", { withTimezone: true }),
     // Another transaction used the nonce, or another run's bundle at it landed: this run costs nothing.
     nonceUsedBy: text("nonce_used_by"),
