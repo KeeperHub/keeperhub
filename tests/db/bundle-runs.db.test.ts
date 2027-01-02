@@ -149,11 +149,12 @@ function chain(mined: Record<string, Mined>, head = 200): void {
   };
 }
 
-/** A node without receipts for our hashes and without state older than block 190. */
+/** A node at block 400 without receipts for our hashes, and with the state of its last 128 blocks. */
 function noOldState(): void {
+  h.provider.getBlockNumber = async () => 400;
   h.provider.getTransactionReceipt = async () => null;
   h.provider.getTransactionCount = async (_: string, block: number) => {
-    if (block < 190) {
+    if (block < 272) {
       throw new Error("missing trie node");
     }
     return 8;
@@ -1145,12 +1146,7 @@ describe.skipIf(SKIP)("bundle runs", () => {
         await send("run-1", { result: MISS });
         await age(olderMs);
         chain({ [hash("e")]: { block: 150, from: OTHER } });
-        h.provider.getTransactionCount = async (_: string, block: number) => {
-          if (block < 190) {
-            throw new Error("missing trie node");
-          }
-          return 8;
-        };
+        noOldState();
         // A recorded hash of another wallet proves nothing by itself.
         await nonceRecord([], { status: "confirmed" });
         setUp?.();
@@ -1241,6 +1237,17 @@ describe.skipIf(SKIP)("bundle runs", () => {
         "the block is unknown",
         () => {
           h.provider.getBlock = async () => null;
+        },
+      ],
+      [
+        "a recent count cannot be read",
+        () => {
+          h.provider.getTransactionCount = async (_: string, block: number) => {
+            if (block > 77 && block < 190) {
+              throw new Error("timeout");
+            }
+            return block < 102 ? 7 : 8;
+          };
         },
       ],
       [
@@ -1501,7 +1508,7 @@ describe.skipIf(SKIP)("bundle runs", () => {
           await age(600_000);
           chain(mined, HEAD);
           h.provider.getTransactionCount = async (_: string, block: number) => {
-            if (block < HEAD - 10) {
+            if (block < HEAD - 128) {
               throw new Error("missing trie node");
             }
             return 8;
@@ -1531,11 +1538,10 @@ describe.skipIf(SKIP)("bundle runs", () => {
       it("closes nothing when the time ends before every receipt is read", async () => {
         await insertMisses();
         chain({ [hash("e")]: { block: HEAD - 200 } }, HEAD);
-        noOldState();
         const now = Date.now();
         const clock = vi.spyOn(Date, "now").mockReturnValue(now);
         h.provider.getTransactionCount = async (_: string, block: number) => {
-          if (block < HEAD - 10) {
+          if (block < HEAD - 128) {
             throw new Error("missing trie node");
           }
           return 8;
@@ -1590,7 +1596,7 @@ describe.skipIf(SKIP)("bundle runs", () => {
         );
         h.provider.getTransactionReceipt = reads;
         h.provider.getTransactionCount = async (_: string, block: number) => {
-          if (block < HEAD - 10) {
+          if (block < HEAD - 128) {
             throw new Error("missing trie node");
           }
           return 8;
@@ -3333,6 +3339,66 @@ describe.skipIf(SKIP)("bundle runs", () => {
       }
     );
 
+    it("keeps its win and cost when it opens again while the others are closed", async () => {
+      await send("run-1", { hashes: ["a"], result: MISS });
+      await age(3_600_000);
+      const recorder = recorderOf("run-2");
+      await claim(recorder);
+      await recorder.signed(BROKEN_TX, signedBlocks("a", "b").slice(1));
+      await nonceRecord([{ executionId: "run-2", hashes: ["b"] }]);
+      await age(600_000);
+      chain({ [hash("b")]: { block: 102 } });
+      // Its step ends right after the sweep stored its cost.
+      const transaction = db.transaction.bind(db);
+      let ended = false;
+      const spy = vi.spyOn(db, "transaction").mockImplementation((async (
+        ...args: Parameters<typeof transaction>
+      ) => {
+        const answer = await transaction(...args);
+        const [row] = await db
+          .select()
+          .from(bundleStepRuns)
+          .where(eq(bundleStepRuns.executionId, "run-2"));
+        if (!ended && row?.paidWei) {
+          ended = true;
+          await recorder.finish(WIN);
+        }
+        return answer;
+      }) as typeof db.transaction);
+      await sweep();
+      spy.mockRestore();
+      expect(ended).toBe(true);
+      await age(600_000);
+      await sweep();
+      const rows = await runs();
+      expect(rows.find((run) => run.executionId === "run-2")).toMatchObject(
+        PAID
+      );
+      expect(rows.filter((run) => run.paidWei !== null)).toHaveLength(1);
+    });
+
+    it("keeps a cost that another sweep stores while this one waits for the row", async () => {
+      await send("run-1", { hashes: ["a", "b"], result: MISS });
+      await age(3_600_000);
+      chain({ [hash("e")]: { block: 101 } });
+      const id = (await onlyRun()).id;
+      await overlap(
+        (tx) =>
+          tx
+            .update(bundleStepRuns)
+            .set({
+              reserveOpen: false,
+              result: "won",
+              reason: null,
+              landedHash: hash("b"),
+              paidWei: PAID.paidWei,
+            })
+            .where(eq(bundleStepRuns.id, id)),
+        sweep
+      );
+      expect(await onlyRun()).toMatchObject({ ...PAID, nonceUsedBy: null });
+    });
+
     it("keeps its cost when its run signs again at the nonce", async () => {
       await send("run-1", { hashes: ["a", "b"], result: WIN });
       await send("run-2", { hashes: ["a", "b"], result: MISS });
@@ -3378,6 +3444,22 @@ describe.skipIf(SKIP)("bundle runs", () => {
       reserveOpen: false,
       nonceUsedBy: hash("e"),
     });
+  });
+
+  it("does not wait long for a nonce whose rows are locked", async () => {
+    await send("run-1", { result: MISS });
+    await age(3_600_000);
+    await db.transaction(async (tx) => {
+      await tx.select().from(bundleStepRuns).for("update");
+      await sweepBundleRuns(new Date(), inAMinute());
+    });
+    expect(h.logWarn.mock.calls).toEqual([
+      [
+        expect.stringContaining("could not be noted"),
+        { chain_id: "1", error: "55P03" },
+      ],
+    ]);
+    expect((await onlyRun()).checkedAt).toBeNull();
   });
 
   it("warns with the database's own code when a nonce cannot be closed", async () => {
