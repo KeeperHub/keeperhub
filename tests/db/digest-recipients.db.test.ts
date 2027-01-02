@@ -64,6 +64,7 @@ import {
   workflowExecutionDigestSettings as settings,
   users,
 } from "@/lib/db/schema";
+import { planIncludesDigest } from "@/lib/notifications/digest-recipients";
 import { applyDigestChoice, offersDigest } from "@/lib/org/transfer-digest";
 import { AUDIT_ACTIONS } from "@/lib/security/audit-actions";
 
@@ -538,6 +539,20 @@ describe.skipIf(SKIP)("digest recipients (db-backed)", () => {
       expect(await offersDigest(people)).toBe(true);
     });
 
+    it.each([
+      ["with a confirmed email", "inbox@digest.test", true],
+      ["without one", null, false],
+    ])(
+      "asks a wallet account %s: %s -> %s",
+      async (_name, stepUpEmail, offered) => {
+        await store([OWNER]);
+        await setUser(WALLET, { stepUpEmail });
+        expect(await offersDigest({ ...people, newOwnerUserId: WALLET })).toBe(
+          offered
+        );
+      }
+    );
+
     const NOT_OFFERED: [string, () => Promise<unknown>][] = [
       ["there are no settings", () => Promise.resolve()],
       ["it is off", () => store([OWNER], false)],
@@ -555,6 +570,13 @@ describe.skipIf(SKIP)("digest recipients (db-backed)", () => {
         async () => {
           await store([OWNER]);
           await setUser(ADMIN, { emailVerified: false });
+        },
+      ],
+      [
+        "the owner is deactivated",
+        async () => {
+          await store([OWNER, ADMIN_2]);
+          await setUser(OWNER, { deactivatedAt: new Date() });
         },
       ],
       [
@@ -627,17 +649,22 @@ describe.skipIf(SKIP)("digest recipients (db-backed)", () => {
       expect((await stored()).subscriberUserIds).toEqual([OWNER, ADMIN_2]);
     });
 
-    it("ignores the choice when it no longer applies", async () => {
-      await store([ADMIN_2]);
-      expect(await choose(true)).toEqual({ outcome: "ignored" });
-      expect(await choose(false)).toEqual({ outcome: "ignored" });
-      expect((await stored()).subscriberUserIds).toEqual([ADMIN_2]);
-    });
-
-    it("ignores the choice when the plan no longer includes it", async () => {
-      await store([OWNER]);
-      expect(await choose(true, false)).toEqual({ outcome: "ignored" });
-      expect((await stored()).subscriberUserIds).toEqual([OWNER]);
-    });
+    // Every reason not to offer it can also come up between page and accept.
+    it.each(
+      NOT_OFFERED.flatMap(([name, arrange]) =>
+        [true, false].map((takeOver) => ({ name, takeOver, arrange }))
+      )
+    )(
+      "ignores the choice $takeOver when by then $name",
+      async ({ takeOver, arrange }) => {
+        await arrange();
+        const before = await stored();
+        const planIncluded = await planIncludesDigest(ORG);
+        expect(await choose(takeOver, planIncluded)).toEqual({
+          outcome: "ignored",
+        });
+        expect(await stored()).toEqual(before);
+      }
+    );
   });
 });
