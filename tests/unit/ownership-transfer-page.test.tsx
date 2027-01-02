@@ -282,6 +282,9 @@ describe("ownership transfer page views", () => {
       "If the wallet's private key was exported before, whoever has that copy can still use it."
     );
     expect(text()).toContain("This request expires on 10 Dec 2026, 12:00 UTC.");
+    expect(text()).toContain(
+      "Billing receipts and the organization wallet's email move to your verified email, if you have one. Receipts move even if they currently go to a shared or different address."
+    );
     expect(buttonNamed("Decline").disabled).toBe(false);
     expect(buttonNamed("Accept").disabled).toBe(false);
   });

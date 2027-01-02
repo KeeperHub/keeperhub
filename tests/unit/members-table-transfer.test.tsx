@@ -337,6 +337,9 @@ describe("MembersTable ownership transfer", () => {
       dialog()?.querySelector('[data-email-part="domain"]')?.textContent
     ).toBe("@example.com");
     expect(text).toContain("Only the new Owner can make you the Owner again.");
+    expect(text).toContain(
+      "Billing receipts and the organization wallet's email move to their verified email, if they have one. Receipts move even if they currently go to a shared or different address."
+    );
     expect(text).not.toContain("replaces");
   });
 

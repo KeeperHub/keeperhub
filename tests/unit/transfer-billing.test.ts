@@ -71,11 +71,14 @@ describe("planBillingEmailMove", () => {
     });
   });
 
-  it("moves an email left by an earlier owner", async () => {
-    getBillingDetails.mockResolvedValue({ billingEmail: "first@acme.io" });
+  it.each([
+    ["an email left by an earlier owner", "first@acme.io"],
+    ["a shared address", "billing@acme.io"],
+  ])("moves %s", async (_name, billingEmail) => {
+    getBillingDetails.mockResolvedValue({ billingEmail });
 
     expect(await planBillingEmailMove(PARAMS)).toMatchObject({
-      from: "first@acme.io",
+      from: billingEmail,
       to: "sam@example.com",
     });
   });
