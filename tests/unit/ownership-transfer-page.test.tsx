@@ -87,6 +87,7 @@ vi.mock("@/components/auth/email-otp-field", () => ({
 vi.mock("@/components/auth/dual-factor-steps", () => ({
   DualFactorSteps: ({
     dual,
+    onBack,
     onSubmit,
     submitLabel,
   }: {
@@ -94,6 +95,7 @@ vi.mock("@/components/auth/dual-factor-steps", () => ({
       setTotpCode: (v: string) => void;
       setEmailOtp: (v: string) => void;
     };
+    onBack: () => void;
     onSubmit: () => Promise<void>;
     submitLabel: string;
   }) => (
@@ -108,6 +110,9 @@ vi.mock("@/components/auth/dual-factor-steps", () => ({
       />
       <button onClick={() => onSubmit()} type="button">
         {submitLabel}
+      </button>
+      <button onClick={onBack} type="button">
+        Back
       </button>
     </div>
   ),
@@ -629,5 +634,138 @@ describe("ownership transfer page accept", () => {
 
     expect(alertText()).toBe(UNCONFIRMED);
     expect(buttonNamed("Accept").disabled).toBe(false);
+  });
+});
+
+describe("the execution digest checkbox", () => {
+  const digestBox = (): HTMLButtonElement | null =>
+    container.querySelector('button[role="checkbox"]');
+
+  async function openWithDigest(): Promise<void> {
+    getOwnershipLink.mockResolvedValue(
+      answer(200, { ...REQUEST, offerDigest: true })
+    );
+    await render();
+  }
+
+  it("is not shown when there is nothing to take over", async () => {
+    await openRequest();
+    expect(digestBox()).toBeNull();
+    expect(text()).not.toContain("execution digest");
+  });
+
+  it("is ticked, named and described", async () => {
+    await openWithDigest();
+    const box = digestBox();
+    expect(box?.getAttribute("aria-checked")).toBe("true");
+    expect(
+      container.querySelector(`label[for="${box?.id}"]`)?.textContent
+    ).toBe("Get the execution digest instead of Alex Rivera");
+    expect(
+      document.getElementById(box?.getAttribute("aria-describedby") ?? "")
+        ?.textContent
+    ).toContain("Alex Rivera stops getting it either way.");
+  });
+
+  it("sends the choice with every try", async () => {
+    await openWithDigest();
+    acceptOwnershipLink.mockResolvedValueOnce(
+      answer(401, { code: "factors_required", error: "Codes required" })
+    );
+    await click("Accept");
+    expect(acceptOwnershipLink).toHaveBeenLastCalledWith("tok_1", {
+      takeOverDigest: true,
+    });
+
+    type("111111", field("email-code"));
+    type("222222", field("totp-code"));
+    acceptOwnershipLink.mockResolvedValueOnce(
+      answer(200, { organizationId: "org_1" })
+    );
+    await click("Accept and become Owner");
+    expect(acceptOwnershipLink).toHaveBeenLastCalledWith("tok_1", {
+      code: "222222",
+      emailOtp: "111111",
+      takeOverDigest: true,
+    });
+  });
+
+  it("sends false when unticked", async () => {
+    await openWithDigest();
+    await act(async () => {
+      digestBox()?.click();
+      await settle();
+    });
+    acceptOwnershipLink.mockResolvedValueOnce(answer(500));
+    await click("Accept");
+    expect(acceptOwnershipLink).toHaveBeenLastCalledWith("tok_1", {
+      takeOverDigest: false,
+    });
+  });
+
+  async function untick(): Promise<void> {
+    await act(async () => {
+      digestBox()?.click();
+      await settle();
+    });
+  }
+
+  it("cannot be changed while the request is being sent", async () => {
+    await openWithDigest();
+    acceptOwnershipLink.mockReturnValueOnce(new Promise(() => undefined));
+    await click("Accept");
+    expect(digestBox()?.disabled).toBe(true);
+  });
+
+  it("keeps an unticked choice when going back from the codes", async () => {
+    await openWithDigest();
+    await untick();
+    acceptOwnershipLink.mockResolvedValue(
+      answer(401, { code: "factors_required", error: "Codes required" })
+    );
+    await click("Accept");
+    await click("Back");
+    expect(digestBox()?.getAttribute("aria-checked")).toBe("false");
+
+    acceptOwnershipLink.mockClear();
+    await click("Accept");
+    expect(acceptOwnershipLink).toHaveBeenLastCalledWith("tok_1", {
+      takeOverDigest: false,
+    });
+  });
+
+  // A wallet account is only asked when it confirmed an email, so the server
+  // always wants the emailed code from it too.
+  it("keeps an unticked choice for a wallet account through code and signature", async () => {
+    session.email = WALLET_EMAIL;
+    await openWithDigest();
+    await untick();
+    const challenge = (id: string): Response =>
+      answer(401, {
+        code: "signature_required",
+        challenge: id,
+        required: ["wallet", "email"],
+      });
+    acceptOwnershipLink.mockResolvedValueOnce(challenge("c1"));
+    await click("Accept");
+
+    type("111111", field("accept-wallet-email-otp"));
+    signStepUpChallenge.mockRejectedValueOnce(new Error("rejected"));
+    acceptOwnershipLink.mockResolvedValueOnce(challenge("c2"));
+    await click("Sign and accept");
+
+    signStepUpChallenge.mockResolvedValueOnce("0xsig");
+    acceptOwnershipLink
+      .mockResolvedValueOnce(challenge("c3"))
+      .mockResolvedValueOnce(answer(200, { organizationId: "org_1" }));
+    await click("Sign and accept");
+    expect(acceptOwnershipLink).toHaveBeenLastCalledWith("tok_1", {
+      signature: "0xsig",
+      emailOtp: "111111",
+      takeOverDigest: false,
+    });
+    for (const [, body] of acceptOwnershipLink.mock.calls) {
+      expect(body).toMatchObject({ takeOverDigest: false });
+    }
   });
 });

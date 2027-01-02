@@ -6,7 +6,8 @@ import type { TransferOwnershipError } from "@/lib/org/transfer-ownership";
 type TransferRefusal =
   | TransferOwnershipError
   | "TARGET_UNREACHABLE"
-  | "REQUEST_REPLACED";
+  | "REQUEST_REPLACED"
+  | "INVALID_TAKE_OVER_DIGEST";
 
 // Every refusal leaves the roles as they were.
 const ERRORS: Record<
@@ -57,6 +58,11 @@ const ERRORS: Record<
       "Another request replaced this one or it was cancelled meanwhile. Check the Users list.",
     status: 409,
     code: "request_replaced",
+  },
+  INVALID_TAKE_OVER_DIGEST: {
+    message: "takeOverDigest must be true or false, or left out.",
+    status: 400,
+    code: "invalid_take_over_digest",
   },
 };
 

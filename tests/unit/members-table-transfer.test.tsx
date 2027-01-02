@@ -326,6 +326,9 @@ describe("MembersTable ownership transfer", () => {
       "They have 7 days to accept. Until then you can resend the email or cancel the request. If it expires, nothing changes; send a new one."
     );
     expect(text).toContain(
+      "If you get the execution digest (the scheduled email summary of runs) and they do not, and they have a verified email, they choose whether to get it instead of you. Whatever they choose, you stop getting it, and can subscribe again later. If they are not asked, you keep getting it."
+    );
+    expect(text).toContain(
       "They become the Owner: withdrawing funds, exporting the wallet key, held payments, billing and plans, requiring two-factor for all members, and exporting the audit trail move to them."
     );
     expect(text).toContain(

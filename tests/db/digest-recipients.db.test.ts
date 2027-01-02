@@ -64,6 +64,8 @@ import {
   workflowExecutionDigestSettings as settings,
   users,
 } from "@/lib/db/schema";
+import { planIncludesDigest } from "@/lib/notifications/digest-recipients";
+import { applyDigestChoice, offersDigest } from "@/lib/org/transfer-digest";
 import { AUDIT_ACTIONS } from "@/lib/security/audit-actions";
 
 const SKIP =
@@ -510,5 +512,171 @@ describe.skipIf(SKIP)("digest recipients (db-backed)", () => {
       expect((await stored()).enabled).toBe(true);
       expect(sendOff).not.toHaveBeenCalled();
     });
+  });
+
+  describe("ownership transfer", () => {
+    const people = {
+      organizationId: ORG,
+      previousOwnerUserId: OWNER,
+      newOwnerUserId: ADMIN,
+    };
+    // The roles are already swapped when the choice is applied.
+    const choose = (takeOver: boolean, planIncluded = true) =>
+      db.transaction(async (tx) => {
+        await tx
+          .update(member)
+          .set({ role: "admin" })
+          .where(eq(member.userId, OWNER));
+        await tx
+          .update(member)
+          .set({ role: "owner" })
+          .where(eq(member.userId, ADMIN));
+        return applyDigestChoice(tx, { ...people, takeOver, planIncluded });
+      });
+
+    const LAST_SENT = { daily: "2026-12-01T08:00:00.000Z" };
+    const storeSent = async (subscriberUserIds: string[]): Promise<void> => {
+      await store(subscriberUserIds);
+      await db
+        .update(settings)
+        .set({ lastSent: LAST_SENT })
+        .where(eq(settings.organizationId, ORG));
+    };
+
+    it("offers it when the owner gets it and the new one does not", async () => {
+      await store([OWNER, ADMIN_2]);
+      expect(await offersDigest(people)).toBe(true);
+    });
+
+    it.each([
+      ["with a confirmed email", "inbox@digest.test", true],
+      ["without one", null, false],
+    ])(
+      "asks a wallet account %s: %s -> %s",
+      async (_name, stepUpEmail, offered) => {
+        await store([OWNER]);
+        await setUser(WALLET, { stepUpEmail });
+        expect(await offersDigest({ ...people, newOwnerUserId: WALLET })).toBe(
+          offered
+        );
+      }
+    );
+
+    const NOT_OFFERED: [string, () => Promise<unknown>][] = [
+      ["there are no settings", () => Promise.resolve()],
+      ["it is off", () => store([OWNER], false)],
+      ["the owner does not get it", () => store([ADMIN_2])],
+      ["the new owner already gets it", () => store([OWNER, ADMIN])],
+      [
+        "the owner cannot be emailed",
+        async () => {
+          await store([OWNER, ADMIN_2]);
+          await setUser(OWNER, { emailVerified: false });
+        },
+      ],
+      [
+        "the new owner cannot be emailed",
+        async () => {
+          await store([OWNER]);
+          await setUser(ADMIN, { emailVerified: false });
+        },
+      ],
+      [
+        "the owner is deactivated",
+        async () => {
+          await store([OWNER, ADMIN_2]);
+          await setUser(OWNER, { deactivatedAt: new Date() });
+        },
+      ],
+      [
+        "the plan does not include it",
+        async () => {
+          await store([OWNER]);
+          eligible.mockResolvedValue(false);
+        },
+      ],
+    ];
+    it.each(NOT_OFFERED)(
+      "does not offer it when %s",
+      async (_name, arrange) => {
+        await arrange();
+        expect(await offersDigest(people)).toBe(false);
+      }
+    );
+
+    it("puts the new owner in the previous one's place", async () => {
+      await storeSent([OWNER, ADMIN_2, PLAIN]);
+      const result = await choose(true);
+      expect(result.outcome).toBe("taken_over");
+      expect(result.audit?.before.subscriberUserIds).toContain(OWNER);
+      expect(await stored()).toMatchObject({
+        enabled: true,
+        cadences: ["daily"],
+        lastSent: LAST_SENT,
+        subscriberUserIds: [ADMIN, ADMIN_2, PLAIN],
+      });
+    });
+
+    it("keeps it on for the others when the new owner says no", async () => {
+      await storeSent([OWNER, ADMIN_2]);
+      expect((await choose(false)).outcome).toBe("left_to_others");
+      expect(await stored()).toMatchObject({
+        enabled: true,
+        cadences: ["daily"],
+        lastSent: LAST_SENT,
+        subscriberUserIds: [ADMIN_2],
+      });
+    });
+
+    it("turns it off when the new owner says no and nobody else can get it", async () => {
+      await storeSent([OWNER, PLAIN]);
+      expect((await choose(false)).outcome).toBe("turned_off");
+      expect(await stored()).toMatchObject({
+        enabled: false,
+        cadences: ["daily"],
+        lastSent: LAST_SENT,
+        subscriberUserIds: [PLAIN],
+      });
+    });
+
+    it("keeps what a save under way changed", async () => {
+      await store([OWNER]);
+      await duringSave([OWNER, ADMIN_2], () => choose(true));
+      expect((await stored()).subscriberUserIds).toEqual([ADMIN, ADMIN_2]);
+    });
+
+    it("goes back when the transfer fails after it", async () => {
+      await store([OWNER, ADMIN_2]);
+      await expect(
+        db.transaction(async (tx) => {
+          const { outcome } = await applyDigestChoice(tx, {
+            ...people,
+            takeOver: true,
+            planIncluded: true,
+          });
+          expect(outcome).toBe("taken_over");
+          throw new Error("the billing provider failed");
+        })
+      ).rejects.toThrow("the billing provider failed");
+      expect((await stored()).subscriberUserIds).toEqual([OWNER, ADMIN_2]);
+    });
+
+    // Every reason not to offer it can also come up between page and accept.
+    it.each(
+      NOT_OFFERED.flatMap(([name, arrange]) =>
+        [true, false].map((takeOver) => ({ name, takeOver, arrange }))
+      )
+    )(
+      "ignores the choice $takeOver when by then $name",
+      async ({ takeOver, arrange }) => {
+        await arrange();
+        const before = await stored();
+        const planIncluded = await planIncludesDigest(ORG);
+        expect(await choose(takeOver, planIncluded)).toEqual({
+          outcome: "ignored",
+        });
+        expect(await stored()).toEqual(before);
+      }
+    );
   });
 });
