@@ -1392,6 +1392,134 @@ describe.skipIf(SKIP)("bundle runs", () => {
         }
       );
 
+      // The newest run's first target is block `first(MISSES - 1)`; the nonce is used 10 blocks deep unless said.
+      it.each<[string, { kept: number; gap: number; deep?: number }]>([
+        [
+          "a node without an archive, soon after the last run",
+          { kept: 128, gap: 40 },
+        ],
+        ["a node without an archive, hours after it", { kept: 128, gap: 1200 }],
+        // Only the newest run's first target is still in reach.
+        ["a node with some old state", { kept: 1000, gap: 300, deep: 200 }],
+      ])(
+        "needs no older state than there is: %s",
+        async (_name, { kept, gap, deep = 10 }) => {
+          const head = first(MISSES - 1) + gap;
+          for (const [landed, mined] of [
+            [null, { [hash("e")]: { block: head - deep } }],
+            [bytes(30), { [bytes(30)]: { block: head - deep } }],
+          ] as [string | null, Record<string, Mined>][]) {
+            await wipe();
+            await insertMisses();
+            chain(mined, head);
+            const { getTransactionCount, getTransactionReceipt } =
+              h.provider as Record<
+                string,
+                (...args: unknown[]) => Promise<unknown>
+              >;
+            h.provider.getTransactionCount = async (
+              _: string,
+              block: number
+            ) => {
+              if (block < head - kept) {
+                throw new Error("missing trie node");
+              }
+              return await getTransactionCount(_, block);
+            };
+            const reads = vi.fn(getTransactionReceipt);
+            h.provider.getTransactionReceipt = reads;
+            expect(await settleNonce(offer(), { deadline: inAMinute() })).toBe(
+              "closed"
+            );
+            expect(reads.mock.calls.length).toBeLessThanOrEqual(21);
+            const paid = (await runs()).filter((row) => row.paidWei !== null);
+            expect(paid.map((row) => row.landedHash)).toEqual(
+              landed ? [landed] : []
+            );
+          }
+        }
+      );
+
+      it.each<[string, Record<string, Mined>, string | null]>([
+        [
+          "another transaction used the nonce",
+          { [hash("e")]: { block: HEAD - 200 } },
+          null,
+        ],
+        [
+          "an old run landed",
+          { [bytes(30)]: { block: HEAD - 200 } },
+          bytes(30),
+        ],
+      ])(
+        "still closes in time on a slow node without the state it needs: %s",
+        async (_name, mined, landed) => {
+          await insertMisses();
+          await age(600_000);
+          chain(mined, HEAD);
+          h.provider.getTransactionCount = async (_: string, block: number) => {
+            if (block < HEAD - 10) {
+              throw new Error("missing trie node");
+            }
+            return 8;
+          };
+          const receipt = h.provider.getTransactionReceipt as (
+            each: string
+          ) => Promise<unknown>;
+          h.provider.getTransactionReceipt = async (each: string) => {
+            await new Promise((resolve) => setTimeout(resolve, 15));
+            return await receipt(each);
+          };
+          // One by one the 900 receipts take 13.5 s.
+          expect(
+            await settleNonce(offer(), { deadline: Date.now() + 8000 })
+          ).toBe("closed");
+          const paid = (await runs()).filter((row) => row.paidWei !== null);
+          expect(paid.map((row) => row.landedHash)).toEqual(
+            landed ? [landed] : []
+          );
+        }
+      );
+
+      it("closes nothing when the time ends before every receipt is read", async () => {
+        await insertMisses();
+        chain({ [hash("e")]: { block: HEAD - 200 } }, HEAD);
+        noOldState();
+        const now = Date.now();
+        const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+        h.provider.getTransactionCount = async (_: string, block: number) => {
+          if (block < HEAD - 10) {
+            throw new Error("missing trie node");
+          }
+          return 8;
+        };
+        let reads = 0;
+        h.provider.getTransactionReceipt = async () => {
+          reads += 1;
+          if (reads === 500) {
+            clock.mockReturnValue(now + 120_000);
+          }
+          return null;
+        };
+        const ended = await settleNonce(offer(), { deadline: now + 60_000 });
+        clock.mockRestore();
+        expect(ended).toBe("unread");
+        expect(reads).toBe(500);
+        expect((await runs()).every((row) => row.reserveOpen)).toBe(true);
+      });
+
+      it("reads the hash the nonce record was confirmed with first", async () => {
+        await insertMisses();
+        await nonceRecord([], { status: "confirmed", txHash: bytes(30) });
+        chain({ [bytes(30)]: { block: first(10) } }, HEAD);
+        const reads = vi.fn(
+          h.provider.getTransactionReceipt as (each: string) => Promise<unknown>
+        );
+        h.provider.getTransactionReceipt = reads;
+        await settleNonce(offer(), { deadline: inAMinute() });
+        expect(reads.mock.calls).toEqual([[bytes(30)]]);
+      });
+
       it("reads a landing on record before anything else", async () => {
         await insertMisses();
         await db

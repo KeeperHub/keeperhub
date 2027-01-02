@@ -49,6 +49,10 @@ const CUT_OFF_MS = 15 * MINUTE_MS;
 
 // Receipts read one by one before the block search, which costs about 15 reads whatever the number of hashes.
 const FIRST_RECEIPTS = 20;
+// The others are read this many at a time.
+const RECEIPTS_AT_ONCE = 10;
+// A node without an archive keeps the state of its last 128 blocks.
+const RECENT_STATE_BLOCKS = 120;
 
 // Unsigned claims one sweep gives back.
 const SWEEP_CLAIMS = 100;
@@ -189,7 +193,11 @@ async function otherUse(
   if (high <= low || (await countAt(high)) <= key.nonce) {
     return;
   }
-  if ((await countAt(low)) > key.nonce) {
+  // Near the head first: a use found soon needs no old state, however long ago the last run was.
+  const near = high - RECENT_STATE_BLOCKS;
+  if (near > low && (await countAt(near)) <= key.nonce) {
+    low = near;
+  } else if ((await countAt(low)) > key.nonce) {
     low = Math.max(0, range.widest);
     if (range.widest >= range.from || (await countAt(low)) > key.nonce) {
       return;
@@ -404,7 +412,7 @@ function payerOf(
     .toSorted((a, b) => rank(b) - rank(a))[0];
 }
 
-// The offer is the first block's again, where a landing had put its own.
+// The offer is the first block's again, where a landing had put its own; after a repeat at the nonce, the first signing's.
 const LANDING_TAKEN_BACK = {
   ...NO_LANDING,
   tipWei: sql`CASE WHEN ${bundleStepRuns.landedHash} IS NULL THEN ${bundleStepRuns.tipWei} ELSE coalesce((${bundleStepRuns.blocks} -> 0 ->> 'tipWei')::numeric, ${bundleStepRuns.tipWei}) END`,
@@ -583,6 +591,18 @@ export async function settleNonce(
       },
       deadline
     );
+  const scanRest = async (): ReturnType<typeof scan> => {
+    for (let at = FIRST_RECEIPTS; at < hashes.length; at += RECEIPTS_AT_ONCE) {
+      const answers = await Promise.all(
+        hashes.slice(at, at + RECEIPTS_AT_ONCE).map((hash) => scan([hash]))
+      );
+      const ended = answers.find((each) => each.mined || !each.complete);
+      if (ended) {
+        return answers.find((each) => each.mined) ?? ended;
+      }
+    }
+    return { complete: true };
+  };
   let { mined, complete } = await scan(hashes.slice(0, FIRST_RECEIPTS));
   if (!(mined || complete)) {
     return "unread";
@@ -591,12 +611,11 @@ export async function settleNonce(
   let use: NonceUse | OursFound | "no-old-state" | undefined;
   if (!mined) {
     use = await searchOtherUse(read, key, rows, pending, ours, deadline);
-    const rest = hashes.slice(FIRST_RECEIPTS);
     // Without an answer every receipt is read after all.
     if (typeof use !== "object" || use.kind === "ours-found") {
-      ({ mined, complete } = await scan(
-        typeof use === "object" ? [use.hash] : rest
-      ));
+      ({ mined, complete } = await (typeof use === "object"
+        ? scan([use.hash])
+        : scanRest()));
       if (!(mined || complete)) {
         return "unread";
       }
